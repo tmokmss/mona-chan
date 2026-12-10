@@ -106,7 +106,7 @@ renderer.setClearColor(0x000000, 0);
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-camera.position.set(3.5, 1.0, 5.3);
+camera.position.set(3.9, 1.1, 5.9);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0, 0.15);
 controls.enableDamping = true; controls.minDistance = 2.4; controls.maxDistance = 12;
@@ -153,7 +153,7 @@ const downTex=(()=>{ const S=128, d=new Uint8Array(S*S*4);
 /* ---------- bird geometry (body frame: x right, y up, z forward) ---------- */
 const TILT=40*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
 const AX=new V3(0,Math.cos(TILT),Math.sin(TILT)), BX=new V3(0,-Math.sin(TILT),Math.cos(TILT)), XX=new V3(1,0,0);
-const RA=1.28, RB=0.58, RX=0.76, RH=0.4;
+const RA=1.32, RB=0.58, RX=0.66, RH=0.46;
 const CH=new V3().addScaledVector(AX,1.2).addScaledVector(BX,0.1);   // head centre (body frame)
 const NP=new V3().addScaledVector(AX,0.95).addScaledVector(BX,0.04);   // neck pivot
 const HC=CH.clone().sub(NP);                                           // head centre (head frame)
@@ -183,7 +183,7 @@ const fib=(n,i)=>{ const y=1-2*(i+0.5)/n, r=Math.sqrt(1-y*y), a=i*2.399963229728
 const wingMask=(dx,da,db)=>ss(0.3,0.55,Math.abs(dx))*ss(0.45,0.15,db)*ss(0.62,0.42,da);
 function bodyColor(dx,da,db,r){
   const c=C.grey.clone();
-  c.lerp(C.chest,ss(0.05,0.4,db)*ss(0.04,0.15,da)*ss(0.36,0.25,da));
+  c.lerp(C.chest,0.8*ss(-0.1,0.35,db)*ss(0.02,0.2,da+0.06*(vnoise(dx*6+2,db*6)-0.5))*ss(0.75,0.55,da));
   c.lerp(C.back,ss(0,-0.4,db));
   c.lerp(C.collar,ss(0.35,0.62,da)*ss(-0.6,-0.1,db)*0.85);
   c.lerp(C.belly,ss(0.12-0.1*(1-Math.abs(dx)),0.04-0.1*(1-Math.abs(dx)),da)*ss(-0.45,-0.05,db));
@@ -203,8 +203,8 @@ function headColor(u,r){
   const chin=ss(-0.2,-0.28,u.y)*ss(-0.42,-0.3,u.y)*ss(0.75,0.85,u.z)*ss(0.25,0.1,Math.abs(u.x)); // thin black line at the beak base
   c.lerp(C.cheek,Math.max(cheek,face)*(1-chin));
   c.lerp(C.collar,throat*(1-cheek*0.7)); c.lerp(C.nape,nape*(1-cheek*0.7));
-  const fx=Math.hypot((u.x-0.16)*1.1,(u.y-0.42)*1.5)+0.12*(vnoise(u.x*7+3,u.y*7)-0.5)+0.06*(vnoise(u.y*19,u.x*19)-0.5);
-  c.lerp(C.cheek,0.95*ss(0.36,0.27,fx)*ss(0.4,0.6,u.z));                // irregular white patch on the forehead
+  const fx=Math.hypot((u.x-0.16)*1.4,(u.y-0.46)*1.8)+0.16*(vnoise(u.x*8+3,u.y*8)-0.5)+0.08*(vnoise(u.y*19,u.x*19)-0.5);
+  c.lerp(C.cheek,0.95*ss(0.29,0.22,fx)*ss(0.45,0.65,u.z));                // irregular white patch on the forehead
   for(const [v,th] of FLECKS) c.lerp(C.cheek,0.85*ss(th,th+0.006,u.dot(v)));
   const fl=vnoise(u.x*14+u.z*5,u.y*14+u.z*3)*vnoise(u.z*21,u.x*21+u.y*7);   // scattered white flecks on the crown
   c.lerp(C.cheek,0.85*ss(0.55,0.62,fl)*ss(0.1,0.4,u.y)*ss(-0.2,0.3,u.z)*(1-cheek));
@@ -271,10 +271,10 @@ addShells(skinGeo,body,[16,10]);
 
 /* beak and eyes */
 {                                              // thick conical finch beak: domed upper mandible, flatter lower one
-  const BL=0.8, NT=40, NA=64, pos=[], cols=[], idx=[];
+  const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
   const base=col('#e8505a'), tipC=col('#f7c9c4'), low=col('#f2a9a8'), line=col('#a8394a');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-t,0.75), hw=0.31*k, hu=0.34*Math.pow(1-t,0.8), hl=0.29*Math.pow(1-t,1.0), yc=-0.045*t*t;
+    const t=i/NT, k=Math.pow(1-Math.pow(t,1.8),0.6)*(1-0.4*t), hw=0.23*k, hu=0.25*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.21*k, yc=-0.04*t*t;
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=sy>=0;
       const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.75), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.9:0.7);
@@ -292,16 +292,16 @@ addShells(skinGeo,body,[16,10]);
 }
 const eyeMat=new THREE.MeshPhysicalMaterial({color:'#140c0c',roughness:0.12,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#c85a6a',roughness:0.85});
 eyeDirs.forEach((e,k)=>{
-  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.052,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.058,0.008,12,40),ringMat);
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.042,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.047,0.005,12,40),ringMat);
   ring.position.copy(HC).addScaledVector(e,RH+0.004); ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
 });
 
-/* legs, feet and perch: legs leave the rear of the belly in white thigh tufts, the tarsus runs forward-down and splays out, three toes fan over the perch and one grips behind */
+/* legs, feet and perch: the tarsus comes out of the belly feathers at the rear, runs forward-down and splays out; three toes fan over the perch and one grips behind */
 const PR=0.11, LEG=[-1,1].map(sg=>{
   const E=surf(new V3(),new V3(sg*0.42,-1,-0.12).normalize());
-  const J=E.clone().add(new V3(sg*0.03,-0.07,-0.05));
-  const F=J.clone().addScaledVector(new V3(sg*0.4,-0.82,0.42).normalize(),0.75);
+  const J=E.clone().multiplyScalar(0.93);                           // starts inside the belly so the feathers hide the joint
+  const F=E.clone().addScaledVector(new V3(sg*0.35,-0.85,0.4).normalize(),0.4);
   return {sg,E,J,F};
 });
 const PC=new V3(0,LEG[0].F.y-PR-0.025,LEG[0].F.z);
@@ -313,19 +313,12 @@ perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
   for(const {sg,E,J,F} of LEG){
     const len=J.distanceTo(F), tar=new THREE.Mesh(scaled(new THREE.CylinderGeometry(0.026,0.032,len,12,24),(P,i)=>P.getY(i)/0.035),legMat);
     tar.position.copy(J).add(F).multiplyScalar(0.5); tar.quaternion.setFromUnitVectors(new V3(0,1,0),J.clone().sub(F).normalize()); bird.add(tar);
-    const heel=new THREE.Mesh(new THREE.SphereGeometry(0.034,12,10),legMat); heel.geometry=scaled(heel.geometry,()=>0.5); heel.position.copy(J); bird.add(heel);
-    const tuft=new THREE.SphereGeometry(1,24,16); tuft.scale(0.1,0.14,0.11);
-    const tb=C.belly.clone().multiplyScalar(0.9), tc=new Float32Array(tuft.attributes.position.count*3).map((_,i)=>[tb.r,tb.g,tb.b][i%3]);
-    tuft.setAttribute('dcol',new THREE.BufferAttribute(tc,3)); tuft.setAttribute('color',new THREE.BufferAttribute(tc.map(v=>v*0.8),3));
-    tuft.setAttribute('sm',new THREE.BufferAttribute(new Float32Array(tuft.attributes.position.count).fill(1),1));
-    const tg=new THREE.Group(); tg.position.copy(E).lerp(J,0.35).add(new V3(-sg*0.03,0.02,0.02)); bird.add(tg);
-    tg.add(new THREE.Mesh(tuft,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1}))); addShells(tuft,tg,[3,3]);
     const RR=PR+0.022;
     for(const [a,L] of [[-0.45,0.4],[0,0.5],[0.45,0.4],[Math.PI,0.34]]){
       const pts=[];
       for(let k=0;k<=12;k++){ const u=k/12*L, ph=u*Math.cos(a)/RR; pts.push(new V3(F.x+u*Math.sin(a),PC.y+RR*Math.cos(ph),PC.z+RR*Math.sin(ph))); }
       const curve=new THREE.CatmullRomCurve3(pts);
-      bird.add(new THREE.Mesh(scaled(new THREE.TubeGeometry(curve,24,0.019,8,false),(P,i)=>Math.floor(i/9)/3),legMat));
+      bird.add(new THREE.Mesh(scaled(new THREE.TubeGeometry(curve,24,0.015,8,false),(P,i)=>Math.floor(i/9)/3),legMat));
       const claw=new THREE.Mesh(new THREE.ConeGeometry(0.013,0.07,8),clawMat);
       claw.position.copy(pts[12]); claw.quaternion.setFromUnitVectors(new V3(0,1,0),curve.getTangent(1)); claw.position.addScaledVector(curve.getTangent(1),0.03); bird.add(claw);
     }
@@ -459,7 +452,7 @@ for(let i=0,NH=2300;i<NH;i++){
   const pl=ps.clone().sub(NP), n=sdfN(ps), t=headFlow.clone().addScaledVector(n,-headFlow.dot(n));
   if(t.lengthSq()<1e-4) t.crossVectors(n,XX);
   t.normalize();
-  const r=rnd(), L=0.12*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
+  const r=rnd(), L=0.135*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
   const tip=pl.clone().addScaledVector(t,L), mid=pl.clone().addScaledVector(t,L*0.5);
   if(eyePos.some(e=>tip.distanceTo(e)<0.12||mid.distanceTo(e)<0.11)) continue;
   headDefs.push({root:pl.addScaledVector(n,-0.008),t,n,L,w:L*0.62,color:surfColor(ps,rnd()),
@@ -486,7 +479,7 @@ for(const sg of [-1,1]){                       // folded wings: coverts over sec
     const c=(k-5.5)/5.5, t=t0.clone().applyAxisAngle(n0,c*0.15), s=new V3().crossVectors(t,n0);
     const n=n0.clone().applyAxisAngle(t,-c*0.7);
     const root=base.clone().addScaledVector(s,c*0.1).addScaledVector(n0,-Math.abs(c)*0.08-0.02);
-    tailDefs.push({root,t,n,L:1.0+0.1*(1-Math.abs(c)),w:0.3,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
+    tailDefs.push({root,t,n,L:1.0+0.1*(1-Math.abs(c)),w:0.36,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
       rest:0,puff:0,k:520,zeta:0.4,inG:0.06});
   }
 }
