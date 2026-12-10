@@ -157,8 +157,8 @@ const RA=1.32, RB=0.58, RX=0.66, RH=0.46;
 const CH=new V3().addScaledVector(AX,1.05).add(new V3(0,0.36,0.02));   // head centre (body frame)
 const NP=new V3().addScaledVector(AX,0.8).add(new V3(0,0.24,0));   // neck pivot
 const HC=CH.clone().sub(NP);                                           // head centre (head frame)
-const eyeDirs=[-1,1].map(sg=>new V3(sg*0.64,0.15,0.7).normalize());
-const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH-0.004));
+const eyeDirs=[-1,1].map(sg=>new V3(sg*0.7,0.4,0.42).normalize());
+const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH/Math.hypot(e.x,e.y/0.86,e.z/1.05)-0.03)); // sunk into the head ellipsoid used by sdf
 const taper=(da,db)=>1-(db===undefined?0.2*ss(-0.2,-1,da):db>0?0.25*ss(-0.3,-1,da):0.5*ss(0.2,-1,da)); // body narrows toward the tail, belly stays round
 const chest=(da,db)=>db>0?1+0.14*ss(-0.6,0.1,da)*ss(0.95,0.45,da):1;    // breast bulges forward
 const bodyPt=(dx,da,db,o=new V3())=>{ const f=taper(da), fb=taper(da,db); return o.set(0,0,0).addScaledVector(XX,dx*RX*f).addScaledVector(AX,da*RA).addScaledVector(BX,db*RB*fb*chest(da,db)); };
@@ -196,7 +196,7 @@ const CK=new V3(0.9,-0.48,0.08).normalize();
 const FLECKS=[[new V3(-0.36,0.5,0.76),0.993],[new V3(0.42,0.62,0.55),0.994]].map(([v,c])=>[v.normalize(),c]);
 function headColor(u,r){
   const c=C.cap.clone(), cu=new V3(Math.abs(u.x),u.y,u.z);
-  const cheek=ss(0.6,0.66,cu.dot(CK)+0.07*(vnoise(u.x*9+5,u.y*9+u.z*4)-0.5))*ss(-0.62,-0.42,u.y); // ragged edge like the real cap                                  // big white cheek below and behind the eye
+  const cheek=ss(0.54,0.6,cu.dot(CK)+0.07*(vnoise(u.x*9+5,u.y*9+u.z*4)-0.5))*ss(-0.62,-0.42,u.y); // ragged edge like the real cap                                  // big white cheek below and behind the eye
   const throat=ss(-0.45,-0.7,u.y)*ss(-0.2,0.1,u.z);                       // grey throat joins the breast
   const nape=ss(0.12,-0.2,u.y)*ss(0.05,-0.35,u.z);                        // grey back of the neck
   const face=ss(-0.12,-0.3,u.y)*ss(0.1,0.4,u.z)*ss(-0.7,-0.5,u.y);                          // white under the beak, joining both cheeks
@@ -228,7 +228,7 @@ const skin={};
   skinGeo.computeVertexNormals(); skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3));
   const sm=new Float32Array(P.count), e=new V3();
-  for(let i=0;i<P.count;i++){ e.set(P.getX(i),P.getY(i),P.getZ(i)).sub(NP); sm[i]=Math.min(...eyePos.map(q=>ss(0.08,0.11,e.distanceTo(q)))); }
+  for(let i=0;i<P.count;i++){ e.set(P.getX(i),P.getY(i),P.getZ(i)).sub(NP); sm[i]=Math.min(...eyePos.map(q=>ss(0.12,0.16,e.distanceTo(q)))); }
   skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1));
   skinGeo.setAttribute('color',new THREE.BufferAttribute(cols.map(v=>v*0.85),3));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
@@ -271,10 +271,10 @@ addShells(skinGeo,body,[16,10]);
 
 /* beak and eyes */
 {                                              // thick conical finch beak: domed upper mandible, flatter lower one
-  const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
+  const BL=0.78, NT=40, NA=64, pos=[], cols=[], idx=[];
   const base=col('#e8505a'), tipC=col('#f7c9c4'), low=col('#f2a9a8'), line=col('#a8394a');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-Math.pow(t,1.8),0.6)*(1-0.4*t), hw=0.23*k, hu=0.25*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.21*k, yc=-0.04*t*t;
+    const t=i/NT, k=Math.pow(1-Math.pow(t,1.8),0.6)*(1-0.4*t), hw=0.29*k, hu=0.33*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.29*k, yc=-0.05*t*t;
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=sy>=0;
       const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.75), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.9:0.7);
@@ -287,14 +287,14 @@ addShells(skinGeo,body,[16,10]);
   const g=new THREE.BufferGeometry(); g.setIndex(idx);
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
   g.computeVertexNormals();
-  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.5,clearcoat:0.08,clearcoatRoughness:0.5,side:THREE.DoubleSide}));
-  beak.position.copy(HC).addScaledVector(DB,RH*0.42); beak.position.y-=0.02; beak.rotation.x=Math.asin(0.1/Math.hypot(1,0.1)); headG.add(beak);
+  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.65,clearcoat:0.08,clearcoatRoughness:0.5,side:THREE.DoubleSide}));
+  beak.position.copy(HC).addScaledVector(DB,RH*0.42); beak.position.y+=0.04; beak.rotation.x=Math.asin(0.1/Math.hypot(1,0.1)); headG.add(beak);
 }
-const eyeMat=new THREE.MeshPhysicalMaterial({color:'#24100e',roughness:0.1,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#d4646c',roughness:0.6});
+const eyeMat=new THREE.MeshPhysicalMaterial({color:'#24100e',roughness:0.1,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#d39a9f',roughness:0.9});
 eyeDirs.forEach((e,k)=>{
-  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.062,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.068,0.013,12,40),ringMat);
-  ring.position.copy(HC).addScaledVector(e,RH+0.004); ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.085,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.1,0.03,12,40),ringMat);
+  ring.position.copy(eyePos[k]).addScaledVector(e,0.03); ring.scale.z=0.3; ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
 });
 
 /* legs, feet and perch: the tarsus comes out of the belly feathers at the rear, runs forward-down and splays out; three toes fan over the perch and one grips behind */
@@ -455,7 +455,7 @@ for(let i=0,NB=3000;i<NB;i++){
 const headFlow=new V3(0,-0.35,-1).normalize();
 for(let i=0,NH=2300;i<NH;i++){
   const u=fib(NH,i);
-  if(u.dot(DB)>0.86||eyeDirs.some(e=>u.dot(e)>0.94)) continue;
+  if(u.dot(DB)>0.86||eyeDirs.some(e=>u.dot(e)>0.9)) continue;
   const ps=surf(CH,u);
   if(headW(ps)<0.95) continue;
   const pl=ps.clone().sub(NP), n=sdfN(ps), t=headFlow.clone().addScaledVector(n,-headFlow.dot(n));
@@ -463,7 +463,7 @@ for(let i=0,NH=2300;i<NH;i++){
   t.normalize();
   const r=rnd(), L=0.135*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
   const tip=pl.clone().addScaledVector(t,L), mid=pl.clone().addScaledVector(t,L*0.5);
-  if(eyePos.some(e=>tip.distanceTo(e)<0.13||mid.distanceTo(e)<0.12)) continue;
+  if(eyePos.some(e=>tip.distanceTo(e)<0.18||mid.distanceTo(e)<0.17)) continue;
   headDefs.push({root:pl.addScaledVector(n,-0.008),t,n,L,w:L*0.62,color:surfColor(ps,rnd()),
     rest:0.05,puff:0.42*ss(0.86,0.72,Math.max(...eyeDirs.map(e=>u.dot(e)))),k:280+rnd()*80,inG:0.2*L/0.3});
 }
