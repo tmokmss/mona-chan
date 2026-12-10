@@ -37,7 +37,6 @@ async def main():
         await pg.click("#bHop")
         await pg.wait_for_timeout(1200)
         await pg.screenshot(path=f"{OUT}/4-back.png")
-        print("feathers:", await pg.inner_text("#cnt"))
         print("errors:", errors or "none")
         await b.close()
 
