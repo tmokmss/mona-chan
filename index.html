@@ -92,8 +92,8 @@ function vnoise(x,y){
   return (h(xi,yi)*(1-u)+h(xi+1,yi)*u)*(1-v)+(h(xi,yi+1)*(1-u)+h(xi+1,yi+1)*u)*v;
 }
 const col = h => new THREE.Color(h);
-const C = { cap:col('#141417'), cheek:col('#f4f3ef'), grey:col('#a2a5aa'), chest:col('#62666c'), back:col('#999ca1'),
-  wing:col('#6e7178'), belly:col('#f4efe6'), tailc:col('#2a2b2f'), collar:col('#7a8088'), nape:col('#9a9fa5'), prim:col('#ece6d8'), wing2:col('#4a4c52'), tail:col('#17171a') };
+const C = { cap:col('#141417'), cheek:col('#f4f3ef'), grey:col('#a2a5aa'), chest:col('#6a6e74'), back:col('#999ca1'),
+  wing:col('#6e7178'), belly:col('#f1e9dc'), tailc:col('#2a2b2f'), collar:col('#7a8088'), nape:col('#9a9fa5'), prim:col('#ece6d8'), wing2:col('#565960'), tail:col('#17171a') };
 
 /* ---------- renderer / scene ---------- */
 const stage = $('stage');
@@ -153,13 +153,13 @@ const downTex=(()=>{ const S=128, d=new Uint8Array(S*S*4);
 /* ---------- bird geometry (body frame: x right, y up, z forward) ---------- */
 const TILT=40*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
 const AX=new V3(0,Math.cos(TILT),Math.sin(TILT)), BX=new V3(0,-Math.sin(TILT),Math.cos(TILT)), XX=new V3(1,0,0);
-const RA=1.28, RB=0.64, RX=0.76, RH=0.4;
+const RA=1.28, RB=0.58, RX=0.76, RH=0.4;
 const CH=new V3().addScaledVector(AX,1.2).addScaledVector(BX,0.1);   // head centre (body frame)
 const NP=new V3().addScaledVector(AX,0.95).addScaledVector(BX,0.04);   // neck pivot
 const HC=CH.clone().sub(NP);                                           // head centre (head frame)
 const eyeDirs=[-1,1].map(sg=>new V3(sg*0.64,0.24,0.64).normalize());
 const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH-0.012));
-const taper=(da,db)=>1-(db===undefined?0.45*ss(0.3,-1,da):db>0?0.25*ss(-0.3,-1,da):0.5*ss(0.2,-1,da)); // body narrows toward the tail, belly stays round
+const taper=(da,db)=>1-(db===undefined?0.2*ss(-0.2,-1,da):db>0?0.25*ss(-0.3,-1,da):0.5*ss(0.2,-1,da)); // body narrows toward the tail, belly stays round
 const chest=(da,db)=>db>0?1+0.14*ss(-0.6,0.1,da)*ss(0.95,0.45,da):1;    // breast bulges forward
 const bodyPt=(dx,da,db,o=new V3())=>{ const f=taper(da), fb=taper(da,db); return o.set(0,0,0).addScaledVector(XX,dx*RX*f).addScaledVector(AX,da*RA).addScaledVector(BX,db*RB*fb*chest(da,db)); };
 const bodyN=(dx,da,db)=>{
@@ -183,7 +183,7 @@ const fib=(n,i)=>{ const y=1-2*(i+0.5)/n, r=Math.sqrt(1-y*y), a=i*2.399963229728
 const wingMask=(dx,da,db)=>ss(0.3,0.55,Math.abs(dx))*ss(0.45,0.15,db)*ss(0.62,0.42,da);
 function bodyColor(dx,da,db,r){
   const c=C.grey.clone();
-  c.lerp(C.chest,ss(0.05,0.4,db)*ss(0.02,0.14,da)*ss(0.4,0.26,da));
+  c.lerp(C.chest,ss(0.05,0.4,db)*ss(0.04,0.15,da)*ss(0.36,0.25,da));
   c.lerp(C.back,ss(0,-0.4,db));
   c.lerp(C.collar,ss(0.35,0.62,da)*ss(-0.6,-0.1,db)*0.85);
   c.lerp(C.belly,ss(0.12-0.1*(1-Math.abs(dx)),0.04-0.1*(1-Math.abs(dx)),da)*ss(-0.45,-0.05,db));
@@ -196,7 +196,7 @@ const CK=new V3(0.9,-0.48,0.08).normalize();
 const FLECKS=[[new V3(-0.36,0.5,0.76),0.993],[new V3(0.42,0.62,0.55),0.994]].map(([v,c])=>[v.normalize(),c]);
 function headColor(u,r){
   const c=C.cap.clone(), cu=new V3(Math.abs(u.x),u.y,u.z);
-  const cheek=ss(0.6,0.67,cu.dot(CK))*ss(-0.62,-0.42,u.y);                                  // big white cheek below and behind the eye
+  const cheek=ss(0.6,0.66,cu.dot(CK)+0.07*(vnoise(u.x*9+5,u.y*9+u.z*4)-0.5))*ss(-0.62,-0.42,u.y); // ragged edge like the real cap                                  // big white cheek below and behind the eye
   const throat=ss(-0.45,-0.7,u.y)*ss(-0.2,0.1,u.z);                       // grey throat joins the breast
   const nape=ss(0.12,-0.2,u.y)*ss(0.05,-0.35,u.z);                        // grey back of the neck
   const face=ss(-0.12,-0.3,u.y)*ss(0.1,0.4,u.z)*ss(-0.7,-0.5,u.y);                          // white under the beak, joining both cheeks
@@ -206,7 +206,8 @@ function headColor(u,r){
   const fx=Math.hypot((u.x-0.16)*1.1,(u.y-0.42)*1.5)+0.12*(vnoise(u.x*7+3,u.y*7)-0.5)+0.06*(vnoise(u.y*19,u.x*19)-0.5);
   c.lerp(C.cheek,0.95*ss(0.36,0.27,fx)*ss(0.4,0.6,u.z));                // irregular white patch on the forehead
   for(const [v,th] of FLECKS) c.lerp(C.cheek,0.85*ss(th,th+0.006,u.dot(v)));
-  if(cheek<0.2&&r<0.04&&u.y>0) c.lerp(C.cheek,0.6);
+  const fl=vnoise(u.x*14+u.z*5,u.y*14+u.z*3)*vnoise(u.z*21,u.x*21+u.y*7);   // scattered white flecks on the crown
+  c.lerp(C.cheek,0.85*ss(0.55,0.62,fl)*ss(0.1,0.4,u.y)*ss(-0.2,0.3,u.z)*(1-cheek));
   return c.multiplyScalar(0.95+0.1*r);
 }
 
@@ -270,10 +271,10 @@ addShells(skinGeo,body,[16,10]);
 
 /* beak and eyes */
 {                                              // thick conical finch beak: domed upper mandible, flatter lower one
-  const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
+  const BL=0.8, NT=40, NA=64, pos=[], cols=[], idx=[];
   const base=col('#e8505a'), tipC=col('#f7c9c4'), low=col('#f2a9a8'), line=col('#a8394a');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-t,0.75), hw=0.31*k, hu=0.3*Math.pow(1-t,0.75), hl=0.28*Math.pow(1-t,0.95), yc=-0.045*t*t;
+    const t=i/NT, k=Math.pow(1-t,0.75), hw=0.31*k, hu=0.34*Math.pow(1-t,0.8), hl=0.29*Math.pow(1-t,1.0), yc=-0.045*t*t;
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=sy>=0;
       const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.75), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.9:0.7);
@@ -300,7 +301,7 @@ eyeDirs.forEach((e,k)=>{
 const PR=0.11, LEG=[-1,1].map(sg=>{
   const E=surf(new V3(),new V3(sg*0.42,-1,-0.12).normalize());
   const J=E.clone().add(new V3(sg*0.03,-0.07,-0.05));
-  const F=J.clone().addScaledVector(new V3(sg*0.4,-0.82,0.42).normalize(),0.6);
+  const F=J.clone().addScaledVector(new V3(sg*0.4,-0.82,0.42).normalize(),0.75);
   return {sg,E,J,F};
 });
 const PC=new V3(0,LEG[0].F.y-PR-0.025,LEG[0].F.z);
@@ -485,7 +486,7 @@ for(const sg of [-1,1]){                       // folded wings: coverts over sec
     const c=(k-5.5)/5.5, t=t0.clone().applyAxisAngle(n0,c*0.15), s=new V3().crossVectors(t,n0);
     const n=n0.clone().applyAxisAngle(t,-c*0.7);
     const root=base.clone().addScaledVector(s,c*0.1).addScaledVector(n0,-Math.abs(c)*0.08-0.02);
-    tailDefs.push({root,t,n,L:1.45+0.12*(1-Math.abs(c)),w:0.3,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
+    tailDefs.push({root,t,n,L:1.0+0.1*(1-Math.abs(c)),w:0.3,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
       rest:0,puff:0,k:520,zeta:0.4,inG:0.06});
   }
 }
