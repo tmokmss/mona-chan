@@ -368,7 +368,7 @@ perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
 /* ---------- feather layer: every feather is a card on a hinge with a spring ---------- */
 class FeatherLayer{
   constructor(parent,defs,tex,o){
-    const n=this.n=defs.length; this.parent=parent; this.wg=o.wind; this.neck=o.neck;
+    const n=this.n=defs.length; this.parent=parent; this.wg=o.wind; this.neck=o.neck; this.pettable=o.pet!==false;
     const geo=new THREE.PlaneGeometry(1,1,2,6); geo.translate(0,0.5,0);
     const P=geo.attributes.position;
     for(let i=0;i<P.count;i++){ const x=P.getX(i), y=P.getY(i); P.setZ(i,-o.bend*y*y-o.cup*x*x); }
@@ -449,6 +449,7 @@ class FeatherLayer{
     this.started=true; this.mesh.instanceMatrix.needsUpdate=true;
   }
   pet(hp,v,R){
+    if(!this.pettable) return;
     const {pw,tw,sw}=this, R2=R*R;
     for(let i=0;i<this.n;i++){
       const i3=i*3, dx=pw[i3]-hp.x, dy=pw[i3+1]-hp.y, dz=pw[i3+2]-hp.z, d2=dx*dx+dy*dy+dz*dz;
@@ -530,7 +531,7 @@ const contourTex=featherTexture(false), flightTex=featherTexture(true);
 const layers=[
   new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,neck:headG}),
   new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
-  new FeatherLayer(body,wingDefs,flightTex,{bend:0.35,cup:0.15,wind:140}),
+  new FeatherLayer(body,wingDefs,flightTex,{bend:0.35,cup:0.15,wind:140,pet:false}),
   new FeatherLayer(body,tailDefs,flightTex,{bend:0.03,cup:0.04,wind:140}),
 ];
 
@@ -630,6 +631,7 @@ function frame(){
     hop.t+=dt; const s=Math.min(1,hop.t/0.42);
     bird.position.y=0.55*4*s*(1-s);
     bird.rotation.y=hop.from+Math.PI*(s<0.5?2*s*s:1-((-2*s+2)**2)/2);
+    bird.position.x=-PC.z*Math.sin(bird.rotation.y); bird.position.z=PC.z*(1-Math.cos(bird.rotation.y));   // turn about the feet so they land back on the perch
     if(s>=1){ hop.t=-1; bird.position.y=0; }
   }
   updateHead(dt); updateBlink(dt);
