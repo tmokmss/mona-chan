@@ -1,7 +1,7 @@
 """Projects the photos onto a longitude/latitude map of the model's head.
 Per photo: fit a scaled-orthographic view to the landmarks near the eyeballed view in photos.json, then a smooth thin-plate-spline warp toward them,
 and sample the photo inside its black-cap polygon for each map texel that faces the camera, with brightness normalised within the cap.
-Texels no photo sees take the mirrored side. Writes headmap.png (R = brightness, G = seen or mirrored, B = seen) and dbg_<photo>.png (the head grid drawn on each photo)."""
+Texels no photo sees stay black. Writes headmap.png (R = brightness, G and B = seen) and dbg_<photo>.png (the head grid drawn on each photo)."""
 import json, numpy as np
 from scipy.optimize import least_squares
 from scipy import ndimage as ndi
@@ -59,7 +59,7 @@ for name, ph in photos.items():
     good = (f > 0.3) & inside; idx, f, lum = idx[good], f[good], lum[good]
     print(name, "cap lum p10/p97", round(lo, 2), round(hi, 2), "texels", len(idx))
     v = np.clip((lum - lo) / (hi - lo), 0, 1); w = (f - 0.3) ** 2
-    acc_l[idx] += w * v; acc_w[idx] += w
+    win = w > acc_w[idx]; acc_l[idx[win]] = v[win] * w[win]; acc_w[idx[win]] = w[win]   # each texel takes the photo that faces it most
     # debug: photo with the model's head grid warped onto it
     dbg = Image.open(ph["file"]).convert("RGB"); d = ImageDraw.Draw(dbg)
     az = (np.arange(MW) + 0.5) / MW * 360 - 180; el = 90 - (np.arange(MH) + 0.5) / MH * 180
@@ -72,6 +72,6 @@ for name, ph in photos.items():
     dbg.save(f"dbg_{name}.png")
     print(f"{name}: rigid fit max err {np.abs(P(p, X) - uv).max():.1f}px")
 Lm = np.where(acc_w > 0, acc_l / np.maximum(acc_w, 1e-9), 0).reshape(MH, MW); seen = (acc_w > 0).reshape(MH, MW)
-mir = ~seen & seen[:, ::-1]; Lm[mir] = Lm[:, ::-1][mir]; seen2 = seen | mir
+seen2 = seen
 img = np.zeros((MH, MW, 3), np.uint8); img[..., 0] = (Lm * 255).clip(0, 255); img[..., 1] = seen2 * 255; img[..., 2] = seen * 255
 Image.fromarray(img).save("headmap.png")
