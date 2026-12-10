@@ -9,7 +9,7 @@ const P=beakM.geometry.attributes.position, v=new THREE.Vector3(), W=(i)=>beakM.
 const NA=64, ring=(i,j)=>W(i*(NA+1)+j);
 const exitRing=j=>{ for(let i=0;i<=40;i++){ if(sdf(ring(i,j))>0.04) return ring(i,j); } return ring(40,j); };
 const out={eyeR:new THREE.Vector3().copy(eyePos[0]).add(NP), eyeL:new THREE.Vector3().copy(eyePos[1]).add(NP), tip:ring(40,0),
-  culmen:exitRing(NA/4), chin:exitRing(3*NA/4), gapeL:exitRing(0), gapeR:exitRing(NA/2), CH:CH.clone(), RH};
+  culmen:exitRing(NA/4), chin:exitRing(3*NA/4), gapeL:exitRing(0), gapeR:exitRing(NA/2), CH:CH.clone(), RH, legR:surf(new THREE.Vector3(),new THREE.Vector3(-0.45,-1,0.05).normalize()), legL:surf(new THREE.Vector3(),new THREE.Vector3(0.45,-1,0.05).normalize())};
 window.__lm=JSON.parse(JSON.stringify(out));
 """
 async def main():
