@@ -153,11 +153,11 @@ const downTex=(()=>{ const S=128, d=new Uint8Array(S*S*4);
 /* ---------- bird geometry (body frame: x right, y up, z forward) ---------- */
 const TILT=58*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
 const AX=new V3(0,Math.cos(TILT),Math.sin(TILT)), BX=new V3(0,-Math.sin(TILT),Math.cos(TILT)), XX=new V3(1,0,0);
-const RA=1.32, RB=0.58, RX=0.66, RH=0.46;
+const RA=1.32, RB=0.58, RX=0.7, RH=0.39;
 const CH=new V3().addScaledVector(AX,1.05).add(new V3(0,0.36,0.02));   // head centre (body frame)
 const NP=new V3().addScaledVector(AX,0.8).add(new V3(0,0.24,0));   // neck pivot
 const HC=CH.clone().sub(NP);                                           // head centre (head frame)
-const eyeDirs=[-1,1].map(sg=>new V3(sg*0.7,0.4,0.42).normalize());
+const eyeDirs=[-1,1].map(sg=>new V3(sg*0.72,0.3,0.4).normalize());
 const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH/Math.hypot(e.x,e.y/0.86,e.z/1.05)-0.03)); // sunk into the head ellipsoid used by sdf
 const taper=(da,db)=>1-(db===undefined?0.2*ss(-0.2,-1,da):db>0?0.25*ss(-0.3,-1,da):0.5*ss(0.2,-1,da)); // body narrows toward the tail, belly stays round
 const chest=(da,db)=>db>0?1+0.14*ss(-0.6,0.1,da)*ss(0.95,0.45,da):1;    // breast bulges forward
@@ -228,7 +228,7 @@ const skin={};
   skinGeo.computeVertexNormals(); skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3));
   const sm=new Float32Array(P.count), e=new V3();
-  for(let i=0;i<P.count;i++){ e.set(P.getX(i),P.getY(i),P.getZ(i)).sub(NP); sm[i]=Math.min(...eyePos.map(q=>ss(0.12,0.16,e.distanceTo(q)))); }
+  for(let i=0;i<P.count;i++){ e.set(P.getX(i),P.getY(i),P.getZ(i)).sub(NP); sm[i]=Math.min(...eyePos.map(q=>ss(0.1,0.14,e.distanceTo(q)))); }
   skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1));
   skinGeo.setAttribute('color',new THREE.BufferAttribute(cols.map(v=>v*0.85),3));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
@@ -271,10 +271,10 @@ addShells(skinGeo,body,[16,10]);
 
 /* beak and eyes */
 {                                              // thick conical finch beak: domed upper mandible, flatter lower one
-  const BL=0.78, NT=40, NA=64, pos=[], cols=[], idx=[];
+  const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
   const base=col('#e8505a'), tipC=col('#f7c9c4'), low=col('#f2a9a8'), line=col('#a8394a');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-Math.pow(t,1.8),0.6)*(1-0.4*t), hw=0.29*k, hu=0.33*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.29*k, yc=-0.05*t*t;
+    const t=i/NT, k=Math.pow(1-Math.pow(t,1.8),0.6)*(1-0.4*t), hw=0.23*k, hu=0.27*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.24*k, yc=-0.04*t*t;
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=sy>=0;
       const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.75), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.9:0.7);
@@ -288,20 +288,25 @@ addShells(skinGeo,body,[16,10]);
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
   g.computeVertexNormals();
   const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.65,clearcoat:0.08,clearcoatRoughness:0.5,side:THREE.DoubleSide}));
-  beak.position.copy(HC).addScaledVector(DB,RH*0.42); beak.position.y+=0.04; beak.rotation.x=Math.asin(0.1/Math.hypot(1,0.1)); headG.add(beak);
+  beak.position.copy(HC).addScaledVector(DB,RH*0.42); beak.position.y+=0.03; beak.rotation.x=Math.asin(0.1/Math.hypot(1,0.1)); headG.add(beak);
 }
 const eyeMat=new THREE.MeshPhysicalMaterial({color:'#24100e',roughness:0.1,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#d39a9f',roughness:0.9});
+/* eyelids: a hemisphere just outside the eyeball, parked behind it; a blink swings it up from below over the front, like a bird's lower lid */
+const lidMat=new THREE.MeshStandardMaterial({color:'#cfa3a6',roughness:0.85}), lidGeo=new THREE.SphereGeometry(0.079,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
 eyeDirs.forEach((e,k)=>{
-  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.085,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.1,0.03,12,40),ringMat);
+  const ex=new V3(0,1,0).cross(e).normalize(), ey=new V3().crossVectors(e,ex);
+  const lid=new THREE.Mesh(lidGeo,lidMat), piv=new THREE.Group(); piv.position.copy(eyePos[k]); piv.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex,ey,e));
+  lid.rotation.x=Math.PI; piv.add(lid); headG.add(piv); lids.push(lid);
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.075,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.085,0.02,12,40),ringMat);
   ring.position.copy(eyePos[k]).addScaledVector(e,0.03); ring.scale.z=0.3; ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
 });
 
 /* legs, feet and perch: the tarsus comes out of the belly feathers at the rear, runs forward-down and splays out; three toes fan over the perch and one grips behind */
-const PR=0.14, LEG=[-1,1].map(sg=>{
-  const E=surf(new V3(),new V3(sg*0.36,-1,0.05).normalize());
+const PR=0.17, LEG=[-1,1].map(sg=>{
+  const E=surf(new V3(),new V3(sg*0.45,-1,0.05).normalize());
   const J=E.clone().multiplyScalar(0.93);                           // starts inside the belly so the feathers hide the joint
-  const F=E.clone().addScaledVector(new V3(sg*0.25,-0.8,0.55).normalize(),0.2);
+  const F=E.clone().addScaledVector(new V3(sg*0.5,-0.85,0.4).normalize(),0.45);
   return {sg,E,J,F};
 });
 const PC=new V3(0,LEG[0].F.y-PR-0.025,LEG[0].F.z);
@@ -311,7 +316,7 @@ perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
   const skinC=col('#f0b8b0'), legMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.75}), clawMat=new THREE.MeshStandardMaterial({color:'#efd6cc',roughness:0.45});
   const scaled=(geo,along)=>{ const P=geo.attributes.position, c=[]; for(let i=0;i<P.count;i++){ const v=along(P,i), k=0.9+0.1*Math.pow(Math.abs(Math.sin(v*Math.PI)),0.3); c.push(skinC.r*k,skinC.g*k,skinC.b*k); } geo.setAttribute('color',new THREE.Float32BufferAttribute(c,3)); return geo; };
   for(const {sg,E,J,F} of LEG){
-    const len=J.distanceTo(F), tar=new THREE.Mesh(scaled(new THREE.CylinderGeometry(0.026,0.032,len,12,24),(P,i)=>P.getY(i)/0.035),legMat);
+    const len=J.distanceTo(F), tar=new THREE.Mesh(scaled(new THREE.CylinderGeometry(0.034,0.04,len,12,24),(P,i)=>P.getY(i)/0.035),legMat);
     tar.position.copy(J).add(F).multiplyScalar(0.5); tar.quaternion.setFromUnitVectors(new V3(0,1,0),J.clone().sub(F).normalize()); bird.add(tar);
     /* tube along a curve whose radius follows prof(s), s = 0..1 along the curve */
     const tube=(curve,prof,segs)=>{
@@ -320,7 +325,7 @@ perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
       g.computeVertexNormals(); return g;
     };
     /* three front toes fan forward over the perch, the hind toe grips behind; each lies on the bark, with knuckles and a hooked claw */
-    for(const [a,L,r0] of [[-0.6,0.25,0.021],[0,0.3,0.023],[0.6,0.25,0.021],[Math.PI,0.23,0.024]]){
+    for(const [a,L,r0] of [[-0.7,0.4,0.028],[0,0.44,0.03],[0.7,0.4,0.028],[Math.PI,0.36,0.031]]){
       const RR=PR+r0*0.8, pts=[], cl=[];
       const at=(u,rr)=>{ const ph=u*Math.cos(a)/rr; return new V3(F.x+u*Math.sin(a),PC.y+rr*Math.cos(ph),PC.z+rr*Math.sin(ph)); };
       pts.push(F.clone().add(new V3(0,0.012,0)));
@@ -328,7 +333,7 @@ perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
       const toe=new THREE.CatmullRomCurve3(pts), knuckles=a===Math.PI?[0.5]:[0.33,0.62,0.85];
       const g=tube(toe,t=>r0*(1-0.35*t)*(1+0.18*knuckles.reduce((m,k)=>Math.max(m,Math.exp(-Math.pow((t-k)/0.05,2))),0)),40);
       bird.add(new THREE.Mesh(scaled(g,(P,i)=>Math.floor(i/11)/40*L/0.035),legMat));
-      for(let k=0;k<=8;k++){ const t=k/8; cl.push(at(L-0.012+t*0.06,RR-0.004-0.025*t*t)); }   // claw keeps curling past the toe tip
+      for(let k=0;k<=8;k++){ const t=k/8; cl.push(at(L-0.015+t*0.08,RR-0.005-0.03*t*t)); }   // claw keeps curling past the toe tip
       bird.add(new THREE.Mesh(tube(new THREE.CatmullRomCurve3(cl),t=>r0*0.62*Math.pow(1-t,0.8)+0.0015,16),clawMat));
     }
   }
@@ -461,9 +466,9 @@ for(let i=0,NH=2300;i<NH;i++){
   const pl=ps.clone().sub(NP), n=sdfN(ps), t=headFlow.clone().addScaledVector(n,-headFlow.dot(n));
   if(t.lengthSq()<1e-4) t.crossVectors(n,XX);
   t.normalize();
-  const r=rnd(), L=0.135*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
+  const r=rnd(), L=0.12*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
   const tip=pl.clone().addScaledVector(t,L), mid=pl.clone().addScaledVector(t,L*0.5);
-  if(eyePos.some(e=>tip.distanceTo(e)<0.18||mid.distanceTo(e)<0.17)) continue;
+  if(eyePos.some(e=>tip.distanceTo(e)<0.16||mid.distanceTo(e)<0.15)) continue;
   headDefs.push({root:pl.addScaledVector(n,-0.008),t,n,L,w:L*0.62,color:surfColor(ps,rnd()),
     rest:0.05,puff:0.42*ss(0.86,0.72,Math.max(...eyeDirs.map(e=>u.dot(e)))),k:280+rnd()*80,inG:0.2*L/0.3});
 }
@@ -560,6 +565,17 @@ cv.addEventListener('pointermove',ev=>{
 
 /* ---------- animation ---------- */
 const clock=new THREE.Clock(), Y=new V3(0,1,0);
+const blink={t:-1,next:2,twice:false};
+function updateBlink(dt){
+  if(blink.t<0&&env.time>blink.next){ blink.t=0; blink.twice=rnd()<0.25; }
+  let c=0;
+  if(blink.t>=0){
+    blink.t+=dt; const d=0.16, k=blink.t/d;
+    c=k<0.4?k/0.4:k<1?1-(k-0.4)/0.6:0;
+    if(k>=1){ if(blink.twice){ blink.twice=false; blink.t=0; } else { blink.t=-1; blink.next=env.time+1.5+rnd()*4.5; } }
+  }
+  for(const l of lids) l.rotation.x=Math.PI*(1-c);
+}
 function updateHead(dt){
   const t=env.time;
   if(idleEl.checked){
@@ -587,7 +603,7 @@ function frame(){
     bird.rotation.y=hop.from+Math.PI*(s<0.5?2*s*s:1-((-2*s+2)**2)/2);
     if(s>=1){ hop.t=-1; bird.position.y=0; }
   }
-  updateHead(dt);
+  updateHead(dt); updateBlink(dt);
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   skinNeck();
   scene.updateMatrixWorld();
