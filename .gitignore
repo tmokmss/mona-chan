@@ -1,3 +1,5 @@
 shots/
 __pycache__/
 ref/
+tools/headmap/*.npy
+tools/headmap/*.png
