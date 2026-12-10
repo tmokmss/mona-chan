@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>モナちゃん デジタルツイン</title>
+<meta name="claude:search" content="A 3D Java sparrow built in three.js whose feathers are thousands of small cards that each move on a spring hinge. You can orbit the bird, puff it up into a round ball, blow wind at it, make it shake or hop around, and stroke its feathers with the pointer to ruffle or smooth them. Soft warm stage with a grey, black and white bird on a wooden perch. Also known as a feather simulation, digital pet or bird model viewer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: tender, playful, quiet. One small bird, lots of air.
+   IDEA: a little photo studio set for a pet: soft backdrop, a perch, the bird in the light.
+   PICTURE: the live 3D bird itself, large, feathers moving.
+   COLOUR and TYPE: warm paper backdrop, beak coral as the one accent; M PLUS Rounded 1c.
+   LAYOUT: modest title, big stage, controls in one calm row below. */
+:root{color-scheme:light dark;--bg:light-dark(#f5efe9,#17151a);--ink:light-dark(#2b2523,#eee7e2);--mute:light-dark(#7a6e68,#a79d97);--line:light-dark(#e3d8cf,#34303a);--card:light-dark(#fffaf6,#211e25);--acc:#e2606b;--accInk:light-dark(#b8404c,#ff8a93)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "M PLUS Rounded 1c","Hiragino Maru Gothic ProN",system-ui,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{padding:22px max(4vw,16px) 10px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;max-width:1240px;margin:0 auto}
+.top h1{margin:0;font-size:clamp(26px,4vw,36px);line-height:1.1;font-weight:800;text-wrap:balance}
+.top p{margin:0;color:var(--mute);font-size:14px}
+.top b{color:var(--ink);font-weight:800;font-variant-numeric:tabular-nums}
+</style>
+<header class="top">
+  <h1>モナちゃん デジタルツイン</h1>
+  <p>three.js で羽を一枚ずつ動かす試作 · 羽 <b id="cnt">…</b> 枚</p>
+</header>
+
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.stage{position:relative;height:clamp(380px,66vh,700px);border-radius:22px;overflow:hidden;border:1px solid var(--line);
+  background:radial-gradient(120% 90% at 50% 30%,light-dark(#fffdfb,#2c2830) 0%,light-dark(#f1e6dd,#1c1a20) 60%,light-dark(#e6d6ca,#141217) 100%)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.stage.pet canvas{cursor:crosshair}
+.msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:15px;pointer-events:none;text-align:center;padding:20px}
+.hint{position:absolute;left:14px;bottom:12px;font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--card) 80%,transparent);padding:4px 10px;border-radius:99px;pointer-events:none}
+</style>
+<main class="wrap">
+  <section class="stage" id="stage">
+    <div class="msg" id="msg">羽を植えています…</div>
+    <div class="hint" id="hint">ドラッグで回転 · ホイールやピンチでズーム</div>
+  </section>
+
+<style>
+.panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px 22px;padding:18px 2px 6px}
+.ctl label{display:flex;justify-content:space-between;font-size:14px;color:var(--mute)}
+.ctl output{color:var(--ink);font-weight:800;white-space:nowrap}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc);margin:0}
+.btns{display:flex;flex-wrap:wrap;gap:10px;align-items:center;grid-column:1/-1}
+button{font:inherit;font-weight:800;font-size:15px;min-height:44px;padding:0 18px;border-radius:99px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--acc)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;padding:0 6px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.note{color:var(--mute);font-size:14px;max-width:70ch;margin:8px 2px 36px}
+.note b{color:var(--accInk)}
+</style>
+  <section class="panel" aria-label="操作">
+    <div class="ctl"><label for="puff">ふくらみ <output id="puffV">15%</output></label><input type="range" id="puff" min="0" max="1" step="0.01" value="0.15"></div>
+    <div class="ctl"><label for="wind">風の強さ <output id="windV">無風</output></label><input type="range" id="wind" min="0" max="1" step="0.01" value="0"></div>
+    <div class="ctl"><label for="wdir">風向き <output id="wdirV">後ろから</output></label><input type="range" id="wdir" min="0" max="359" step="1" value="180"></div>
+    <div class="btns">
+      <button id="bFuku">ふくら雀</button>
+      <button id="bShake">ぶるぶる</button>
+      <button id="bHop">ぴょん (向き変え)</button>
+      <button id="bPet" aria-pressed="false">なでるモード</button>
+      <label class="chk"><input type="checkbox" id="idle" checked> 首かしげ</label>
+    </div>
+  </section>
+  <p class="note">羽は体と頭の表面に植えた板ポリゴン (根元ヒンジ + バネ) と、その下に重ねた綿羽のシェルでできています。体の動き、風、指の動きがそれぞれ羽にトルクとして伝わります。<b>なでるモードで頭から尾へなでると羽が整い、逆なですると乱れます。</b>乱れた羽は「ぶるぶる」で整います。形と色は写真3枚を見ながら手で合わせたものです。</p>
+</main>
+
+<script>
+window.addEventListener('error',e=>{const m=document.getElementById('msg');if(m){m.style.display='grid';m.textContent='読み込みに失敗しました: '+(e.message||'');}});
+</script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const V3 = THREE.Vector3, $ = id => document.getElementById(id);
+const ss = (a,b,x) => { let t=(x-a)/(b-a); t=t<0?0:t>1?1:t; return t*t*(3-2*t); };
+let seed = 20261210;
+const rnd = () => (seed = (seed*16807) % 2147483647) / 2147483647;
+const hash = n => { const x = Math.sin(n*127.1+311.7)*43758.5453; return x-Math.floor(x); };
+function vnoise(x,y){
+  const xi=Math.floor(x), yi=Math.floor(y), xf=x-xi, yf=y-yi, h=(a,b)=>hash(a*57+b*131.3);
+  const u=xf*xf*(3-2*xf), v=yf*yf*(3-2*yf);
+  return (h(xi,yi)*(1-u)+h(xi+1,yi)*u)*(1-v)+(h(xi,yi+1)*(1-u)+h(xi+1,yi+1)*u)*v;
+}
+const col = h => new THREE.Color(h);
+const C = { cap:col('#17171b'), cheek:col('#f2f1ec'), grey:col('#a7abb1'), chest:col('#868b92'), back:col('#8f949a'),
+  wing:col('#70747b'), belly:col('#ece7dd'), tailc:col('#1e1e22'), nape:col('#8d9298'), prim:col('#e4dccc'), wing2:col('#62666d'), tail:col('#18181b') };
+
+/* ---------- renderer / scene ---------- */
+const stage = $('stage');
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.setClearColor(0x000000, 0);
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+camera.position.set(3.1, 1.1, 4.7);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.12, 0.15);
+controls.enableDamping = true; controls.minDistance = 2.4; controls.maxDistance = 12;
+const ro = new ResizeObserver(() => { const w=stage.clientWidth, h=stage.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); });
+ro.observe(stage);
+
+scene.add(new THREE.HemisphereLight(0xfff8f0, 0x86786a, 1.7));
+const key = new THREE.DirectionalLight(0xfff0e0, 2.8); key.position.set(3,5,4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xdde6ff, 2.2); rim.position.set(-3,2.5,-4.5); scene.add(rim);
+const fill = new THREE.DirectionalLight(0xffffff, 0.8); fill.position.set(-4,0,3); scene.add(fill);
+
+/* ---------- textures ---------- */
+function featherTexture(flight){
+  const W=128, H=256, d=new Uint8Array(W*H*4);
+  for(let j=0;j<H;j++){
+    const v=(j+0.5)/H;               // 0 = root, 1 = tip
+    for(let i=0;i<W;i++){
+      const u=((i+0.5)/W)*2-1, au=Math.abs(u);
+      let hw;
+      if(flight){ const tip=v>0.78?Math.sqrt(Math.max(0,1-((v-0.78)/0.22)**2)):1; hw=(u<0?0.42:0.9)*tip*ss(0,0.1,v); }
+      else hw=Math.pow(Math.sin(Math.PI*Math.pow(v,0.72)),0.55)*0.96;
+      const edgeN=(vnoise(v*18,u<0?3:9)-0.5)*0.24+(vnoise(v*55,u<0?1:5)-0.5)*0.1;
+      const core=1-ss(0.78,1.02+edgeN,au/Math.max(hw,1e-3));
+      const ph=v*(flight?120:70)-au*(flight?22:13)+vnoise(v*8,u*2)*1.5;
+      const barb=Math.pow(0.5+0.5*Math.cos(ph*Math.PI*2),1.6);
+      const dz=1-ss(flight?0.02:0.12,flight?0.12:0.48,v);
+      const fluff=vnoise(i*0.35,j*0.12);
+      let a=core*((0.6+0.5*barb)*(1-dz)+(0.2+0.75*fluff*barb)*dz);
+      let br=(0.5+0.5*ss(0,flight?0.5:0.8,v))*(0.86+0.14*barb);
+      if(au<(flight?0.03:0.04)&&v<0.94){ a=Math.max(a,0.95-dz*0.3); br*=1.05; }
+      const k=(j*W+i)*4, c=Math.min(255,br*255);
+      d[k]=c; d[k+1]=c; d[k+2]=c; d[k+3]=Math.max(0,Math.min(255,a*255));
+    }
+  }
+  const t=new THREE.DataTexture(d,W,H);
+  t.colorSpace=THREE.SRGBColorSpace; t.generateMipmaps=true;
+  t.minFilter=THREE.LinearMipmapLinearFilter; t.magFilter=THREE.LinearFilter; t.anisotropy=4; t.needsUpdate=true;
+  return t;
+}
+const downTex=(()=>{ const S=128, d=new Uint8Array(S*S*4);
+  for(let i=0;i<S*S;i++){ const h=rnd()<0.6?Math.pow(rnd(),0.6):rnd()*0.3; d[i*4]=h*255; d[i*4+3]=255; }
+  const t=new THREE.DataTexture(d,S,S); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.needsUpdate=true; return t; })();
+
+/* ---------- bird geometry (body frame: x right, y up, z forward) ---------- */
+const TILT=25*Math.PI/180;
+const AX=new V3(0,Math.cos(TILT),Math.sin(TILT)), BX=new V3(0,-Math.sin(TILT),Math.cos(TILT)), XX=new V3(1,0,0);
+const RA=1.12, RB=0.9, RX=0.84, RH=0.6;
+const CH=new V3().addScaledVector(AX,1.02).addScaledVector(BX,0.30);   // head centre (body frame)
+const NP=new V3().addScaledVector(AX,0.70).addScaledVector(BX,0.10);   // neck pivot
+const HC=CH.clone().sub(NP);                                           // head centre (head frame)
+const bodyPt=(dx,da,db,o=new V3())=>o.set(0,0,0).addScaledVector(XX,dx*RX).addScaledVector(AX,da*RA).addScaledVector(BX,db*RB*(1+0.06*db));
+const bodyN=(dx,da,db)=>new V3().addScaledVector(XX,dx/RX).addScaledVector(AX,da/RA).addScaledVector(BX,db/RB).normalize();
+const inBody=p=>{ const x=p.dot(XX)/RX, a=p.dot(AX)/RA, b=p.dot(BX)/RB; return x*x+a*a+b*b; };
+const fib=(n,i)=>{ const y=1-2*(i+0.5)/n, r=Math.sqrt(1-y*y), a=i*2.399963229728653; return new V3(Math.cos(a)*r,y,Math.sin(a)*r); };
+const wingMask=(dx,da,db)=>ss(0.5,0.72,Math.abs(dx))*ss(0.4,0.1,db)*ss(-0.85,-0.55,da)*ss(0.78,0.5,da);
+function bodyColor(dx,da,db,r){
+  const c=C.grey.clone();
+  c.lerp(C.chest,ss(0.05,0.4,db)*ss(-0.3,0,da)*ss(0.6,0.3,da)*0.9);
+  c.lerp(C.back,ss(-0.05,-0.4,db));
+  c.lerp(C.wing,wingMask(dx,da,db));
+  c.lerp(C.belly,ss(-0.1,-0.5,da)*ss(-0.45,0.05,db));
+  c.lerp(C.tailc,ss(-0.62,-0.85,da)*ss(-0.05,-0.35,db));
+  c.lerp(C.belly,ss(-0.72,-0.92,da)*ss(-0.15,0.2,db));
+  return c.multiplyScalar(0.94+0.12*r);
+}
+function headColor(u,r){
+  const ax=Math.abs(u.x), c=C.cap.clone();
+  const cheek=ss(0.6,0.7,ax*0.786-u.y*0.617+u.z*0.056);
+  const throat=ss(-0.25,-0.42,u.y)*ss(0.05,0.3,u.z);
+  const w=Math.max(cheek,throat);
+  c.lerp(C.cheek,w);
+  const nape=ss(-0.25,-0.5,u.y)*ss(0.15,-0.15,u.z);
+  c.lerp(C.nape,nape*(1-w));
+  if(w<0.2&&nape<0.3&&r<0.06&&u.y>-0.2) c.lerp(C.cheek,0.75);   // white flecks on the cap
+  return c.multiplyScalar(0.95+0.1*r);
+}
+
+/* ---------- scene graph ---------- */
+const bird=new THREE.Group(), body=new THREE.Group(), headG=new THREE.Group();
+scene.add(bird); bird.add(body); body.add(headG);
+headG.position.copy(NP); headG.rotation.order='YXZ';
+
+function colouredSphere(geo, fn){
+  const P=geo.attributes.position, cols=new Float32Array(P.count*3);
+  for(let i=0;i<P.count;i++){ const c=fn(P,i); cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b; }
+  geo.computeVertexNormals();
+  geo.setAttribute('dcol',new THREE.BufferAttribute(cols,3));
+  geo.setAttribute('color',new THREE.BufferAttribute(cols.map(v=>v*0.6),3));
+  return geo;
+}
+const tmp=new V3();
+const bodyGeo=colouredSphere(new THREE.SphereGeometry(1,72,48),(P,i)=>{
+  const dx=P.getX(i), da=P.getY(i), db=P.getZ(i); bodyPt(dx,da,db,tmp); P.setXYZ(i,tmp.x,tmp.y,tmp.z); return bodyColor(dx,da,db,0.5); });
+const headGeo=colouredSphere(new THREE.SphereGeometry(RH,56,40),(P,i)=>{
+  tmp.set(P.getX(i),P.getY(i),P.getZ(i)); const u=tmp.clone().normalize(); P.setXYZ(i,tmp.x+HC.x,tmp.y+HC.y,tmp.z+HC.z); return headColor(u,0.5); });
+const skinMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+const bodyMesh=new THREE.Mesh(bodyGeo,skinMat), headMesh=new THREE.Mesh(headGeo,skinMat);
+body.add(bodyMesh); headG.add(headMesh);
+
+/* down shells */
+const shellU={uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()}};
+const SVS=`uniform float uLayer;uniform float uOff;attribute vec3 dcol;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+void main(){vec3 p=position+normal*uOff*uLayer;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+const SFS=`uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec2 uRep;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+void main(){float h=texture2D(uTex,vUv*uRep).r;if(h<uLayer*0.9+0.05)discard;vec3 n=normalize(vN);
+float d=max(dot(n,uKey),0.0);float hemi=0.5+0.5*n.y;float rim=pow(1.0-max(dot(n,normalize(vV)),0.0),3.0);
+vec3 c=vC*(0.3+0.3*hemi+0.8*d)*mix(0.5,1.0,uLayer)+vC*rim*uLayer*0.7;gl_FragColor=vec4(c,1.0);
+#include <tonemapping_fragment>
+#include <colorspace_fragment>
+}`;
+function addShells(geo,parent,rep){
+  for(let i=1;i<=8;i++) parent.add(new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader:SFS})));
+}
+addShells(bodyGeo,body,[10,5]); addShells(headGeo,headG,[8,4]);
+
+/* beak and eyes */
+const DB=new V3(0,-0.26,1).normalize();
+{
+  const g=new THREE.ConeGeometry(0.27,0.62,48,10,false); g.translate(0,0.31,0); g.rotateX(Math.PI/2);
+  const P=g.attributes.position, cols=[], base=col('#ee6871'), tipC=col('#f5a3a2'), low=col('#f39a9c'), line=col('#a8404a');
+  for(let i=0;i<P.count;i++){
+    let x=P.getX(i), y=P.getY(i); const z=P.getZ(i), t=z/0.62, s=y/Math.max(1e-4,0.27*(1-t));
+    y=(y>0?y*1.1:y*0.88)-0.06*t*t; x*=0.95; P.setXYZ(i,x,y,z);
+    const c=base.clone().lerp(tipC,ss(0.55,1,t)); if(s<0) c.lerp(low,0.25);
+    c.lerp(line,Math.exp(-((s/0.13)**2))*ss(0.98,0.85,t)*ss(0.02,0.1,t)); cols.push(c.r,c.g,c.b);
+  }
+  g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3)); g.computeVertexNormals();
+  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.35,clearcoat:0.6,clearcoatRoughness:0.35}));
+  beak.position.copy(HC).addScaledVector(DB,0.38); beak.rotation.x=Math.asin(0.26/Math.hypot(1,0.26)); headG.add(beak);
+}
+const eyeDirs=[-1,1].map(sg=>new V3(sg*0.72,0.22,0.52).normalize());
+const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH-0.02));
+const eyeMat=new THREE.MeshPhysicalMaterial({color:'#140c0c',roughness:0.12,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#ee8590',roughness:0.55});
+eyeDirs.forEach((e,k)=>{
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.066,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.082,0.028,12,40),ringMat);
+  ring.position.copy(HC).addScaledVector(e,RH+0.004); ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
+});
+
+/* perch and feet */
+const PC=new V3(0,-1.29,0), PR=0.11;
+const perch=new THREE.Mesh(new THREE.CylinderGeometry(PR,PR,7,28),new THREE.MeshStandardMaterial({color:'#a07c58',roughness:0.85}));
+perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
+{
+  const legMat=new THREE.MeshStandardMaterial({color:'#eba29b',roughness:0.6}), clawMat=new THREE.MeshStandardMaterial({color:'#f4ece6',roughness:0.5});
+  for(const sg of [-1,1]){
+    const fx=sg*0.23;
+    const tar=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.036,0.26,10),legMat); tar.position.set(fx,-1.05,0.02); tar.rotation.x=0.15; bird.add(tar);
+    for(const [ox,dir] of [[-0.055,1],[0,1],[0.055,1],[0,-1]]){
+      const pts=[];
+      for(let k=0;k<=8;k++){ const f=k/8, ang=dir>0?Math.PI/2-f*1.95:Math.PI/2+f*1.45, rr=PR+0.03;
+        pts.push(new V3(fx+ox*f*1.4,PC.y+rr*Math.sin(ang),rr*Math.cos(ang))); }
+      bird.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),16,0.024,8,false),legMat));
+      const claw=new THREE.Mesh(new THREE.SphereGeometry(0.022,10,8),clawMat); claw.position.copy(pts[8]); bird.add(claw);
+    }
+  }
+}
+
+/* ---------- feather layer: every feather is a card on a hinge with a spring ---------- */
+class FeatherLayer{
+  constructor(parent,defs,tex,o){
+    const n=this.n=defs.length; this.parent=parent; this.wg=o.wind;
+    const geo=new THREE.PlaneGeometry(1,1,2,6); geo.translate(0,0.5,0);
+    const P=geo.attributes.position;
+    for(let i=0;i<P.count;i++){ const x=P.getX(i), y=P.getY(i); P.setZ(i,-o.bend*y*y-o.cup*x*x); }
+    geo.computeVertexNormals();
+    const mat=new THREE.MeshStandardMaterial({map:tex,alphaTest:0.5,side:THREE.DoubleSide,roughness:0.85,metalness:0,alphaToCoverage:true});
+    const m=this.mesh=new THREE.InstancedMesh(geo,mat,n);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled=false; parent.add(m);
+    const F=k=>new Float32Array(n*k);
+    Object.assign(this,{R:F(3),T:F(3),N:F(3),S:F(3),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
+      th:F(1),om:F(1),ph:F(1),op:F(1),ruf:F(1),rufY:F(1),rv:F(1),pw:F(3),pv:F(3),tw:F(3),sw:F(3)});
+    this.started=false;
+    defs.forEach((d,i)=>{
+      const s=new V3().crossVectors(d.t,d.n).normalize(), i3=i*3;
+      this.R.set([d.root.x,d.root.y,d.root.z],i3); this.T.set([d.t.x,d.t.y,d.t.z],i3);
+      this.N.set([d.n.x,d.n.y,d.n.z],i3); this.S.set([s.x,s.y,s.z],i3);
+      this.W[i]=d.w; this.L[i]=d.L; this.rest[i]=this.th[i]=d.rest; this.pg[i]=d.puff;
+      this.K[i]=d.k; this.Cd[i]=2*Math.sqrt(d.k)*(d.zeta||0.3); this.ig[i]=d.inG; this.rv[i]=rnd();
+      m.setColorAt(i,d.color);
+    });
+    m.instanceColor.needsUpdate=true;
+  }
+  update(dt,env){
+    const e=this.parent.matrixWorld.elements, arr=this.mesh.instanceMatrix.array;
+    const {R,T,N,S,pw,pv,tw,sw}=this, Wd=env.wind*this.wg, wv=env.windV, tt=env.time, sub=2, h=dt/sub;
+    const decay=Math.exp(-dt/env.rufTau);
+    for(let i=0;i<this.n;i++){
+      const i3=i*3, lx=R[i3], ly=R[i3+1], lz=R[i3+2];
+      const wx=e[0]*lx+e[4]*ly+e[8]*lz+e[12], wy=e[1]*lx+e[5]*ly+e[9]*lz+e[13], wz=e[2]*lx+e[6]*ly+e[10]*lz+e[14];
+      const Tx=T[i3],Ty=T[i3+1],Tz=T[i3+2],Nx=N[i3],Ny=N[i3+1],Nz=N[i3+2],Sx=S[i3],Sy=S[i3+1],Sz=S[i3+2];
+      const tx=e[0]*Tx+e[4]*Ty+e[8]*Tz, ty=e[1]*Tx+e[5]*Ty+e[9]*Tz, tz=e[2]*Tx+e[6]*Ty+e[10]*Tz;
+      const nx=e[0]*Nx+e[4]*Ny+e[8]*Nz, ny=e[1]*Nx+e[5]*Ny+e[9]*Nz, nz=e[2]*Nx+e[6]*Ny+e[10]*Nz;
+      const sx=e[0]*Sx+e[4]*Sy+e[8]*Sz, sy=e[1]*Sx+e[5]*Sy+e[9]*Sz, sz=e[2]*Sx+e[6]*Sy+e[10]*Sz;
+      tw[i3]=tx; tw[i3+1]=ty; tw[i3+2]=tz; sw[i3]=sx; sw[i3+1]=sy; sw[i3+2]=sz;
+      let ax=0, ay=0, az=0;
+      if(this.started){
+        const vx=(wx-pw[i3])/dt, vy=(wy-pw[i3+1])/dt, vz=(wz-pw[i3+2])/dt;
+        ax=(vx-pv[i3])/dt; ay=(vy-pv[i3+1])/dt; az=(vz-pv[i3+2])/dt;
+        pv[i3]=vx; pv[i3+1]=vy; pv[i3+2]=vz;
+        const am=Math.hypot(ax,ay,az); if(am>500){ const f=500/am; ax*=f; ay*=f; az*=f; }
+      }
+      pw[i3]=wx; pw[i3+1]=wy; pw[i3+2]=wz;
+      const g=this.ig[i], fx=-ax, fy=-9.8-ay, fz=-az;          // inertial + gravity force
+      let tq=g*(fx*nx+fy*ny+fz*nz), tp=g*0.6*(fx*sx+fy*sy+fz*sz);
+      if(Wd>0){
+        const gust=env.gustE*(0.55+0.28*Math.sin(wx*3.1+wz*2.3+wy*1.7-tt*9)+0.2*Math.sin(wx*7.3-wy*5.1+wz*6.7-tt*15+1.7));
+        const along=tx*wv.x+ty*wv.y+tz*wv.z, face=-(nx*wv.x+ny*wv.y+nz*wv.z);
+        const k=Wd*gust*Math.min(1.35,Math.max(0,face+0.35));
+        tq+=k*(along<0?0.25-along*1.6:0.25-along*0.5);          // against the grain lifts, with the grain presses
+        tp+=k*0.4*(sx*wv.x+sy*wv.y+sz*wv.z);
+      }
+      this.ruf[i]*=decay; this.rufY[i]*=decay;
+      const tgt=this.rest[i]+env.puff*this.pg[i]+this.ruf[i], K=this.K[i], Cd=this.Cd[i], ry=this.rufY[i];
+      let th=this.th[i], om=this.om[i], ph=this.ph[i], op=this.op[i];
+      for(let s=0;s<sub;s++){
+        om+=(K*(tgt-th)-Cd*om+tq)*h; th+=om*h;
+        op+=(K*0.8*(ry-ph)-Cd*op+tp)*h; ph+=op*h;
+      }
+      if(th<-0.2){th=-0.2;om*=-0.2;} else if(th>1.35){th=1.35;om*=-0.2;}
+      if(ph<-0.7){ph=-0.7;op*=-0.2;} else if(ph>0.7){ph=0.7;op*=-0.2;}
+      this.th[i]=th; this.om[i]=om; this.ph[i]=ph; this.op[i]=op;
+      const c=Math.cos(ph), sn=Math.sin(ph), ct=Math.cos(th), st=Math.sin(th);
+      const t1x=Tx*c+Sx*sn, t1y=Ty*c+Sy*sn, t1z=Tz*c+Sz*sn, s1x=Sx*c-Tx*sn, s1y=Sy*c-Ty*sn, s1z=Sz*c-Tz*sn;
+      const w=this.W[i], L=this.L[i], o=i*16;
+      arr[o]=s1x*w; arr[o+1]=s1y*w; arr[o+2]=s1z*w; arr[o+3]=0;
+      arr[o+4]=(t1x*ct+Nx*st)*L; arr[o+5]=(t1y*ct+Ny*st)*L; arr[o+6]=(t1z*ct+Nz*st)*L; arr[o+7]=0;
+      arr[o+8]=(Nx*ct-t1x*st)*L; arr[o+9]=(Ny*ct-t1y*st)*L; arr[o+10]=(Nz*ct-t1z*st)*L; arr[o+11]=0;
+      arr[o+12]=lx; arr[o+13]=ly; arr[o+14]=lz; arr[o+15]=1;
+    }
+    this.started=true; this.mesh.instanceMatrix.needsUpdate=true;
+  }
+  pet(hp,v,R){
+    const {pw,tw,sw}=this, R2=R*R;
+    for(let i=0;i<this.n;i++){
+      const i3=i*3, dx=pw[i3]-hp.x, dy=pw[i3+1]-hp.y, dz=pw[i3+2]-hp.z, d2=dx*dx+dy*dy+dz*dz;
+      if(d2>R2) continue;
+      const wgt=(1-Math.sqrt(d2)/R)**2;
+      const along=v.x*tw[i3]+v.y*tw[i3+1]+v.z*tw[i3+2], side=v.x*sw[i3]+v.y*sw[i3+1]+v.z*sw[i3+2];
+      if(along<0){
+        const a=-along*wgt*(0.6+0.8*this.rv[i]);
+        this.ruf[i]=Math.min(1.1,this.ruf[i]+a*0.05); this.om[i]+=a*3;
+        this.rufY[i]=Math.max(-0.5,Math.min(0.5,this.rufY[i]+(this.rv[i]-0.5)*a*0.08));
+      } else {
+        const k=Math.max(0,1-wgt*along*0.12); this.ruf[i]*=k; this.rufY[i]*=k; this.om[i]-=wgt*along*2;
+      }
+      this.op[i]+=wgt*side*2.5;
+    }
+  }
+  tidy(f){ for(let i=0;i<this.n;i++){ this.ruf[i]*=f; this.rufY[i]*=f; } }
+}
+
+/* ---------- plant the feathers ---------- */
+const bodyDefs=[], headDefs=[], wingDefs=[], tailDefs=[];
+const toTail=AX.clone().negate();
+for(let i=0,NB=2100;i<NB;i++){
+  const u=fib(NB,i), dx=u.x, da=u.y, db=u.z;
+  const p=bodyPt(dx,da,db);
+  if(p.distanceTo(CH)<RH*0.97||da<-0.97) continue;
+  const n=bodyN(dx,da,db), t=toTail.clone().addScaledVector(n,-toTail.dot(n));
+  if(t.lengthSq()<1e-4) t.crossVectors(n,XX);
+  t.normalize();
+  const r=rnd(), L=0.3*(1+0.3*ss(-0.2,-0.9,da))*(0.88+0.24*r), wm=wingMask(dx,da,db);
+  bodyDefs.push({root:p.addScaledVector(n,-0.012),t,n,L,w:L*0.62,color:bodyColor(dx,da,db,rnd()),
+    rest:0.09+0.06*rnd(),puff:(0.55+0.12*ss(-0.1,-0.7,da))*(1-0.8*wm),k:200+rnd()*90,inG:0.1*L/0.3});
+}
+const headFlow=new V3(0,-0.35,-1).normalize();
+for(let i=0,NH=2300;i<NH;i++){
+  const u=fib(NH,i);
+  if(u.dot(DB)>0.86||eyeDirs.some(e=>u.dot(e)>0.955)) continue;
+  const pl=HC.clone().addScaledVector(u,RH);
+  if(inBody(pl.clone().add(NP))<0.9) continue;
+  const n=u.clone(), t=headFlow.clone().addScaledVector(n,-headFlow.dot(n));
+  if(t.lengthSq()<1e-4) t.crossVectors(n,XX);
+  t.normalize();
+  const r=rnd(), L=0.165*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
+  const tip=pl.clone().addScaledVector(t,L), mid=pl.clone().addScaledVector(t,L*0.5);
+  if(eyePos.some(e=>tip.distanceTo(e)<0.13||mid.distanceTo(e)<0.12)) continue;
+  headDefs.push({root:pl.addScaledVector(n,-0.008),t,n,L,w:L*0.62,color:headColor(u,rnd()),
+    rest:0.12,puff:0.42*ss(0.86,0.72,Math.max(...eyeDirs.map(e=>u.dot(e)))),k:280+rnd()*80,inG:0.2*L/0.3});
+}
+for(const sg of [-1,1]){                       // folded wings: primaries (cream) under secondaries (slate)
+  const TP=new V3().addScaledVector(AX,-1.2).addScaledVector(BX,-0.32).addScaledVector(XX,sg*0.32);
+  for(let j=0;j<9;j++){
+    const f=j/8, d=new V3(sg*0.8,0.45-0.6*f,-0.12-0.12*f).normalize(), n=bodyN(d.x,d.y,d.z);
+    const root=bodyPt(d.x,d.y,d.z).addScaledVector(n,0.05+0.014*j);
+    const t=TP.clone().sub(root); t.addScaledVector(n,-t.dot(n)).normalize();
+    wingDefs.push({root,t,n,L:1.22-0.5*f,w:0.25,color:(j<4?C.prim:C.wing2).clone().multiplyScalar(0.95+0.1*rnd()),
+      rest:0.02,puff:0.06,k:650,zeta:0.45,inG:0.05});
+  }
+}
+{                                              // tail
+  const d=new V3(0,-0.93,-0.3).normalize(), base=bodyPt(d.x,d.y,d.z);
+  const t0=new V3().addScaledVector(AX,-1).addScaledVector(BX,-0.45).normalize();
+  const n0=BX.clone().negate(); n0.addScaledVector(t0,-n0.dot(t0)).normalize();
+  for(let k=0;k<10;k++){
+    const c=(k-4.5)/4.5, t=t0.clone().applyAxisAngle(n0,c*0.16), s=new V3().crossVectors(t,n0);
+    const root=base.clone().addScaledVector(s,c*0.12).addScaledVector(n0,-Math.abs(c)*0.03-0.02);
+    tailDefs.push({root,t,n:n0.clone(),L:1.1+0.08*(1-Math.abs(c)),w:0.2,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
+      rest:0,puff:0,k:520,zeta:0.4,inG:0.06});
+  }
+}
+const contourTex=featherTexture(false), flightTex=featherTexture(true);
+const layers=[
+  new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
+  new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
+  new FeatherLayer(body,wingDefs,flightTex,{bend:0.5,cup:0.05,wind:140}),
+  new FeatherLayer(body,tailDefs,flightTex,{bend:0.03,cup:0.04,wind:140}),
+];
+$('cnt').textContent=layers.reduce((a,l)=>a+l.n,0).toLocaleString('ja-JP');
+
+/* ---------- wind streaks ---------- */
+const WN=70, wpos=new Float32Array(WN*6), wps=[...Array(WN)].map(()=>({p:new V3(rnd()*6-3,rnd()*3.4-1.5,rnd()*6-3),l:0.25+rnd()*0.4}));
+const wgeo=new THREE.BufferGeometry(); wgeo.setAttribute('position',new THREE.BufferAttribute(wpos,3));
+const wmat=new THREE.LineBasicMaterial({color:0x8a8f99,transparent:true,opacity:0,depthWrite:false});
+const wlines=new THREE.LineSegments(wgeo,wmat); wlines.frustumCulled=false; scene.add(wlines);
+
+/* ---------- UI and state ---------- */
+const env={wind:0,windV:new V3(),time:0,gustE:1,puff:0.15,rufTau:5};
+let puffCur=0.15, petMode=false;
+const shake={t:-1}, hop={t:-1,from:0};
+const head={y:0,p:0,r:0,vy:0,vp:0,vr:0,ty:0,tp:0,tr:0,next:1};
+const puffEl=$('puff'), windEl=$('wind'), wdirEl=$('wdir'), idleEl=$('idle');
+const dirNames=['前から','右前から','右から','右後ろから','後ろから','左後ろから','左から','左前から'];
+const showPuff=()=>$('puffV').textContent=Math.round(puffEl.value*100)+'%';
+const showWind=()=>{ const w=+windEl.value; $('windV').textContent=w===0?'無風':w<0.35?'そよ風':w<0.7?'強め':'突風'; };
+const showDir=()=>$('wdirV').textContent=dirNames[Math.round(wdirEl.value/45)%8];
+puffEl.addEventListener('input',showPuff); windEl.addEventListener('input',showWind); wdirEl.addEventListener('input',showDir);
+$('bFuku').addEventListener('click',()=>{ puffEl.value=puffEl.value<0.8?1:0.15; showPuff(); });
+$('bShake').addEventListener('click',()=>{ if(shake.t<0) shake.t=0; });
+$('bHop').addEventListener('click',()=>{ if(hop.t<0){ hop.t=0; hop.from=bird.rotation.y; } });
+$('bPet').addEventListener('click',e=>{
+  petMode=!petMode; e.currentTarget.setAttribute('aria-pressed',petMode); controls.enabled=!petMode;
+  stage.classList.toggle('pet',petMode);
+  $('hint').textContent=petMode?'ドラッグでなでる · 頭から尾へ = 整う、逆 = 乱れる':'ドラッグで回転 · ホイールやピンチでズーム';
+  if(!petMode) cursor.visible=false;
+});
+
+/* petting */
+const ray=new THREE.Raycaster(), ndc=new THREE.Vector2();
+const cursor=new THREE.Mesh(new THREE.RingGeometry(0.2,0.235,40),new THREE.MeshBasicMaterial({color:0xe2606b,transparent:true,opacity:0.75,depthTest:false,side:THREE.DoubleSide}));
+cursor.visible=false; cursor.renderOrder=10; scene.add(cursor);
+let petting=false, prevHit=null, prevT=0;
+const hitAt=ev=>{
+  const r=renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX-r.left)/r.width)*2-1,-((ev.clientY-r.top)/r.height)*2+1);
+  ray.setFromCamera(ndc,camera);
+  return ray.intersectObjects([bodyMesh,headMesh],false)[0]||null;
+};
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',ev=>{ if(!petMode) return; petting=true; prevHit=null; cv.setPointerCapture(ev.pointerId); });
+cv.addEventListener('pointerup',ev=>{ petting=false; prevHit=null; if(cv.hasPointerCapture(ev.pointerId)) cv.releasePointerCapture(ev.pointerId); });
+cv.addEventListener('pointerleave',()=>{ if(!petting) cursor.visible=false; });
+cv.addEventListener('pointermove',ev=>{
+  if(!petMode) return;
+  const h=hitAt(ev);
+  if(!h){ cursor.visible=false; prevHit=null; return; }
+  const n=h.face.normal.clone().transformDirection(h.object.matrixWorld);
+  cursor.visible=true; cursor.position.copy(h.point).addScaledVector(n,0.06);
+  cursor.quaternion.setFromUnitVectors(new V3(0,0,1),n);
+  const now=ev.timeStamp/1000;
+  if(petting&&prevHit){
+    const v=h.point.clone().sub(prevHit).divideScalar(Math.max(0.004,now-prevT));
+    if(v.length()>14) v.setLength(14);
+    if(v.length()>0.05) layers.forEach(l=>l.pet(h.point,v,0.32));
+  }
+  prevHit=h.point.clone(); prevT=now;
+});
+
+/* ---------- animation ---------- */
+const clock=new THREE.Clock(), Y=new V3(0,1,0);
+function updateHead(dt){
+  const t=env.time;
+  if(idleEl.checked){
+    if(t>head.next){ head.ty=(rnd()*2-1)*0.75; head.tr=rnd()<0.45?(rnd()*2-1)*0.5:(rnd()*2-1)*0.1; head.tp=rnd()*0.4-0.15; head.next=t+0.5+rnd()*1.7; }
+  } else { head.ty=head.tr=head.tp=0; }
+  const w=26;
+  for(const [k,vk,tk] of [['y','vy','ty'],['p','vp','tp'],['r','vr','tr']]){ head[vk]+=(w*w*(head[tk]-head[k])-2*w*head[vk])*dt; head[k]+=head[vk]*dt; }
+}
+function frame(){
+  const dt=Math.min(clock.getDelta(),1/30)||1/60; env.time+=dt; const t=env.time;
+  let pt=+puffEl.value; if(shake.t>=0&&shake.t<0.9) pt=1;
+  puffCur+=(pt-puffCur)*(1-Math.exp(-dt/(shake.t>=0?0.12:0.3)));
+  env.puff=puffCur+0.025*Math.sin(t*2*Math.PI*1.5);           // breathing
+  let extraRoll=0;
+  if(shake.t>=0){
+    shake.t+=dt; const st=shake.t-0.28;
+    const ang=(st>0&&st<0.6)?0.3*Math.sin(2*Math.PI*13*st)*Math.sin(Math.PI*st/0.6):0;
+    body.quaternion.setFromAxisAngle(AX,ang); extraRoll=ang*1.2;
+    if(st>0&&st<0.75) layers.forEach(l=>l.tidy(Math.exp(-dt/0.12)));
+    if(shake.t>1.05){ shake.t=-1; body.quaternion.identity(); }
+  }
+  if(hop.t>=0){
+    hop.t+=dt; const s=Math.min(1,hop.t/0.42);
+    bird.position.y=0.55*4*s*(1-s);
+    bird.rotation.y=hop.from+Math.PI*(s<0.5?2*s*s:1-((-2*s+2)**2)/2);
+    if(s>=1){ hop.t=-1; bird.position.y=0; }
+  }
+  updateHead(dt);
+  headG.rotation.set(head.p,head.y,head.r+extraRoll);
+  scene.updateMatrixWorld();
+  env.wind=+windEl.value;
+  const az=wdirEl.value*Math.PI/180;
+  env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
+  env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
+  for(const l of layers) l.update(dt,env);
+  shellU.uOff.value=0.028+0.075*puffCur;
+  wmat.opacity=Math.min(0.55,env.wind*0.7);
+  if(env.wind>0){
+    const sp=(2.5+6*env.wind)*dt, wv=env.windV;
+    wps.forEach((q,i)=>{
+      q.p.addScaledVector(wv,sp*(0.8+0.4*(i%5)/4));
+      if(q.p.dot(wv)>3.2){ q.p.addScaledVector(wv,-6.4); q.p.y=rnd()*3.4-1.5; }
+      if(Math.abs(q.p.x)>3.5) q.p.x=-Math.sign(q.p.x)*3.4; if(Math.abs(q.p.z)>3.5) q.p.z=-Math.sign(q.p.z)*3.4;
+      const o=i*6; wpos[o]=q.p.x; wpos[o+1]=q.p.y; wpos[o+2]=q.p.z;
+      wpos[o+3]=q.p.x-wv.x*q.l; wpos[o+4]=q.p.y-wv.y*q.l; wpos[o+5]=q.p.z-wv.z*q.l;
+    });
+    wgeo.attributes.position.needsUpdate=true;
+  }
+  controls.update();
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+$('msg').style.display='none';
+frame();
+</script>
+</body>
+</html>
