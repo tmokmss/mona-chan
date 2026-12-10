@@ -92,8 +92,8 @@ function vnoise(x,y){
   return (h(xi,yi)*(1-u)+h(xi+1,yi)*u)*(1-v)+(h(xi,yi+1)*(1-u)+h(xi+1,yi+1)*u)*v;
 }
 const col = h => new THREE.Color(h);
-const C = { cap:col('#141417'), cheek:col('#f4f3ef'), grey:col('#a9adb3'), chest:col('#7b8088'), back:col('#999ea4'),
-  wing:col('#5f646b'), belly:col('#efeae0'), tailc:col('#2a2b2f'), collar:col('#7a8088'), nape:col('#9a9fa5'), prim:col('#ece6d8'), wing2:col('#666b72'), tail:col('#17171a') };
+const C = { cap:col('#141417'), cheek:col('#f4f3ef'), grey:col('#a2a5aa'), chest:col('#62666c'), back:col('#999ca1'),
+  wing:col('#6e7178'), belly:col('#f4efe6'), tailc:col('#2a2b2f'), collar:col('#7a8088'), nape:col('#9a9fa5'), prim:col('#ece6d8'), wing2:col('#4a4c52'), tail:col('#17171a') };
 
 /* ---------- renderer / scene ---------- */
 const stage = $('stage');
@@ -115,7 +115,7 @@ ro.observe(stage);
 
 scene.add(new THREE.HemisphereLight(0xfff8f0, 0x86786a, 1.7));
 const key = new THREE.DirectionalLight(0xfff0e0, 2.8); key.position.set(3,5,4); scene.add(key);
-const rim = new THREE.DirectionalLight(0xdde6ff, 2.2); rim.position.set(-3,2.5,-4.5); scene.add(rim);
+const rim = new THREE.DirectionalLight(0xf4f2f0, 2.0); rim.position.set(-3,2.5,-4.5); scene.add(rim);
 const fill = new THREE.DirectionalLight(0xffffff, 0.8); fill.position.set(-4,0,3); scene.add(fill);
 
 /* ---------- textures ---------- */
@@ -151,15 +151,15 @@ const downTex=(()=>{ const S=128, d=new Uint8Array(S*S*4);
   const t=new THREE.DataTexture(d,S,S); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.needsUpdate=true; return t; })();
 
 /* ---------- bird geometry (body frame: x right, y up, z forward) ---------- */
-const TILT=25*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
+const TILT=40*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
 const AX=new V3(0,Math.cos(TILT),Math.sin(TILT)), BX=new V3(0,-Math.sin(TILT),Math.cos(TILT)), XX=new V3(1,0,0);
-const RA=1.28, RB=0.78, RX=0.84, RH=0.46;
-const CH=new V3().addScaledVector(AX,1.2).addScaledVector(BX,0.26);   // head centre (body frame)
-const NP=new V3().addScaledVector(AX,0.92).addScaledVector(BX,0.1);   // neck pivot
+const RA=1.28, RB=0.64, RX=0.76, RH=0.4;
+const CH=new V3().addScaledVector(AX,1.2).addScaledVector(BX,0.1);   // head centre (body frame)
+const NP=new V3().addScaledVector(AX,0.95).addScaledVector(BX,0.04);   // neck pivot
 const HC=CH.clone().sub(NP);                                           // head centre (head frame)
 const eyeDirs=[-1,1].map(sg=>new V3(sg*0.64,0.24,0.64).normalize());
-const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH-0.02));
-const taper=(da,db)=>1-(db===undefined?0.3*ss(-0.1,-1,da):db>0?0.25*ss(-0.3,-1,da):0.5*ss(0.2,-1,da)); // body narrows toward the tail, belly stays round
+const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH-0.012));
+const taper=(da,db)=>1-(db===undefined?0.45*ss(0.3,-1,da):db>0?0.25*ss(-0.3,-1,da):0.5*ss(0.2,-1,da)); // body narrows toward the tail, belly stays round
 const chest=(da,db)=>db>0?1+0.14*ss(-0.6,0.1,da)*ss(0.95,0.45,da):1;    // breast bulges forward
 const bodyPt=(dx,da,db,o=new V3())=>{ const f=taper(da), fb=taper(da,db); return o.set(0,0,0).addScaledVector(XX,dx*RX*f).addScaledVector(AX,da*RA).addScaledVector(BX,db*RB*fb*chest(da,db)); };
 const bodyN=(dx,da,db)=>{
@@ -172,7 +172,7 @@ const clamp1=a=>Math.max(-1,Math.min(1,a));
 const bodyParam=p=>{ const a=p.dot(AX)/RA, ac=clamp1(a), bb=p.dot(BX); return new V3(p.dot(XX)/(RX*taper(ac)),a,bb/(RB*taper(ac,bb)*(bb>0?chest(ac,1):1))); };
 /* one continuous surface: tapered body and head sphere joined by a smooth union, so there is no neck crease */
 const smin=(a,b,k)=>{ const h=Math.max(k-Math.abs(a-b),0)/k; return Math.min(a,b)-h*h*k*0.25; };
-const sdf=p=>{ const bp=bodyParam(p); return smin((bp.length()-1)*0.7,p.distanceTo(CH)-RH,0.22); };
+const sdf=p=>{ const bp=bodyParam(p); const q=p.clone().sub(CH); q.y/=q.y>0?0.86:1; q.z/=1.05; return smin((bp.length()-1)*0.7,(q.length()-RH)*0.86,0.22); };
 const _sv=new V3();
 const surf=(o,d)=>{ let a=0,b=3; for(let i=0;i<36;i++){ const m=(a+b)/2; if(sdf(_sv.copy(o).addScaledVector(d,m))<0) a=m; else b=m; } return o.clone().addScaledVector(d,(a+b)/2); };
 const sdfN=p=>{ const e=1e-3, g=new V3(); for(const [k,ax] of [['x',0],['y',1],['z',2]]){ const q1=p.clone(), q2=p.clone(); q1.setComponent(ax,q1.getComponent(ax)+e); q2.setComponent(ax,q2.getComponent(ax)-e); g[k]=sdf(q1)-sdf(q2); } return g.normalize(); };
@@ -183,13 +183,13 @@ const fib=(n,i)=>{ const y=1-2*(i+0.5)/n, r=Math.sqrt(1-y*y), a=i*2.399963229728
 const wingMask=(dx,da,db)=>ss(0.3,0.55,Math.abs(dx))*ss(0.45,0.15,db)*ss(0.62,0.42,da);
 function bodyColor(dx,da,db,r){
   const c=C.grey.clone();
-  c.lerp(C.chest,ss(0.05,0.4,db)*ss(-0.25,-0.05,da)*ss(0.3,0.1,da));
+  c.lerp(C.chest,ss(0.05,0.4,db)*ss(0.02,0.14,da)*ss(0.4,0.26,da));
   c.lerp(C.back,ss(0,-0.4,db));
   c.lerp(C.collar,ss(0.35,0.62,da)*ss(-0.6,-0.1,db)*0.85);
-  c.lerp(C.belly,ss(-0.08,-0.2,da)*ss(-0.45,-0.05,db));
+  c.lerp(C.belly,ss(0.12-0.1*(1-Math.abs(dx)),0.04-0.1*(1-Math.abs(dx)),da)*ss(-0.45,-0.05,db));
   c.lerp(C.wing,wingMask(dx,da,db));
   c.lerp(C.tailc,ss(-0.7,-0.9,da)*ss(-0.1,-0.4,db));
-  c.lerp(C.belly,ss(-0.75,-0.95,da)*ss(-0.15,0.2,db));
+  c.lerp(C.belly,ss(-0.7,-0.9,da)*ss(-0.35,0.1,db));
   return c.multiplyScalar(0.95+0.1*r);
 }
 const CK=new V3(0.9,-0.48,0.08).normalize();
@@ -204,7 +204,7 @@ function headColor(u,r){
   c.lerp(C.cheek,Math.max(cheek,face)*(1-chin));
   c.lerp(C.collar,throat*(1-cheek*0.7)); c.lerp(C.nape,nape*(1-cheek*0.7));
   const fx=Math.hypot((u.x-0.16)*1.1,(u.y-0.42)*1.5)+0.12*(vnoise(u.x*7+3,u.y*7)-0.5)+0.06*(vnoise(u.y*19,u.x*19)-0.5);
-  c.lerp(C.cheek,0.95*ss(0.27,0.2,fx)*ss(0.45,0.65,u.z));                // irregular white patch on the forehead
+  c.lerp(C.cheek,0.95*ss(0.36,0.27,fx)*ss(0.4,0.6,u.z));                // irregular white patch on the forehead
   for(const [v,th] of FLECKS) c.lerp(C.cheek,0.85*ss(th,th+0.006,u.dot(v)));
   if(cheek<0.2&&r<0.04&&u.y>0) c.lerp(C.cheek,0.6);
   return c.multiplyScalar(0.95+0.1*r);
@@ -227,9 +227,9 @@ const skin={};
   skinGeo.computeVertexNormals(); skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3));
   const sm=new Float32Array(P.count), e=new V3();
-  for(let i=0;i<P.count;i++){ e.set(P.getX(i),P.getY(i),P.getZ(i)).sub(NP); sm[i]=Math.min(...eyePos.map(q=>ss(0.09,0.14,e.distanceTo(q)))); }
+  for(let i=0;i<P.count;i++){ e.set(P.getX(i),P.getY(i),P.getZ(i)).sub(NP); sm[i]=Math.min(...eyePos.map(q=>ss(0.07,0.11,e.distanceTo(q)))); }
   skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1));
-  skinGeo.setAttribute('color',new THREE.BufferAttribute(cols.map(v=>v*0.6),3));
+  skinGeo.setAttribute('color',new THREE.BufferAttribute(cols.map(v=>v*0.85),3));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
   const idx=[]; for(let i=0;i<P.count;i++) if(W[i]>1e-3) idx.push(i);
   Object.assign(skin,{idx,W,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
@@ -259,7 +259,7 @@ void main(){vSm=sm;vec3 p=position+normal*uOff*uLayer*sm;vec4 wp=modelMatrix*vec
 const SFS=`uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){float h=texture2D(uTex,vUv*uRep).r;if(h<uLayer*0.9+0.05||vSm<0.5)discard;vec3 n=normalize(vN);
 float d=max(dot(n,uKey),0.0);float hemi=0.5+0.5*n.y;float rim=pow(1.0-max(dot(n,normalize(vV)),0.0),3.0);
-vec3 c=vC*(0.3+0.3*hemi+0.8*d)*mix(0.5,1.0,uLayer)+vC*rim*uLayer*0.7;gl_FragColor=vec4(c,1.0);
+vec3 c=vC*(0.3+0.3*hemi+0.8*d)*mix(0.78,1.0,uLayer)+vC*rim*uLayer*0.7;gl_FragColor=vec4(c,1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
@@ -270,48 +270,63 @@ addShells(skinGeo,body,[16,10]);
 
 /* beak and eyes */
 {                                              // thick conical finch beak: domed upper mandible, flatter lower one
-  const BL=0.62, NT=40, NA=64, pos=[], cols=[], idx=[];
-  const base=col('#e8505c'), tipC=col('#f49a9a'), low=col('#f3a3a5'), line=col('#b03c48');
+  const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
+  const base=col('#e8505a'), tipC=col('#f7c9c4'), low=col('#f2a9a8'), line=col('#a8394a');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-t,0.75), hw=0.31*k, hu=0.34*Math.pow(1-t,0.7), hl=0.22*Math.pow(1-t,0.95), yc=-0.045*t*t;
+    const t=i/NT, k=Math.pow(1-t,0.75), hw=0.31*k, hu=0.3*Math.pow(1-t,0.75), hl=0.28*Math.pow(1-t,0.95), yc=-0.045*t*t;
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=sy>=0;
       const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.75), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.9:0.7);
       pos.push(x,y,t*BL);
-      const c=base.clone().lerp(tipC,ss(0.5,1,t)); if(!up) c.lerp(low,0.35);
-      c.lerp(line,Math.exp(-((sy/0.08)**2))*ss(0.02,0.12,t)*(Math.abs(cx)>0.3?1:0)); cols.push(c.r,c.g,c.b);
+      const c=base.clone().lerp(tipC,ss(0.45,1,t)); if(!up) c.lerp(low,0.45);
+      c.lerp(line,0.8*Math.exp(-((sy/0.06)**2))*ss(0.02,0.1,t)*ss(0.2,0.4,Math.abs(cx))); cols.push(c.r,c.g,c.b);
     }
   }
   for(let i=0;i<NT;i++) for(let j=0;j<NA;j++){ const a=i*(NA+1)+j, b=a+NA+1; idx.push(a,b,a+1,a+1,b,b+1); }
   const g=new THREE.BufferGeometry(); g.setIndex(idx);
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
   g.computeVertexNormals();
-  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.35,clearcoat:0.6,clearcoatRoughness:0.35,side:THREE.DoubleSide}));
-  beak.position.copy(HC).addScaledVector(DB,RH*0.5); beak.rotation.x=Math.asin(0.1/Math.hypot(1,0.1)); headG.add(beak);
+  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.5,clearcoat:0.25,clearcoatRoughness:0.5,side:THREE.DoubleSide}));
+  beak.position.copy(HC).addScaledVector(DB,RH*0.42); beak.position.y-=0.02; beak.rotation.x=Math.asin(0.1/Math.hypot(1,0.1)); headG.add(beak);
 }
-const eyeMat=new THREE.MeshPhysicalMaterial({color:'#140c0c',roughness:0.12,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#f2a3ab',roughness:0.55});
+const eyeMat=new THREE.MeshPhysicalMaterial({color:'#140c0c',roughness:0.12,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#c85a6a',roughness:0.85});
 eyeDirs.forEach((e,k)=>{
-  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.064,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.075,0.018,12,40),ringMat);
-  ring.position.copy(HC).addScaledVector(e,RH+0.02); ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.052,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.058,0.008,12,40),ringMat);
+  ring.position.copy(HC).addScaledVector(e,RH+0.004); ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
 });
 
-/* perch and feet */
-const PC=new V3(0,-1.72,0), PR=0.11;
+/* legs, feet and perch: legs leave the rear of the belly in white thigh tufts, the tarsus runs forward-down and splays out, three toes fan over the perch and one grips behind */
+const PR=0.11, LEG=[-1,1].map(sg=>{
+  const E=surf(new V3(),new V3(sg*0.42,-1,-0.12).normalize());
+  const J=E.clone().add(new V3(sg*0.03,-0.07,-0.05));
+  const F=J.clone().addScaledVector(new V3(sg*0.4,-0.82,0.42).normalize(),0.6);
+  return {sg,E,J,F};
+});
+const PC=new V3(0,LEG[0].F.y-PR-0.025,LEG[0].F.z);
 const perch=new THREE.Mesh(new THREE.CylinderGeometry(PR,PR,7,28),new THREE.MeshStandardMaterial({color:'#a07c58',roughness:0.85}));
 perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
 {
-  const legMat=new THREE.MeshStandardMaterial({color:'#eba29b',roughness:0.6}), clawMat=new THREE.MeshStandardMaterial({color:'#f4ece6',roughness:0.5});
-  for(const sg of [-1,1]){
-    const fx=sg*0.36, top=new V3(sg*0.15,-0.9,0.1), bot=new V3(fx,PC.y+PR+0.03,0.02), mid=top.clone().add(bot).multiplyScalar(0.5);
-    const tar=new THREE.Mesh(new THREE.CylinderGeometry(0.036,0.042,top.distanceTo(bot),12),legMat);
-    tar.position.copy(mid); tar.quaternion.setFromUnitVectors(new V3(0,1,0),top.clone().sub(bot).normalize()); bird.add(tar);
-    for(const [ox,dir] of [[-0.055,1],[0,1],[0.055,1],[0,-1]]){
+  const skinC=col('#f0b8b0'), legMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.75}), clawMat=new THREE.MeshStandardMaterial({color:'#f6efe9',roughness:0.45});
+  const scaled=(geo,along)=>{ const P=geo.attributes.position, c=[]; for(let i=0;i<P.count;i++){ const v=along(P,i), k=0.9+0.1*Math.pow(Math.abs(Math.sin(v*Math.PI)),0.3); c.push(skinC.r*k,skinC.g*k,skinC.b*k); } geo.setAttribute('color',new THREE.Float32BufferAttribute(c,3)); return geo; };
+  for(const {sg,E,J,F} of LEG){
+    const len=J.distanceTo(F), tar=new THREE.Mesh(scaled(new THREE.CylinderGeometry(0.026,0.032,len,12,24),(P,i)=>P.getY(i)/0.035),legMat);
+    tar.position.copy(J).add(F).multiplyScalar(0.5); tar.quaternion.setFromUnitVectors(new V3(0,1,0),J.clone().sub(F).normalize()); bird.add(tar);
+    const heel=new THREE.Mesh(new THREE.SphereGeometry(0.034,12,10),legMat); heel.geometry=scaled(heel.geometry,()=>0.5); heel.position.copy(J); bird.add(heel);
+    const tuft=new THREE.SphereGeometry(1,24,16); tuft.scale(0.1,0.14,0.11);
+    const tb=C.belly.clone().multiplyScalar(0.9), tc=new Float32Array(tuft.attributes.position.count*3).map((_,i)=>[tb.r,tb.g,tb.b][i%3]);
+    tuft.setAttribute('dcol',new THREE.BufferAttribute(tc,3)); tuft.setAttribute('color',new THREE.BufferAttribute(tc.map(v=>v*0.8),3));
+    tuft.setAttribute('sm',new THREE.BufferAttribute(new Float32Array(tuft.attributes.position.count).fill(1),1));
+    const tg=new THREE.Group(); tg.position.copy(E).lerp(J,0.35).add(new V3(-sg*0.03,0.02,0.02)); bird.add(tg);
+    tg.add(new THREE.Mesh(tuft,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1}))); addShells(tuft,tg,[3,3]);
+    const RR=PR+0.022;
+    for(const [a,L] of [[-0.45,0.4],[0,0.5],[0.45,0.4],[Math.PI,0.34]]){
       const pts=[];
-      for(let k=0;k<=8;k++){ const f=k/8, ang=dir>0?Math.PI/2-f*1.95:Math.PI/2+f*1.45, rr=PR+0.03;
-        pts.push(new V3(fx+ox*f*1.4,PC.y+rr*Math.sin(ang),rr*Math.cos(ang))); }
-      bird.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),16,0.03,8,false),legMat));
-      const claw=new THREE.Mesh(new THREE.SphereGeometry(0.022,10,8),clawMat); claw.position.copy(pts[8]); bird.add(claw);
+      for(let k=0;k<=12;k++){ const u=k/12*L, ph=u*Math.cos(a)/RR; pts.push(new V3(F.x+u*Math.sin(a),PC.y+RR*Math.cos(ph),PC.z+RR*Math.sin(ph))); }
+      const curve=new THREE.CatmullRomCurve3(pts);
+      bird.add(new THREE.Mesh(scaled(new THREE.TubeGeometry(curve,24,0.019,8,false),(P,i)=>Math.floor(i/9)/3),legMat));
+      const claw=new THREE.Mesh(new THREE.ConeGeometry(0.013,0.07,8),clawMat);
+      claw.position.copy(pts[12]); claw.quaternion.setFromUnitVectors(new V3(0,1,0),curve.getTangent(1)); claw.position.addScaledVector(curve.getTangent(1),0.03); bird.add(claw);
     }
   }
 }
@@ -443,34 +458,34 @@ for(let i=0,NH=2300;i<NH;i++){
   const pl=ps.clone().sub(NP), n=sdfN(ps), t=headFlow.clone().addScaledVector(n,-headFlow.dot(n));
   if(t.lengthSq()<1e-4) t.crossVectors(n,XX);
   t.normalize();
-  const r=rnd(), L=0.135*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
+  const r=rnd(), L=0.12*(0.75+0.4*ss(0.9,-0.3,u.z))*(0.88+0.24*r);
   const tip=pl.clone().addScaledVector(t,L), mid=pl.clone().addScaledVector(t,L*0.5);
-  if(eyePos.some(e=>tip.distanceTo(e)<0.13||mid.distanceTo(e)<0.12)) continue;
+  if(eyePos.some(e=>tip.distanceTo(e)<0.12||mid.distanceTo(e)<0.11)) continue;
   headDefs.push({root:pl.addScaledVector(n,-0.008),t,n,L,w:L*0.62,color:surfColor(ps,rnd()),
     rest:0.05,puff:0.42*ss(0.86,0.72,Math.max(...eyeDirs.map(e=>u.dot(e)))),k:280+rnd()*80,inG:0.2*L/0.3});
 }
 const wingDir=new V3().addScaledVector(AX,-1).addScaledVector(BX,-0.2).normalize();
-const WROWS=[{da:0.36,L:0.55,w:0.3,off:0.07},{da:0.18,L:0.85,w:0.3,off:0.055},{da:0.02,L:1.05,w:0.27,off:0.04}];
+const WROWS=[{da:0.16,L:1.05,w:0.3,off:0.055},{da:0.02,L:1.28,w:0.27,off:0.04}];
 for(const sg of [-1,1]){                       // folded wings: coverts over secondaries over primaries, cream along the lower edge
   WROWS.forEach((row,r)=>{
     for(let j=0;j<7;j++){
-      const v=j/6, cream=r===2&&j===6, db=-0.66+0.62*(cream?1.12:v), dx=sg*Math.sqrt(Math.max(0.05,1-row.da*row.da-db*db)), nb=bodyN(dx,row.da,db);
+      const v=j/6, cream=r===1&&j===6, db=-0.66+0.62*(cream?1.12:v), dx=sg*Math.sqrt(Math.max(0.05,1-row.da*row.da-db*db)), nb=bodyN(dx,row.da,db);
       const root=bodyPt(dx,row.da,db).addScaledVector(nb,row.off+0.004*j-(cream?0.02:0));
       const t=wingDir.clone().addScaledVector(nb,-wingDir.dot(nb)).normalize();
-      wingDefs.push({root,t,n:nb,L:row.L*(1-0.12*v)*(0.95+0.1*rnd()),w:cream?0.16:row.w,color:(cream?C.prim:r===0?C.wing:C.wing2).clone().multiplyScalar(0.95+0.1*rnd()),
-        rest:-0.05,puff:0.05+0.04*(2-r),k:650,zeta:0.45,inG:0.05});
+      wingDefs.push({root,t,n:nb,L:row.L*(1-0.12*v)*(0.95+0.1*rnd()),w:cream?0.16:row.w,color:(cream?C.prim:[C.wing,C.wing2][r]).clone().multiplyScalar(0.95+0.1*rnd()),
+        rest:-0.05,puff:0.05+0.04*(1-r),k:650,zeta:0.45,inG:0.05});
     }
   });
 }
 {                                              // tail
-  const d=new V3(0,-0.93,-0.3).normalize(), base=bodyPt(d.x,d.y,d.z);
-  const t0=new V3().addScaledVector(AX,-1).addScaledVector(BX,-0.45).normalize();
+  const d=new V3(0,-0.9,-0.42).normalize(), base=bodyPt(d.x,d.y,d.z);
+  const t0=new V3().addScaledVector(AX,-1).addScaledVector(BX,-0.3).normalize();
   const n0=BX.clone().negate(); n0.addScaledVector(t0,-n0.dot(t0)).normalize();
   for(let k=0;k<12;k++){
     const c=(k-5.5)/5.5, t=t0.clone().applyAxisAngle(n0,c*0.15), s=new V3().crossVectors(t,n0);
     const n=n0.clone().applyAxisAngle(t,-c*0.7);
     const root=base.clone().addScaledVector(s,c*0.1).addScaledVector(n0,-Math.abs(c)*0.08-0.02);
-    tailDefs.push({root,t,n,L:1.2+0.12*(1-Math.abs(c)),w:0.34,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
+    tailDefs.push({root,t,n,L:1.45+0.12*(1-Math.abs(c)),w:0.3,color:C.tail.clone().multiplyScalar(0.9+0.2*rnd()),
       rest:0,puff:0,k:520,zeta:0.4,inG:0.06});
   }
 }
