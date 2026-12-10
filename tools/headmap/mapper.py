@@ -14,7 +14,7 @@ photos = json.load(open("photos.json"))
 def look(d):
     z = -d / np.linalg.norm(d); x = np.cross(z, [0, 1, 0]); x /= np.linalg.norm(x); return np.stack([x, np.cross(z, x), z])
 def P(p, X): R = Rot.from_rotvec(p[:3]).as_matrix(); return p[3] * (R @ X.T).T[:, :2] + p[4:6]
-def tps_fit(src, dst, lam=300.0):
+def tps_fit(src, dst, lam=30.0):
     n = len(src); K = np.linalg.norm(src[:, None] - src[None], axis=2); K = np.where(K > 0, K**2 * np.log(K + 1e-12), 0) + lam * np.eye(n)
     Pm = np.hstack([np.ones((n, 1)), src]); A = np.zeros((n + 3, n + 3)); A[:n, :n] = K; A[:n, n:] = Pm; A[n:, :n] = Pm.T
     b = np.zeros((n + 3, 2)); b[:n] = dst; return src, np.linalg.solve(A, b)
@@ -38,11 +38,11 @@ for name, ph in photos.items():
     best_x = np.concatenate([Rot.from_matrix(view(*z[:3])).as_rotvec(), z[3:6]])
     p = best_x; R = Rot.from_rotvec(p[:3]).as_matrix(); v = -R[2]
     q2 = P(p, Q); facing = N @ v
-    # crown: topmost silhouette point above the eye
-    eye2 = P(p, (L["eyeR" if "eyeR" in feat else "eyeL"] - CH)[None])[0]
-    sil = (np.abs(facing) < 0.25) & (np.abs(q2[:, 0] - eye2[0]) < 0.12 * p[3]) & (q2[:, 1] < eye2[1])
-    crown2 = q2[sil][np.argmin(q2[sil][:, 1])]
-    src = np.vstack([P(p, X), crown2]); dst = np.vstack([uv, ph["pts"]["crown"]])
+    # outline: each photo outline point pulls the nearest point of the model's silhouette onto it
+    sil = np.abs(facing) < 0.2; s2 = q2[sil]; src = [P(p, X)]; dst = [uv]
+    for o in ph["outline"]:
+        src.append(s2[np.argmin(((s2 - o) ** 2).sum(1))][None]); dst.append(np.array(o, float)[None])
+    src = np.vstack(src); dst = np.vstack(dst)
     m = tps_fit(src, dst); xy = tps_apply(m, q2)
     ok = (facing > 0.2) & (xy[:, 0] >= 0) & (xy[:, 1] >= 0) & (xy[:, 0] < W - 1) & (xy[:, 1] < H - 1)
     ix, iy = xy[ok, 0].round().astype(int), xy[ok, 1].round().astype(int); rgb = im[iy, ix]
@@ -52,7 +52,7 @@ for name, ph in photos.items():
     eyep = np.array(ph["pts"].get("eyeR", ph["pts"].get("eyeL"))); yy, xx = np.mgrid[:H, :W]
     eyedisk = (xx - eyep[0]) ** 2 + (yy - eyep[1]) ** 2 < (0.3 * np.linalg.norm(eyep - np.array(ph["pts"]["crown"]))) ** 2
     pink = (im[..., 0] > im[..., 2] * 1.12) & (im[..., 0] > 90)
-    hs_ = np.linalg.norm(eyep - np.array(ph['pts']['crown'])); cm = ndi.binary_erosion(cm, iterations=max(2, int(0.15 * hs_)))
+    hs_ = np.linalg.norm(eyep - np.array(ph['pts']['crown'])); cm = ndi.binary_erosion(cm, iterations=max(3, int(0.06 * hs_)))
     usable = cm & ~eyedisk & ~pink; Lph = im @ [0.3, 0.59, 0.11] / 255
     lo = np.percentile(Lph[usable], 20); hi = max(np.percentile(Lph[usable], 98), lo + 0.5)
     inside = usable[iy[notbeak], ix[notbeak]]
