@@ -151,11 +151,11 @@ const downTex=(()=>{ const S=128, d=new Uint8Array(S*S*4);
   const t=new THREE.DataTexture(d,S,S); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.needsUpdate=true; return t; })();
 
 /* ---------- bird geometry (body frame: x right, y up, z forward) ---------- */
-const TILT=40*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
+const TILT=58*Math.PI/180, DB=new V3(0,-0.1,1).normalize();
 const AX=new V3(0,Math.cos(TILT),Math.sin(TILT)), BX=new V3(0,-Math.sin(TILT),Math.cos(TILT)), XX=new V3(1,0,0);
 const RA=1.32, RB=0.58, RX=0.66, RH=0.46;
-const CH=new V3().addScaledVector(AX,1.2).addScaledVector(BX,0.1);   // head centre (body frame)
-const NP=new V3().addScaledVector(AX,0.95).addScaledVector(BX,0.04);   // neck pivot
+const CH=new V3().addScaledVector(AX,1.05).add(new V3(0,0.36,0.02));   // head centre (body frame)
+const NP=new V3().addScaledVector(AX,0.8).add(new V3(0,0.24,0));   // neck pivot
 const HC=CH.clone().sub(NP);                                           // head centre (head frame)
 const eyeDirs=[-1,1].map(sg=>new V3(sg*0.64,0.24,0.64).normalize());
 const eyePos=eyeDirs.map(e=>HC.clone().addScaledVector(e,RH-0.012));
@@ -299,9 +299,9 @@ eyeDirs.forEach((e,k)=>{
 
 /* legs, feet and perch: the tarsus comes out of the belly feathers at the rear, runs forward-down and splays out; three toes fan over the perch and one grips behind */
 const PR=0.11, LEG=[-1,1].map(sg=>{
-  const E=surf(new V3(),new V3(sg*0.42,-1,-0.12).normalize());
+  const E=surf(new V3(),new V3(sg*0.36,-1,0.05).normalize());
   const J=E.clone().multiplyScalar(0.93);                           // starts inside the belly so the feathers hide the joint
-  const F=E.clone().addScaledVector(new V3(sg*0.35,-0.85,0.4).normalize(),0.4);
+  const F=E.clone().addScaledVector(new V3(sg*0.25,-0.8,0.55).normalize(),0.2);
   return {sg,E,J,F};
 });
 const PC=new V3(0,LEG[0].F.y-PR-0.025,LEG[0].F.z);
@@ -459,21 +459,21 @@ for(let i=0,NH=2300;i<NH;i++){
     rest:0.05,puff:0.42*ss(0.86,0.72,Math.max(...eyeDirs.map(e=>u.dot(e)))),k:280+rnd()*80,inG:0.2*L/0.3});
 }
 const wingDir=new V3().addScaledVector(AX,-1).addScaledVector(BX,-0.2).normalize();
-const WROWS=[{da:0.16,L:1.05,w:0.3,off:0.055},{da:0.02,L:1.28,w:0.27,off:0.04}];
+const WROWS=[{da:0.1,L:1.0,w:0.3,off:0.0},{da:-0.04,L:1.38,w:0.27,off:-0.004}];
 for(const sg of [-1,1]){                       // folded wings: coverts over secondaries over primaries, cream along the lower edge
   WROWS.forEach((row,r)=>{
     for(let j=0;j<7;j++){
       const v=j/6, cream=r===1&&j===6, db=-0.66+0.62*(cream?1.12:v), dx=sg*Math.sqrt(Math.max(0.05,1-row.da*row.da-db*db)), nb=bodyN(dx,row.da,db);
       const root=bodyPt(dx,row.da,db).addScaledVector(nb,row.off+0.004*j-(cream?0.02:0));
       const t=wingDir.clone().addScaledVector(nb,-wingDir.dot(nb)).normalize();
-      wingDefs.push({root,t,n:nb,L:row.L*(1-0.12*v)*(0.95+0.1*rnd()),w:cream?0.16:row.w,color:(cream?C.prim:[C.wing,C.wing2][r]).clone().multiplyScalar(0.95+0.1*rnd()),
+      wingDefs.push({root,t,n:nb,L:row.L*(1-0.12*v)*(0.95+0.1*rnd()),w:cream?0.16:row.w,color:(cream?C.prim:[C.back,C.wing2][r]).clone().multiplyScalar(0.95+0.1*rnd()),
         rest:-0.05,puff:0.05+0.04*(1-r),k:650,zeta:0.45,inG:0.05});
     }
   });
 }
 {                                              // tail
   const d=new V3(0,-0.9,-0.42).normalize(), base=bodyPt(d.x,d.y,d.z);
-  const t0=new V3().addScaledVector(AX,-1).addScaledVector(BX,-0.3).normalize();
+  const t0=new V3().addScaledVector(AX,-1).addScaledVector(BX,0.15).normalize();
   const n0=BX.clone().negate(); n0.addScaledVector(t0,-n0.dot(t0)).normalize();
   for(let k=0;k<12;k++){
     const c=(k-5.5)/5.5, t=t0.clone().applyAxisAngle(n0,c*0.15), s=new V3().crossVectors(t,n0);
