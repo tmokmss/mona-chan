@@ -202,9 +202,18 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
 const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+META.eyeR[1])/2, EZ=(META.eyeL[2]+META.eyeR[2])/2;   // the two side views disagree a little: use the mean of both eyes
 const eyesB=[new V3(-EX,EY,EZ),new V3(EX,EY,EZ)].map(e=>{ e.z+=EYE_FWD; return e.addScaledVector(sdfN(e),-sdf(e)); });   // stylized: eyes a little further forward (more face-on), kept on the surface                        // the bird's right eye first, like LEG
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
-const NP=CH.clone().add(new V3(0,-0.24,-0.22));                        // neck pivot
-const HC=CH.clone().sub(NP), ND=HC.clone().normalize();
-const headW=p=>ss(-0.02,0.2,p.clone().sub(NP).dot(ND));                 // 0 = moves with the body, 1 = moves with the head
+const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
+const ND=CH.clone().sub(NP).normalize();
+// Blend by angle around the pivot. A thin planar band folds over on
+// the outside of the cheeks when the head turns during a shake.
+function headW(p){
+  const angle=Math.asin(THREE.MathUtils.clamp(p.clone().sub(NP).normalize().dot(ND),-1,1));
+  // Ease the ends of a linear ramp, keeping the middle slope shallow.
+  const t=THREE.MathUtils.clamp((angle+1.015)/1.66,0,1), k=0.125;
+  if(t<k) return t*t/(2*k*(1-k));
+  if(t>1-k) return 1-(1-t)**2/(2*k*(1-k));
+  return (t-k/2)/(1-k);
+}
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0), DB=new V3(0,-0.1,1).normalize();   // body axis (tail to neck), beak direction
 // Seat each eye ring in the tangent plane of its socket. The rounded
 // forehead slopes more steeply at the brow than at the cheeks.
@@ -314,7 +323,7 @@ vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*
 const SVS=`uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const SFS=LIGHT_GLSL+`uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
-void main(){float h=mix(0.5,texture2D(uTex,vUv*uRep).r,0.55);float th=uLayer*0.85+0.05;float a=smoothstep(th-0.25,th+0.25,h)*(1.0-0.45*uLayer);vec3 n=normalize(vN);a*=mix(1.0,smoothstep(0.12,0.45,abs(dot(n,normalize(vV)))),smoothstep(0.3,0.6,uLayer));if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
+void main(){float h=mix(0.5,texture2D(uTex,vUv*uRep).r,0.16);float th=uLayer*0.85+0.05;float a=smoothstep(th-0.25,th+0.25,h)*(1.0-0.45*uLayer);vec3 n=normalize(vN);a*=mix(1.0,smoothstep(0.12,0.45,abs(dot(n,normalize(vV)))),smoothstep(0.3,0.6,uLayer));if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill); // same lights as the feather cards, so down and feathers match
 // Both UV charts run from crown to tail. Stretch the soft down pattern
 // along that grain, filtering the fine strokes as they fall below a pixel.
@@ -366,7 +375,7 @@ const ES=0.70;                                 // eye size (stylized: a big glos
 const eyeMat=new THREE.MeshPhysicalMaterial({color:'#271718',roughness:0.25,clearcoat:0.32,clearcoatRoughness:0.14}), ringMat=new THREE.MeshPhysicalMaterial({color:'#b97775',roughness:0.71,clearcoat:0.12,clearcoatRoughness:0.4});
 const glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
 /* eyelids: a hemisphere just outside the eyeball, parked behind it; a blink swings it up from below over the front, like a bird's lower lid */
-const lidMat=new THREE.MeshStandardMaterial({color:'#d98a8e',roughness:0.6}), lidGeo=new THREE.SphereGeometry(0.079*ES,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
+const lidMat=new THREE.MeshStandardMaterial({color:'#574546',roughness:0.91}), lidGeo=new THREE.SphereGeometry(0.079*ES,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
 eyeDirs.forEach((e,k)=>{
   const R=0.075*ES; eyePos[k].addScaledVector(e,-(R-0.048)*1.1-0.012);   // a bigger eyeball sits deeper so it does not bulge out of the head
   const ex=new V3(0,1,0).cross(e).normalize(), ey=new V3().crossVectors(e,ex);
@@ -549,7 +558,7 @@ const bodyDefs=[], headDefs=[];
     const w=1-u-v, p=bary(P,t,u,v,w,new V3()), n=bary(Nn,t,u,v,w,new V3()).normalize(), uv=new THREE.Vector2(U.getX(I[3*t])*w+U.getX(I[3*t+1])*u+U.getX(I[3*t+2])*v,U.getY(I[3*t])*w+U.getY(I[3*t+1])*u+U.getY(I[3*t+2])*v);
     if(p.z>EZ+0.05&&Math.abs(p.x)<0.2&&p.y<EY+0.1) continue;           // the beak stub of the mesh, under the beak
     if(eyesB.some(e=>p.distanceTo(e)<0.088)) continue;
-    const hw=headW(p), head=hw>=0.95;
+    const head=headW(p)>=0.95;
     // Reserve the last draws for the finer head down. The tail beyond
     // the folded primaries has its own layer of long moving feathers.
     if(!head&&(k>=6000||p.z<-0.51)) continue;
@@ -567,7 +576,7 @@ const bodyDefs=[], headDefs=[];
       headDefs.push({root:root.sub(NP).addScaledVector(n,-0.025),t:tt,n,L,w:L*0.62,color,color2,rest:0.05,puff:0.42*eyeK,k:280+rnd()*80,inG:0.2*L/0.3});
     } else {
       const wm=ss(0.45,0.7,Math.abs(n.x))*ss(-0.2,0.2,n.y)*ss(0.4,0,p.z);   // folded wing: lies flat when the body puffs
-      bodyDefs.push({root:root.addScaledVector(n,-0.025),sw:hw,t:tt,n,L,w:L*0.62,color,color2,rest:0.05+0.04*rnd(),puff:0.6*(1-0.8*wm),k:200+rnd()*90,inG:0.1*L/0.3});
+      bodyDefs.push({root:root.addScaledVector(n,-0.025),sw:headW(root),t:tt,n,L,w:L*0.62,color,color2,rest:0.05+0.04*rnd(),puff:0.6*(1-0.8*wm),k:200+rnd()*90,inG:0.1*L/0.3});
     }
   }
 }
@@ -698,7 +707,7 @@ function frame(){
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
   env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
   for(const l of layers) l.update(dt,env);
-  shellU.uOff.value=0.014+0.041*puffCur;
+  shellU.uOff.value=0.014+0.031*puffCur;
   wmat.opacity=Math.min(0.55,env.wind*0.7);
   if(env.wind>0){
     const sp=(2.5+6*env.wind)*dt, wv=env.windV;
