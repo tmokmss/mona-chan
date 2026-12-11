@@ -1,6 +1,6 @@
 """Scores how closely the model matches the six-view reference in target/ (front, left, back, right, top, bottom).
 Renders the model from the same six axis views (far camera, narrow field: nearly orthographic, perch hidden, read from the canvas with its alpha),
-scales all renders by one factor so their silhouettes match the reference in size, centres each view, and compares:
+scales each render so its silhouette has the reference's area, centres each view, and compares:
   shape   = intersection over union of the silhouettes
   pattern = share of overlapping pixels in the same colour class (black / dark grey / grey / white / red-pink)
   colour  = 1 - mean CIELAB difference / 30 over the overlap, both images blurred to ignore feather-scale texture
@@ -20,25 +20,46 @@ VIEWS = {  # camera direction from the bird (x = bird's left, y = up, z = forwar
     "right": ((-1, 0, 0), (0, 1, 0)), "top": ((0, 1, 0), (0, 0, 1)), "bottom": ((0, -1, 0), (0, 0, 1))}
 TARGET, DIST, FOV, SIZE = (0, 0.2, 0.1), 80, 3.6, 800
 
+HOOK = "window.__cam=camera;window.__ctl=controls;window.__scene=scene;window.__r=renderer;window.__shellU=shellU;window.__fn={sdf,sdfN,body,V3};\n$('msg').style.display='none';"
+
+def prep(html):
+    """index.html with hooks for the camera, the renderer and the body surface, and no blinking."""
+    return html.replace("$('msg').style.display='none';", HOOK, 1).replace("const blink={t:-1,next:2,", "const blink={t:-1,next:1e9,")
+
+async def open_page(browser, html):
+    pg = await browser.new_page(viewport={"width": SIZE, "height": SIZE}); pg.errs = []
+    pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+    await pg.route("http://mona.local/index.html", lambda r: r.fulfill(body=html, content_type="text/html"))
+    await pg.route("http://mona.local/model/*", lambda r: r.fulfill(path=str(HERE.parents[1] / "model" / r.request.url.rsplit("/", 1)[1])))
+    await pg.goto("http://mona.local/index.html"); await pg.wait_for_function("()=>getComputedStyle(document.getElementById('msg')).display==='none'", timeout=60000); await pg.wait_for_timeout(800); await pg.uncheck("#idle")
+    await pg.evaluate("()=>window.__scene.children.forEach(o=>{ if(o.geometry&&o.geometry.type==='CylinderGeometry') o.visible=false; })")
+    return pg
+
+async def set_view(pg, name):
+    """Camera on the view's axis, lit evenly from the viewer like the reference (no top light shading the belly)."""
+    d, up = VIEWS[name]; pos = [TARGET[i] + DIST * d[i] for i in range(3)]
+    await pg.evaluate("""([p,t,u,f])=>{const c=window.__cam;c.fov=f;c.near=1;c.far=500;c.updateProjectionMatrix();window.__ctl.maxDistance=500;
+        c.up.set(...u);c.position.set(...p);window.__ctl.target.set(...t);c.lookAt(...t);window.__ctl.update();
+        const d=c.position.clone().normalize(), S=window.__scene;
+        S.traverse(o=>{ if(o.isLight) o.intensity=0; });
+        if(!window.__studio){ const L=window.__studio={hemi:new (S.children.find(o=>o.isHemisphereLight).constructor)(0xffffff,0xffffff,1), key:new (S.children.find(o=>o.isDirectionalLight).constructor)(0xffffff,1)}; S.add(L.hemi,L.key); }
+        window.__studio.hemi.intensity=1.6; window.__studio.key.intensity=1.6; window.__studio.key.position.copy(d);
+        const U=window.__shellU; U.uKey.value.copy(d); U.uRim.value.copy(d).negate(); U.uFill.value.copy(d).negate();}""", [pos, list(TARGET), list(up), FOV])
+
+async def shoot(pg):
+    """The canvas as PNG bytes, read from the canvas itself to keep its alpha."""
+    url = await pg.evaluate("()=>{window.__r.render(window.__scene,window.__cam); return window.__r.domElement.toDataURL('image/png');}")
+    return base64.b64decode(url.split(",")[1])
+
 async def render(html_path, out):
-    hook = "window.__cam=camera;window.__ctl=controls;window.__scene=scene;window.__r=renderer;\n$('msg').style.display='none';"
-    html = Path(html_path).read_text(encoding="utf-8").replace("$('msg').style.display='none';", hook, 1).replace("const blink={t:-1,next:2,", "const blink={t:-1,next:1e9,")
     async with async_playwright() as pw:
         b = await pw.chromium.launch(args=["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"])
-        pg = await b.new_page(viewport={"width": SIZE, "height": SIZE}); errs = []
-        pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.route("http://mona.local/index.html", lambda r: r.fulfill(body=html, content_type="text/html"))
-        await pg.goto("http://mona.local/index.html"); await pg.wait_for_timeout(1500); await pg.uncheck("#idle")
-        await pg.evaluate("()=>window.__scene.children.forEach(o=>{ if(o.geometry&&o.geometry.type==='CylinderGeometry') o.visible=false; })")
-        for name, (d, up) in VIEWS.items():
-            pos = [TARGET[i] + DIST * d[i] for i in range(3)]
-            await pg.evaluate("""([p,t,u,f])=>{const c=window.__cam;c.fov=f;c.near=1;c.far=500;c.updateProjectionMatrix();window.__ctl.maxDistance=500;
-                c.up.set(...u);c.position.set(...p);window.__ctl.target.set(...t);c.lookAt(...t);window.__ctl.update();}""", [pos, list(TARGET), list(up), FOV])
-            await pg.wait_for_timeout(1200)
-            url = await pg.evaluate("()=>{window.__r.render(window.__scene,window.__cam); return window.__r.domElement.toDataURL('image/png');}")   # read the canvas itself to keep its alpha
-            (out / f"model-{name}.png").write_bytes(base64.b64decode(url.split(",")[1]))
+        pg = await open_page(b, prep(Path(html_path).read_text(encoding="utf-8")))
+        for name in VIEWS:
+            await set_view(pg, name); await pg.wait_for_timeout(1200)
+            (out / f"model-{name}.png").write_bytes(await shoot(pg))
         await b.close()
-    if errs: raise SystemExit("page errors: " + "; ".join(errs))
+    if pg.errs: raise SystemExit("page errors: " + "; ".join(pg.errs))
 
 def lab(rgb):
     c = rgb / 255.0; c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
@@ -61,18 +82,36 @@ def ref_mask(rgb):
 def bbox(m):
     ys, xs = np.where(m); return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
-def place(rgb, m, scale, size):
-    """Scale the bird by `scale` and centre its silhouette's centroid on a size x size canvas."""
+def place_xf(m, scale, size):
+    """Where place() puts the silhouette m: crop box (x0, y0, w, h), scaled size (W, H) and offset (ox, oy) on the canvas."""
     x0, y0, x1, y1 = bbox(m); w, h = x1 - x0, y1 - y0
     W, H = max(1, round(w * scale)), max(1, round(h * scale))
-    crgb = np.asarray(Image.fromarray(rgb[y0:y1, x0:x1].astype(np.uint8)).resize((W, H), Image.LANCZOS)).astype(float)
     cm = np.asarray(Image.fromarray((m[y0:y1, x0:x1] * 255).astype(np.uint8)).resize((W, H), Image.BILINEAR)) > 127
-    cy, cx = ndi.center_of_mass(cm); ox, oy = round(size / 2 - cx), round(size / 2 - cy)
+    cy, cx = ndi.center_of_mass(cm)
+    return x0, y0, w, h, W, H, round(size / 2 - cx), round(size / 2 - cy), cm
+
+def to_canvas(xf, x, y):
+    x0, y0, w, h, W, H, ox, oy = xf[:8]
+    return (x - x0 + 0.5) * W / w - 0.5 + ox, (y - y0 + 0.5) * H / h - 0.5 + oy
+
+def from_canvas(xf, cx, cy):
+    x0, y0, w, h, W, H, ox, oy = xf[:8]
+    return (cx - ox + 0.5) * w / W - 0.5 + x0, (cy - oy + 0.5) * h / H - 0.5 + y0
+
+def place(rgb, m, scale, size):
+    """Scale the bird by `scale` and centre its silhouette's centroid on a size x size canvas."""
+    x0, y0, w, h, W, H, ox, oy, cm = place_xf(m, scale, size)
+    crgb = np.asarray(Image.fromarray(rgb[y0:y0 + h, x0:x0 + w].astype(np.uint8)).resize((W, H), Image.LANCZOS)).astype(float)
     out_rgb = np.full((size, size, 3), 255.0); out_m = np.zeros((size, size), bool)
     sx0, sy0 = max(0, -ox), max(0, -oy); dx0, dy0 = max(0, ox), max(0, oy)
     ww, hh = min(W - sx0, size - dx0), min(H - sy0, size - dy0)
     out_rgb[dy0:dy0 + hh, dx0:dx0 + ww] = crgb[sy0:sy0 + hh, sx0:sx0 + ww]; out_m[dy0:dy0 + hh, dx0:dx0 + ww] = cm[sy0:sy0 + hh, sx0:sx0 + ww]
     return out_rgb, out_m
+
+def scales(rm, mm, S=480):
+    """Scale factors that place() uses for the reference and the model silhouettes of one view."""
+    k = 0.8 * S / max(np.ptp(np.where(rm)[0]), np.ptp(np.where(rm)[1]))
+    return k, k * math.sqrt(rm.sum() / mm.sum())
 
 def compare(out):
     ref, mod = {}, {}
@@ -80,13 +119,11 @@ def compare(out):
         r = np.asarray(Image.open(HERE / "target" / f"{name}.png").convert("RGB")).astype(float); ref[name] = (r, ref_mask(r))
         m = np.asarray(Image.open(out / f"model-{name}.png").convert("RGBA")).astype(float)
         a = m[..., 3:] / 255; mod[name] = (m[..., :3] * a + 255 * (1 - a), m[..., 3] > 128)
-    # one scale for every view: the reference sheet and the renders are each drawn at a single scale
-    ratios = [math.sqrt(ref[n][1].sum() / mod[n][1].sum()) for n in VIEWS]
-    S = 480; rs = {n: 0.8 * S / max(np.ptp(np.where(ref[n][1])[0]), np.ptp(np.where(ref[n][1])[1])) for n in VIEWS}
-    k = float(np.median([rs[n] for n in VIEWS]))
-    report = {"scale_model_to_reference": float(np.median(ratios)), "views": {}}
+    # each view is scaled on its own: the generated sheet draws the bird at a different size in each cell (the front view is 12% taller than the side views)
+    S = 480; report = {"views": {}}
     for name in VIEWS:
-        rr, rm = place(*ref[name], k, S); mr, mm = place(*mod[name], k * float(np.median(ratios)), S)
+        kr, km = scales(ref[name][1], mod[name][1], S)
+        rr, rm = place(*ref[name], kr, S); mr, mm = place(*mod[name], km, S)
         inter, union = rm & mm, rm | mm; iou = inter.sum() / union.sum()
         sig = S * 0.012
         rl = lab(np.stack([ndi.gaussian_filter(rr[..., c], sig) for c in range(3)], -1)); ml = lab(np.stack([ndi.gaussian_filter(mr[..., c], sig) for c in range(3)], -1))
