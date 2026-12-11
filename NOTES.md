@@ -12,3 +12,7 @@ Scores are pixels / vision / appeal → combined, from tools/score/evaluate.py. 
 - fly · limited tail pigment and reduced bill width. 73.8 / 63.3, 67.7 / 70, 73 → 69.5, 71.7 (mean 70.6), both gross false. Supersede because of a detached crown card and dark wing specks.
 - quill · surface-voxel SDF, curved cheeks, sculpted vanes. 73.8 / 64.7, 68.8 / 75, 68 → 71.4, 70.6 (mean 71), both gross false. Rebuild wing undersides due to hidden self-intersections.
 - plume · filled wing undersides, limited sculpt to outward faces, toned down vanes. 73.9 / 68.2, 67.7, 68.2, 67.0 / 65, 72, 77, 65 → 69.5, 71.5, 73.1, 69.2 (mean 70.83), all gross false. Kept as first clean mesh, all controls passed. Improve eye seating and tail next.
+- glide · longer lobed tail, averaged hip and ankle projections. 73.8 / 64.5, 67.5 / 68, 64 → 69.3, 69.0 (mean 69.15), both gross false. Keep studying notch and leg angle, reject length and brow.
+- satin · stretch down texture along new UV charts, narrower bill attachment. 73.7 / 67.5, 66.7 / 72, 71 → 71.3, 70.8 (mean 71.05), both gross false. Carry over the feather direction with less contrast.
+- dove · fuller tilted dome, intermediate tail length, lower cheek, finer down. 73.8 / 67.3, 67 / 76, 71 → 72.5, 70.9 (mean 71.7), both gross false. Lower eye rim clips through skin. Keep the proportions for lark.
+- lark · seat eye rings tangentially on the new dome, balance down contrast. 73.8 / 68.3, 70.5, 66.8, 67.3 / 77, 70, 76, 72 → 73.1, 71.7, 72.4, 71.3 (mean 72.13), all gross false. Kept for the close-up face and cleaner tail.

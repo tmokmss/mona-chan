@@ -24,8 +24,8 @@ def wing_layers(points):
 
     # The vanes converge as they run out past the flanks. Each shaft
     # follows the arch of the wing, the inside group covering the outer.
-    flights = fan(-.57, .128, 3.13)
-    coverts = fan(-.434, .103, 4.02)
+    flights = fan(-.527, .128, 2.64)
+    coverts = fan(-.396, .103, 3.55)
     along = z+.47
     u = (across - .35*along)/(.080+.045*along)
     vanes = np.cos(2*np.pi*u)*smooth(-.04, .02, flights)*smooth(0, .09, across)
@@ -48,7 +48,7 @@ def paint_wings(points, projected):
     side = smooth(.03, .15, ax)
     feather = smooth(-.63, -.53, z) * smooth(.06, -.20, z)
     # Darken just under the rolled edges, pick up light on their tops.
-    grey = 110 + 6*smooth(.06, -.24, y) + weight*2.4*vanes
+    grey = 110 + 6*smooth(.06, -.24, y) + weight*1.7*vanes
     for dist in (flights, coverts):
         grey += weight*(6*np.exp(-((dist-.024)/.026)**2) - 14*np.exp(-((dist+.006)/.012)**2))
     grey -= 11*np.exp(-(x/.026)**2)*smooth(.09, -.3, z)
@@ -56,16 +56,16 @@ def paint_wings(points, projected):
     tones = grey[:, None] + [0, 1, 6]
     band = (1-smooth(.007, .022, abs(d)))*feather*side
     tones = mix(tones, [239, 233, 220], band)
-    flash = np.hypot((z+.218)/.174, (y-.54*z-.144)/.051)
+    flash = np.hypot((z+.222)/.18, (y-.53*z-.139)/.046)
     tones = mix(tones, [245, 245, 244], (1-smooth(.49, 1.18, flash))*smooth(-.1, -.18, x))
     # Pale narrow tips curve out on either side of the dark rectrices.
-    lip = np.hypot((ax-.10)/.057, (z+.579-.48*(ax-.10))/.029)
-    tones = mix(tones, [224, 219, 208], (1-smooth(.38, 1.35, lip))*smooth(-.36, -.31, y))
+    lip = np.hypot((ax-.10)/.057, (z+.549-1.11*(ax-.10))/.014)
+    tones = mix(tones, [224, 219, 208], (1-smooth(.32, 1.25, lip))*smooth(-.36, -.31, y))
     belly = mix(np.array([[231, 222, 210]]), np.array([[182, 169, 156]]), smooth(-.49, -.25, y))
     underside = mix(belly, tones, smooth(-.066, -.019, d))
     out = mix(projected, underside, wing)
-    base = smooth(-.298, -.524, z)*smooth(-.027-.205*z, -.057-.17*z, ax)
-    black = np.maximum(base*smooth(-.46, -.33, y), smooth(-.53, -.639, z)*smooth(.60*z-.04, .60*z+.024, y))
-    black = np.maximum(black, smooth(-.67, -.78, z-.125*np.minimum(1, (ax/.11)**2)))
+    base = smooth(-.348, -.546, z)*smooth(-.015-.16*z, -.049-.14*z, ax)
+    black = np.maximum(base*smooth(-.46, -.33, y), smooth(-.505, -.592, z)*smooth(.60*z-.04, .60*z+.024, y))
+    black = np.maximum(black, smooth(-.715, -.808, z-.15*np.minimum(1, (ax/.11)**2)))
     tail = 43 - 9*np.exp(-(x/.011)**2) + 4*np.cos(122*x)
     return mix(out, tail[:, None] + [1, 0, 2], black)

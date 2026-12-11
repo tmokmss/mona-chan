@@ -177,9 +177,18 @@ def landmarks(mesh, views):
         h = abs(v.from_ref(basex - dx * 8, b0.max())[1] - v.from_ref(basex - dx * 8, b0.min())[1])
         out.setdefault("beak", []).append({"tip": [tyw, sz * tz], "base": [byw, sz * bz], "height": float(h)})
     out["beak"] = {k: np.mean([b[k] for b in out["beak"]], 0).round(4).tolist() for k in ("tip", "base", "height")}
-    # leg roots: top of the pink legs in the left view (depth) and the front view (sideways spread), on the belly
-    v = views["left"]; _, m, body, beak = profiles.load("left"); legs = profiles.load.legs; ys, xs = np.nonzero(legs); top = ys.min()
-    lz = -v.from_ref(xs[ys < top + 8].mean(), top)[0]
+    # Average the two side views for the depth of the hips. Trace each
+    # leg down to the ankle to pick up the forward lean of the tarsus.
+    hips, ankles = [], []
+    for name, sign in (("left", -1), ("right", 1)):
+        profiles.load(name)
+        ys, xs = np.nonzero(profiles.load.legs)
+        top = ys.min()
+        for band, coords in ((0, hips), (30, ankles)):
+            mask = (ys >= top+band) & (ys < top+band+8)
+            coords.append(sign * views[name].from_ref(xs[mask].mean(), top+band)[0])
+    lz = np.mean(hips)
+    out["ankleZ"] = round(float(np.mean(ankles)), 4)
     v = views["front"]; _, m, body, beak = profiles.load("front"); legs = profiles.load.legs; ys, xs = np.nonzero(legs); top = ys.min()
     cx = np.nonzero(m.any(0))[0].mean(); xl = np.abs(xs[ys < top + 12] - cx).mean()
     lx = abs(v.from_ref(cx + xl, top)[0] - v.from_ref(cx, top)[0])
