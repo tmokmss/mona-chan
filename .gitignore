@@ -3,3 +3,4 @@ __pycache__/
 ref/
 tools/headmap/*.npy
 tools/headmap/*.png
+tools/score/out/
