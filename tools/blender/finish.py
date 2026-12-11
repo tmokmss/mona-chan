@@ -16,9 +16,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools/score")); sys.path.insert(0, str(HERE))
 import score, profiles
+from plumage import paint_wings
 
-TEX, GRID, N = 2048, 0.03, 800
-BODY = json.loads((HERE / "body.json").read_text())
+TEX, GRID, N = 2048, 0.025, 800
+
 
 def view_frame(name):
     d, up = (np.array(a, float) for a in score.VIEWS[name]); return d, up, np.cross(up, d)
@@ -97,7 +98,10 @@ def texture(mesh, views):
     L = np.clip(np.stack([l1, l2, 1 - l1 - l2], -1), 0, 1); L /= L.sum(1, keepdims=True)
     pts = (V[f] * L[..., None]).sum(1); m = (M[inv[f]] * L[..., None]).sum(1)
     img = np.zeros((TEX, TEX, 3)); have = np.zeros((TEX, TEX), bool)
-    img[ty, tx] = paint(m, pts); have[ty, tx] = True
+    for start in range(0, len(pts), 100000):
+        chunk = slice(start, start+100000)
+        img[ty[chunk], tx[chunk]] = paint_wings(pts[chunk], paint(m[chunk], pts[chunk]))
+    have[ty, tx] = True
     ii = ndi.distance_transform_edt(~have, return_distances=False, return_indices=True)
     return np.stack([img[..., k][tuple(ii)] for k in range(3)], -1)
 
@@ -154,12 +158,12 @@ def landmarks(mesh, views):
     out = {}
     for name in ("left", "right"):
         v = views[name]; lab = score.lab(v.r)
-        # pupil: the darkest blob ringed by pink in the head; search near the beak base
+        # Use the pink ring as the landmark. The black cap joins the pupil in the side views.
         _, m, body, beak = profiles.load(name)
         bys, bxs = np.nonzero(beak); bx = bxs.max() if name == "left" else bxs.min(); by = bys.mean()
         dx = 1 if name == "left" else -1
         yy, xx = np.mgrid[0:v.r.shape[0], 0:v.r.shape[1]]
-        win = (np.abs(yy - (by - 15)) < 25) & (dx * (xx - bx) > 0) & (dx * (xx - bx) < 50) & (lab[..., 0] < 22)
+        win = (np.abs(yy - (by - 15)) < 25) & (dx * (xx - bx) > 2) & (dx * (xx - bx) < 50) & (lab[..., 1] > 11)
         ex, ey = xx[win].mean(), yy[win].mean()
         wx, wy = v.from_ref(ex, ey); o = v.right * wx + v.up * wy + v.d * 10
         hit, _, _ = mesh.ray.intersects_location([o], [-v.d], multiple_hits=False)
@@ -188,7 +192,7 @@ def landmarks(mesh, views):
 
 def main():
     mesh = trimesh.load(HERE / "body.glb", force="mesh")
-    pts = mesh.sample(400000)
+    pts = mesh.sample(400000, seed=20261210)
     views = {n: View(n, pts) for n in score.VIEWS}
     lm = landmarks(mesh, views)
     ex, ey, ez = (abs(lm["eyeL"][0]) + abs(lm["eyeR"][0])) / 2, (lm["eyeL"][1] + lm["eyeR"][1]) / 2, (lm["eyeL"][2] + lm["eyeR"][2]) / 2
@@ -200,13 +204,20 @@ def main():
     out.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=trimesh.visual.material.PBRMaterial(baseColorTexture=tex, roughnessFactor=1.0, metallicFactor=0.0))
     out.export(ROOT / "model/mona.glb")
     # distance grid (page units), positive outside: from a fine voxel fill of the surface
-    P = 0.01; vg = mesh.voxelized(P).fill(); occ = vg.matrix; o = vg.transform[:3, 3]
-    sd = (ndi.distance_transform_edt(~occ) - ndi.distance_transform_edt(occ)) * P
-    lo, hi = o - 0.3, o + (np.array(occ.shape) - 1) * P + 0.3; n = np.ceil((hi - lo) / GRID).astype(int) + 1
-    g = np.stack(np.meshgrid(*[lo[k] + np.arange(n[k]) * GRID for k in range(3)], indexing="ij"), -1)
-    idx = (g - o) / P
-    d = ndi.map_coordinates(sd, idx.reshape(-1, 3).T, order=1, mode="nearest").reshape(n)
-    d += np.linalg.norm(np.maximum(0, np.maximum(-idx, idx - (np.array(occ.shape) - 1))), axis=-1) * P
+    # Measure to the surface voxels, including those at grid extrema.
+    # Measuring to empty cells in a tight crop pushes crown and shoulder
+    # feather roots out beyond the skin.
+    pitch = 0.008
+    vg = mesh.voxelized(pitch)
+    surface = vg.matrix.copy()
+    inside = ndi.binary_fill_holes(surface)
+    margin = 38
+    sd = ndi.distance_transform_edt(~np.pad(surface, margin)) * pitch
+    sd[np.pad(inside, margin)] *= -1
+    lo = vg.transform[:3, 3] - margin*pitch
+    n = np.ceil((np.array(sd.shape)-1)*pitch/GRID).astype(int) + 1
+    g = np.indices(n, dtype=float) * (GRID/pitch)
+    d = ndi.map_coordinates(sd, g, order=1, mode="nearest")
     (ROOT / "model/mona-sdf.bin").write_bytes(np.ascontiguousarray(np.clip(np.round(d / 0.004), -127, 127).astype(np.int8).transpose(2, 1, 0)).tobytes())
     lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}}
     lm.update(landmarks(mesh, views))
