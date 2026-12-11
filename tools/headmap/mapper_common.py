@@ -1,4 +1,4 @@
-"""Camera fitting and thin-plate-spline warp shared by mapper.py and bodymapper.py."""
+"""Camera fitting and thin-plate-spline warp used by mapper.py."""
 import numpy as np
 def look(d):
     z = -d / np.linalg.norm(d); x = np.cross(z, [0, 1, 0]); x /= np.linalg.norm(x); return np.stack([x, np.cross(z, x), z])

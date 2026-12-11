@@ -5,10 +5,10 @@
 ## 現状の構成 (index.html)
 
 - three.js 0.170.0 を jsdelivr から importmap で読み込み。ビルドなし
-- シーングラフ: `bird` (ジャンプと向き変え) > `body` (ぶるぶる回転) > `headG` (首の向き、ピボットは `NP`)
-- 形: 体 (尾へ細くなる楕円体 `bodyPt`, 軸 `AX` = 尾から首, `BX` = 背中から胸, `XX` = 横) と頭 (球 `CH`, `RH`) を SDF のスムーズユニオン (`sdf`) でつないだ 1 枚のメッシュ (`skinGeo`)。頂点は中心からの光線と SDF の交点 (`surf`)
+- シーングラフ: `bird` (ジャンプと向き変え) > `pose` (腰 `HIP` を軸に体全体を `PITCH` だけ前傾。脚は `bird` にあり直立のまま) > `body` (ぶるぶる回転) > `headG` (首の向き、ピボットは `NP`)
+- 形: 体 (尾へ細くなる楕円体 `bodyPt`, 軸 `AX` = 尾から首, `BX` = 背中から胸, `XX` = 横) と頭 (球 `CH`, `RH`) を SDF のスムーズユニオン (`sdf`) でつないだ 1 枚のメッシュ (`skinGeo`)。体の表面は、6方向の基準の図の輪郭に合わせた補正 `shapeMap` (体の中心からの方向ごとの出し入れ) で動かす。頂点は中心からの光線と SDF の交点 (`surf`)
 - 首: 頂点ごとの頭の重み (`headW`) で頭の回転に追従する (`skinNeck`、CPU のスキニング)。首まわりの体の羽も同じ重みで追従する (`FeatherLayer` の `neck`)
-- 色: `bodyColor()` / `headColor()` が位置から色を返し、`surfColor()` が頭の重みで混ぜる。パレットは `C`。頭の白い筋は、`ref/` の写真を頭の経度・緯度の地図に写して作った明るさの地図 `capMap` で塗る。胸のまだらと背中・翼の灰色も、同じように写真を体の地図に写した `bodyMap` で塗る (腹の白は `bellyW` の数式のまま)。頭やくちばしの形を変えたら `tools/headmap/run.sh` で作り直す (写真ごとの目印の位置と黒い頭の輪郭は `tools/headmap/photos.json`)
+- 色: `bodyColor()` / `headColor()` が位置から色を返し、`surfColor()` が頭の重みで混ぜる。パレットは `C`。頭の白い筋は、`ref/` の写真を頭の経度・緯度の地図に写して作った明るさの地図 `capMap` で塗る。体 (胸・腹・背中・翼) の明るさは、6方向の基準の図に合わせた地図 `bodyMap` で塗る。形を変えたら `tools/score/shapefit.py` → `tools/headmap/run.sh` → `tools/score/colorfit.py` の順に作り直す (写真ごとの目印の位置と黒い頭の輪郭は `tools/headmap/photos.json`)
 - 下地: `skinGeo` (頂点色を暗めにしたもの) + 綿羽シェル 8 層 (`addShells`, ShaderMaterial)。シェルの厚みは膨らみに連動 (`shellU.uOff`)。目のまわりはシェルを出さない (属性 `sm`)
 - 羽: `FeatherLayer` (InstancedMesh)。レイヤーは 4 つ: 体の正羽、頭の正羽、翼 (風切羽)、尾
   - 羽 1 枚 = 曲げた板ポリゴン + 手続き生成テクスチャ (`featherTexture`)
