@@ -1,6 +1,8 @@
 shots/
 __pycache__/
 ref/
-tools/headmap/*.npy
-tools/headmap/*.png
 tools/score/out/
+tools/blender/body.glb
+tools/blender/raw.npy
+tools/blender/tex.png
+tools/blender/profiles.png
