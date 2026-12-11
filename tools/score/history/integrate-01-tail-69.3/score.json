@@ -1,0 +1,41 @@
+{
+ "views": {
+  "front": {
+   "score": 57.3,
+   "shape_iou": 0.798,
+   "pattern_agree": 0.407,
+   "colour_dE": 16.8
+  },
+  "left": {
+   "score": 73.6,
+   "shape_iou": 0.819,
+   "pattern_agree": 0.644,
+   "colour_dE": 8.5
+  },
+  "back": {
+   "score": 70.0,
+   "shape_iou": 0.785,
+   "pattern_agree": 0.581,
+   "colour_dE": 8.8
+  },
+  "right": {
+   "score": 71.3,
+   "shape_iou": 0.86,
+   "pattern_agree": 0.552,
+   "colour_dE": 9.6
+  },
+  "top": {
+   "score": 79.4,
+   "shape_iou": 0.936,
+   "pattern_agree": 0.692,
+   "colour_dE": 8.8
+  },
+  "bottom": {
+   "score": 82.5,
+   "shape_iou": 0.914,
+   "pattern_agree": 0.799,
+   "colour_dE": 8.0
+  }
+ },
+ "total": 72.4
+}
