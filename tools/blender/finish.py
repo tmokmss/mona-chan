@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools/score")); sys.path.insert(0, str(HERE))
 import score, profiles
-from plumage import paint_wings
+from plumage import paint_wings, smooth
 
 TEX, GRID, N = 2048, 0.025, 800
 
@@ -49,6 +49,7 @@ class View:
 def project(pts, nrm, views):
     """The reference colour at each surface point: from the views that face it most squarely and see it (pink beak, legs and eye rings left out)."""
     acc = np.zeros((len(pts), 3)); wsum = np.zeros(len(pts))
+    details = np.zeros(len(pts))
     for v in views:
         lab = score.lab(v.r); pink = (lab[..., 1] > 14) & v.rm
         sm = cv2.medianBlur(v.r.astype(np.uint8), 7).astype(float)
@@ -61,7 +62,16 @@ def project(pts, nrm, views):
         col = np.stack([ndi.map_coordinates(rf[..., k], [ry, rx], order=1, mode="nearest") for k in range(3)], -1)
         w = np.clip(nrm @ v.d, 0, 1) ** 8 * (z > zb[yi, xi] - 0.03)
         acc += w[:, None] * col; wsum += w
-    return acc / np.maximum(wsum, 1e-9)[:, None]
+        # Mid-scale changes of value within the grey and ivory plumage.
+        # Suppress the outline, pink areas and strong boundaries so a
+        # projected colour break never produces a second edge.
+        value = sm.mean(axis=-1)
+        contrast = ndi.gaussian_filter(value, 1.8) - ndi.gaussian_filter(value, 6)
+        inside = ndi.binary_erosion(ok, iterations=9)
+        band = 11*np.tanh(contrast/11)*inside*smooth(42, 74, value)
+        details += w*ndi.map_coordinates(band, [ry, rx], order=1, mode="nearest")
+    denom = np.maximum(wsum, 1e-9)
+    return acc / denom[:, None], details / denom
 
 def texture(mesh, views):
     """Colour classes (black / grey / light) from the projected references, per vertex, smoothed over the surface so specks go and edges run smooth,
@@ -69,7 +79,7 @@ def texture(mesh, views):
     uv = mesh.visual.uv; F = mesh.faces; V = mesh.vertices; Nv = mesh.vertex_normals
     key = np.round(V / 1e-5).astype(np.int64); _, uq, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel()
     U, Un = V[uq], Nv[uq]; Fu = inv[F]
-    raw = project(U, Un, views)
+    raw, details = project(U, Un, views)
     M = member(raw, U)
     ex, ey, ez = EYES[0]; sst = lambda a, b, x: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
     k = (sst(ez - 0.05, ez - 0.01, U[:, 2]) * sst(ey - 0.07, ey - 0.03, U[:, 1]))[:, None]      # the black cap comes down over the forehead and lores to the beak
@@ -97,10 +107,13 @@ def texture(mesh, views):
     l2 = ((c[:, 1] - a[:, 1]) * (q[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (q[:, 1] - c[:, 1])) / den
     L = np.clip(np.stack([l1, l2, 1 - l1 - l2], -1), 0, 1); L /= L.sum(1, keepdims=True)
     pts = (V[f] * L[..., None]).sum(1); m = (M[inv[f]] * L[..., None]).sum(1)
+    detail = (details[inv[f]] * L).sum(1)
     img = np.zeros((TEX, TEX, 3)); have = np.zeros((TEX, TEX), bool)
     for start in range(0, len(pts), 100000):
         chunk = slice(start, start+100000)
-        img[ty[chunk], tx[chunk]] = paint_wings(pts[chunk], paint(m[chunk], pts[chunk]))
+        colour = paint_wings(pts[chunk], paint(m[chunk], pts[chunk]))
+        value = detail[chunk] * smooth(-.59, -.35, pts[chunk, 2])
+        img[ty[chunk], tx[chunk]] = colour + value[:, None]
     have[ty, tx] = True
     ii = ndi.distance_transform_edt(~have, return_distances=False, return_indices=True)
     return np.stack([img[..., k][tuple(ii)] for k in range(3)], -1)
