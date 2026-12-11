@@ -584,13 +584,13 @@ const contourTex=featherTexture(false);
 /* tail: a clean fan of long black rectrices over the mesh's tail, so the tail reads as one slim tapered wedge instead of a fuzzy tuft; nearly parallel sides and a shallow notch at the tip (two rounded lobes) as in the reference */
 const tailDefs=[];
 {
-  const NT=12, dir=new V3(0,-0.580,-0.815).normalize(), up=new V3(0,0.815,-0.580).normalize();
+  const NT=12, dir=new V3(0,-0.596,-0.803).normalize(), up=new V3(0,0.803,-0.596).normalize();
   for(let j=0;j<NT;j++){
     const f=(j+0.5)/NT*2-1, o=[...Array(NT).keys()].sort((a,b)=>Math.abs(b-(NT-1)/2)-Math.abs(a-(NT-1)/2))[j];   // outer feathers first, so the central pair lies on top
-    const g=(o+0.5)/NT*2-1, root=new V3(g*0.063,-0.263,-0.65); root.addScaledVector(sdfN(root),-sdf(root)+0.005-0.006*Math.abs(g));
-    const t=dir.clone().applyAxisAngle(up,-g*0.063).normalize(), n=up.clone().addScaledVector(t,-up.dot(t)).normalize();
+    const g=(o+0.5)/NT*2-1, root=new V3(g*0.061,-0.263,-0.65); root.addScaledVector(sdfN(root),-sdf(root)+0.005-0.006*Math.abs(g));
+    const t=dir.clone().applyAxisAngle(up,-g*0.061).normalize(), n=up.clone().addScaledVector(t,-up.dot(t)).normalize();
     const c=new THREE.Color('#323134').multiplyScalar(0.95+0.1*rnd()), c2=new THREE.Color('#313135');
-    tailDefs.push({root,t,n,L:0.592-0.045*g*g-0.067*Math.exp(-((g/0.32)**2)),w:0.075,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
+    tailDefs.push({root,t,n,L:0.606-0.051*g*g-0.067*Math.exp(-((g/0.32)**2)),w:0.075,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
   }
 }
 const layers=[

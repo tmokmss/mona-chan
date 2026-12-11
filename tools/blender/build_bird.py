@@ -2,8 +2,8 @@
 then run finish.py to bake the page assets. Units and axes match index.html:
 +x bird's left, +y up, +z towards the bill, bill to tail 2.3 units.
 """
-import sys
 import math
+import sys
 from pathlib import Path
 
 import bmesh
@@ -63,18 +63,18 @@ WING = [
     ( .322, .085, .423,  .401, -.155),
     ( .173, .053, .412,  .367, -.211),
     ( .000, .022, .376,  .272, -.247),
-    (-.148, .013, .326,  .146, -.298),
-    (-.286,-.002, .272,  .038, -.316),
-    (-.415,-.018, .212, -.054, -.329),
-    (-.491,-.016, .183, -.127, -.342),
-    (-.551,-.008, .156, -.181, -.345),
-    (-.600, .002, .127, -.230, -.338),
-    (-.630, .036, .108, -.269, -.329),
+    (-.148, .010, .326,  .146, -.303),
+    (-.286,-.004, .272,  .037, -.335),
+    (-.415,-.016, .218, -.063, -.366),
+    (-.491,-.009, .191, -.142, -.385),
+    (-.551, .001, .167, -.199, -.385),
+    (-.600, .024, .147, -.254, -.366),
+    (-.618, .064, .123, -.282, -.345),
 ]
 # Around the outside to the lower lip and back along the hidden surface.
 WING_LOOP = [
-    (0,.89), (.07,.98), (.28,1.015), (.56,.95), (.85,.76), (1,.47),
-    (1.015,.26), (.966,.044), (.86,-.015), (.78,0), (.68,.09),
+    (0,.89), (.06,.98), (.28,1.015), (.56,.95), (.85,.76), (1,.47),
+    (1.015,.26), (.947,.055), (.84,-.007), (.78,0), (.69,.095),
     (.54,.18), (.35,.14), (.09,.27), (.025,.65),
 ]
 
@@ -83,8 +83,8 @@ WING_LOOP = [
 TAIL = [
     (-.352, .079, -.235, -.287),
     (-.447, .107, -.214, -.346),
-    (-.576, .124, -.234, -.391),
-    (-.710, .125, -.297, -.460),
+    (-.576, .127, -.216, -.391),
+    (-.710, .126, -.298, -.460),
     (-.892, .121, -.414, -.529),
     (-1.007,.112, -.506, -.599),
     (-1.082,.103, -.570, -.646),
@@ -117,13 +117,12 @@ def wing(side):
     for z, inner, outer, high, low in WING:
         # The right primaries ride over the left and cross the spine.
         tuck = max(0, -z-.22)/.36
-        reach = .041*tuck
-        lift = .015*tuck
+        reach = .031*tuck
+        lift = .012*tuck
         yield [(side*(inner + u*(outer-inner)) + reach*(1-u),
                 low + v*(high-low) - side*lift*(1-u)*v,
-                z + side*.014*tuck - .015*tuck*v)
+                z + side*.010*tuck - .008*tuck*v)
                for u, v in WING_LOOP]
-
 
 
 def sculpt(me):
@@ -139,7 +138,7 @@ def sculpt(me):
     # Carry the ridges around the outer face where they roll down
     # the flank. Stop before the tucked-away undersides.
     weight *= smooth(-.06, .49, normals[:, 1] + .46*np.abs(normals[:, 0]))
-    points += normals * (weight*(.011*relief + .0022*vanes))[:, None]
+    points += normals * (weight*(.0096*relief + .0019*vanes))[:, None]
     # Twin round tips under the separate moving rectrices.
     x, y, z = points.T
     tip = smooth(-.984, -1.117, z)
@@ -180,10 +179,10 @@ def main():
     bpy.ops.mesh.select_all(action="INVERT")
     bpy.ops.mesh.delete(type="VERT")
     bpy.ops.object.mode_set(mode="OBJECT")
-    smooth = ob.modifiers.new("Blend joins", "SMOOTH")
-    smooth.factor = 1
-    smooth.iterations = 10
-    bpy.ops.object.modifier_apply(modifier=smooth.name)
+    blend = ob.modifiers.new("Blend joins", "SMOOTH")
+    blend.factor = 1
+    blend.iterations = 10
+    bpy.ops.object.modifier_apply(modifier=blend.name)
     sculpt(ob.data)
     bpy.ops.object.shade_smooth()
 
@@ -204,14 +203,29 @@ def main():
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=.006)
     bpy.ops.uv.minimize_stretch(iterations=15)
+    # Pack again after relaxation to leave space for mipmaps. Preserve
+    # the crown-to-tail grain of both islands for the down shader.
+    bpy.ops.uv.pack_islands(rotate=False, margin_method="FRACTION", margin=.006)
     bpy.ops.object.mode_set(mode="OBJECT")
-    # a placeholder textured material, so the exporter keeps the uv map (finish.py paints the real texture)
-    img = bpy.data.images.new("tex", 8, 8); mat = bpy.data.materials.new("body"); mat.use_nodes = True
-    tn = mat.node_tree.nodes.new("ShaderNodeTexImage"); tn.image = img
-    mat.node_tree.links.new(tn.outputs["Color"], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"]); ob.data.materials.append(mat)
-    # glTF is y-up already in Blender's exporter convention (it converts z-up to y-up); our coordinates are y-up, so rotate the object to Blender's z-up first
-    ob.rotation_euler = (math.pi / 2, 0, 0); bpy.ops.object.transform_apply(rotation=True)
-    bpy.ops.export_scene.gltf(filepath=str(HERE / "body.glb"), export_format="GLB", use_selection=True, export_yup=True, export_normals=True, export_texcoords=True)
+    # A placeholder material makes the exporter retain the UVs. The
+    # finished texture is baked by finish.py after coordinate conversion.
+    mat = bpy.data.materials.new("body")
+    if bpy.app.version < (5, 0, 0):
+        mat.use_nodes = True
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.new("tex", 8, 8)
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    me.materials.append(mat)
+    # Convert from page axes to Blender axes before the glTF exporter
+    # applies its own Z-up to Y-up conversion.
+    ob.rotation_euler = (math.pi/2, 0, 0)
+    bpy.ops.object.transform_apply(rotation=True)
+    bpy.ops.export_scene.gltf(filepath=str(HERE / "body.glb"), export_format="GLB",
+                              use_selection=True, export_yup=True, export_normals=True,
+                              export_texcoords=True)
     print("built", len(me.vertices), "vertices")
 
-main()
+
+if __name__ == "__main__":
+    main()
