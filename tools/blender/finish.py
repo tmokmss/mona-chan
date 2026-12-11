@@ -177,6 +177,15 @@ def landmarks(mesh, views):
         h = abs(v.from_ref(basex - dx * 8, b0.max())[1] - v.from_ref(basex - dx * 8, b0.min())[1])
         out.setdefault("beak", []).append({"tip": [tyw, sz * tz], "base": [byw, sz * bz], "height": float(h)})
     out["beak"] = {k: np.mean([b[k] for b in out["beak"]], 0).round(4).tolist() for k in ("tip", "base", "height")}
+    # Seat the bill at the width of its hinge on the rounded forehead.
+    # Preserve the measured bill length even where the two side views
+    # disagree about how deeply its base lies inside the cheek.
+    bill = out["beak"]
+    y, z = bill["base"]
+    hinge = bill["height"] * .40
+    hit, _, _ = mesh.ray.intersects_location([[hinge, y, 2]], [[0, 0, -1]], multiple_hits=False)
+    bill["base"][1] = round(float(hit[0, 2]), 4)
+    bill["tip"][1] = round(bill["tip"][1]+bill["base"][1]-z, 4)
     # Average the two side views for the depth of the hips. Trace each
     # leg down to the ankle to pick up the forward lean of the tarsus.
     hips, ankles = [], []
@@ -200,7 +209,10 @@ def landmarks(mesh, views):
     return out
 
 def main():
-    mesh = trimesh.load(HERE / "body.glb", force="mesh")
+    # Loading as a concatenated mesh recomputes normals on either side
+    # of the UV seam. Preserve Blender's continuous, smooth normals.
+    scene = trimesh.load_scene(HERE / "body.glb", process=False)
+    mesh, = scene.geometry.values()
     pts = mesh.sample(400000, seed=20261210)
     views = {n: View(n, pts) for n in score.VIEWS}
     lm = landmarks(mesh, views)
@@ -228,8 +240,7 @@ def main():
     g = np.indices(n, dtype=float) * (GRID/pitch)
     d = ndi.map_coordinates(sd, g, order=1, mode="nearest")
     (ROOT / "model/mona-sdf.bin").write_bytes(np.ascontiguousarray(np.clip(np.round(d / 0.004), -127, 127).astype(np.int8).transpose(2, 1, 0)).tobytes())
-    lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}}
-    lm.update(landmarks(mesh, views))
+    lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}, **lm}
     (ROOT / "model/mona.json").write_text(json.dumps(lm, indent=1))
     print(json.dumps({k: v for k, v in lm.items() if k != "sdf"}))
 
