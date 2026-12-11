@@ -192,8 +192,12 @@ const skinGeo=skinSrc.geometry.clone();
 const skin={};
 {
   const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=new Float32Array(P.count), sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3(), B0=new V3(0,META.beak.base[0],META.beak.base[1]);
+  for(let i=0;i<P.count;i++){   // a shallow socket round each eye so the eyeball and its ring sit proud of the face instead of half under the skin
+    p.fromBufferAttribute(P,i); const d=Math.min(...eyesB.map(q=>p.distanceTo(q))), k=0.022*ss(0.12,0.055,d);
+    if(k>0){ const n=new V3().fromBufferAttribute(skinGeo.attributes.normal,i); P.setXYZ(i,p.x-n.x*k,p.y-n.y*k,p.z-n.z*k); }
+  }
   for(let i=0;i<P.count;i++){
-    p.fromBufferAttribute(P,i); W[i]=headW(p); sm[i]=Math.min(...eyesB.map(q=>ss(0.07,0.1,p.distanceTo(q)))); bk[i]=ss(0.13,0.24,p.distanceTo(B0));   // the down lies flat where the beak meets the face
+    p.fromBufferAttribute(P,i); W[i]=headW(p); sm[i]=Math.min(...eyesB.map(q=>ss(0.07,0.095,p.distanceTo(q)))); bk[i]=ss(0.13,0.24,p.distanceTo(B0));   // the down lies flat where the beak meets the face
     const c=texAt(U.getX(i),U.getY(i)); cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
   }
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
@@ -221,24 +225,27 @@ const skinMesh=new THREE.Mesh(skinGeo,skinMat); skinMesh.frustumCulled=false;
 body.add(skinMesh);
 
 /* down shells */
-const shellU={uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+/* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
+const LIGHT_GLSL=`uniform float uRimK;
+vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
+return 0.58*mix(vec3(0.30,0.25,0.21),vec3(1.0,0.95,0.89),hemi)+0.78*wk*wk*vec3(1.0,0.9,0.8)+0.45*max(dot(n,r),0.0)+0.25*max(dot(n,f),0.0);}
+vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
 const SVS=`uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const SFS=`uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
-void main(){float h=texture2D(uTex,vUv*uRep).r;float th=uLayer*0.85+0.05;float a=smoothstep(th-0.12,th+0.12,h)*(1.0-0.45*uLayer);if(a<0.02||vSm<0.5)discard;vec3 n=normalize(vN);
-float hemi=0.5+0.5*n.y;float rim=pow(1.0-max(dot(n,normalize(vV)),0.0),3.0);
-vec3 light=0.54*mix(vec3(0.24,0.19,0.14),vec3(1.0,0.94,0.87),hemi)+0.89*max(dot(n,uKey),0.0)*vec3(1.0,0.87,0.75)+0.64*max(dot(n,uRim),0.0)+0.25*max(dot(n,uFill),0.0); // same lights as the feather cards, so down and feathers match
-vec3 c=vC*light*mix(0.85,1.0,uLayer)+vC*rim*uLayer*0.3;gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
+const SFS=LIGHT_GLSL+`uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+void main(){float h=texture2D(uTex,vUv*uRep).r;float th=uLayer*0.85+0.05;float a=smoothstep(th-0.12,th+0.12,h)*(1.0-0.45*uLayer);vec3 n=normalize(vN);a*=smoothstep(0.12,0.45,abs(dot(n,normalize(vV))));if(a<0.02||vSm<0.5)discard;
+vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill); // same lights as the feather cards, so down and feathers match
+vec3 c=vC*light*mix(0.85,1.0,uLayer)+rimGlow(n,normalize(vV));gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
 const FVS=`attribute vec3 icol2;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
 void main(){mat4 m=modelMatrix*instanceMatrix;vec4 wp=m*vec4(position,1.0);vN=normalize(mat3(m)*normal);vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const FFS=`uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
-void main(){vec4 t=texture2D(uMap,vUv);if(t.a<0.5)discard;vec3 n=normalize(vN);if(dot(n,vV)<0.0)n=-n;
-float hemi=0.5+0.5*n.y;
-vec3 light=0.54*mix(vec3(0.24,0.19,0.14),vec3(1.0,0.94,0.87),hemi)+0.89*max(dot(n,uKey),0.0)*vec3(1.0,0.87,0.75)+0.64*max(dot(n,uRim),0.0)+0.25*max(dot(n,uFill),0.0);
-gl_FragColor=vec4(vC*t.rgb*light,1.0);
+const FFS=LIGHT_GLSL+`uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
+void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));if(t.a*smoothstep(0.03,0.16,fv)<0.5)discard;if(dot(n,vV)<0.0)n=-n;   // cards seen edge-on are thin dark slivers: drop them
+vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
+gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV)),1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
@@ -253,10 +260,10 @@ const BEAK=META.beak;                          // base and tip as (y, z) and the
   const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
   const base=col('#e8505a'), tipC=col('#f2a29e'), low=col('#ef8f8d'), line=col('#c04a58');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-Math.pow(t,1.8),0.6)*(1-0.4*t), hw=0.29*k, hu=0.25*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.32*Math.pow(1-Math.pow(t,1.3),0.7)*(1-0.35*t), yc=-0.04*t*t;
+    const t=i/NT, k=Math.pow(1-Math.pow(t,1.5),0.75)*(1-0.35*t), hw=0.29*k, hu=0.25*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.32*Math.pow(1-Math.pow(t,1.3),0.7)*(1-0.35*t), yc=-0.04*t*t;
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=sy>=0;
-      const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.75), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.9:0.7);
+      const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.9)*(1-(up?0.3:0.2)*Math.abs(sy)), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.95:0.8);
       pos.push(x,y,t*BL);
       const c=base.clone().lerp(tipC,ss(0.45,1,t)); if(!up) c.lerp(low,0.35);
       c.lerp(line,0.35*Math.exp(-((sy/0.06)**2))*ss(0.02,0.1,t)*ss(0.2,0.4,Math.abs(cx))); cols.push(c.r,c.g,c.b);
@@ -266,21 +273,30 @@ const BEAK=META.beak;                          // base and tip as (y, z) and the
   const g=new THREE.BufferGeometry(); g.setIndex(idx);
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
   g.computeVertexNormals();
-  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.65,clearcoat:0.08,clearcoatRoughness:0.5,side:THREE.DoubleSide}));
+  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.5,clearcoat:0.55,clearcoatRoughness:0.28,sheen:0.3,sheenColor:new THREE.Color('#ffd0c8'),side:THREE.DoubleSide}));
   const b0=new V3(0,BEAK.base[0],BEAK.base[1]), dir=new V3(0,BEAK.tip[0],BEAK.tip[1]).sub(b0), k=BEAK.height/0.6;
   beak.position.copy(b0).addScaledVector(dir.clone().normalize(),-0.04).sub(NP); beak.scale.set(k,k,(dir.length()+0.04)/BL); beak.rotation.x=-Math.atan2(dir.y,dir.z); headG.add(beak);
 }
-const ES=0.64;                                  // eye size
-const eyeMat=new THREE.MeshPhysicalMaterial({color:'#24100e',roughness:0.1,clearcoat:1}), ringMat=new THREE.MeshStandardMaterial({color:'#d9737b',roughness:0.8});
+const ES=0.76;                                  // eye size (stylized: a big glossy eye)
+const eyeMat=new THREE.MeshPhysicalMaterial({color:'#140807',roughness:0.18,clearcoat:1,clearcoatRoughness:0.05}), ringMat=new THREE.MeshPhysicalMaterial({color:'#e7868b',roughness:0.45,clearcoat:0.3,clearcoatRoughness:0.4});
+const irisMat=new THREE.MeshStandardMaterial({color:'#3a1a14',roughness:0.3}), glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
 /* eyelids: a hemisphere just outside the eyeball, parked behind it; a blink swings it up from below over the front, like a bird's lower lid */
-const lidMat=new THREE.MeshStandardMaterial({color:'#cfa3a6',roughness:0.85}), lidGeo=new THREE.SphereGeometry(0.079*ES,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
+const lidMat=new THREE.MeshStandardMaterial({color:'#d98a8e',roughness:0.6}), lidGeo=new THREE.SphereGeometry(0.079*ES,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
 eyeDirs.forEach((e,k)=>{
+  const R=0.075*ES; eyePos[k].addScaledVector(e,-(R-0.048)*1.1-0.012);   // a bigger eyeball sits deeper so it does not bulge out of the head
   const ex=new V3(0,1,0).cross(e).normalize(), ey=new V3().crossVectors(e,ex);
   const lid=new THREE.Mesh(lidGeo,lidMat), piv=new THREE.Group(); piv.position.copy(eyePos[k]); piv.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex,ey,e));
   lid.rotation.x=Math.PI; piv.add(lid); headG.add(piv); lids.push(lid);
-  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.075*ES,24,16),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.08*ES,0.009*ES,12,40),ringMat);
-  ring.position.copy(eyePos[k]).addScaledVector(e,0.03*ES); ring.scale.z=0.3; ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(R,32,20),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
+  /* a dark brown iris disc just under the cornea's front, and two catchlights (up-front, toward the key light) that make the eye read as wet and alive */
+  const iris=new THREE.Mesh(new THREE.CircleGeometry(R*0.62,32),irisMat); iris.position.copy(eyePos[k]).addScaledVector(e,R*0.965); iris.quaternion.setFromUnitVectors(new V3(0,0,1),e); iris.scale.setScalar(1); headG.add(iris);
+  const pupil=new THREE.Mesh(new THREE.CircleGeometry(R*0.42,32),eyeMat); pupil.position.copy(eyePos[k]).addScaledVector(e,R*0.975); pupil.quaternion.copy(iris.quaternion); headG.add(pupil);
+  for(const [dx,dy,r] of [[0.42,0.45,0.26],[-0.3,-0.38,0.11]]){
+    const d=e.clone().addScaledVector(new V3(0,0,1),dx*0.9).addScaledVector(new V3(0,1,0),dy).normalize();
+    const g=new THREE.Mesh(new THREE.CircleGeometry(R*r,20),glintMat); g.position.copy(eyePos[k]).addScaledVector(d,R*1.005); g.quaternion.setFromUnitVectors(new V3(0,0,1),d); headG.add(g);
+  }
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(R*1.0,R*0.15,16,48),ringMat);
+  ring.position.copy(eyePos[k]).addScaledVector(e,R*0.5); ring.scale.z=0.6; ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
 });
 
 /* legs, feet and perch: the tarsus comes out of the belly feathers at the rear, runs forward-down and splays out; three toes fan over the perch and one grips behind */
@@ -448,7 +464,7 @@ const bodyDefs=[], headDefs=[];
     const t=pick(); let u=rnd(), v=rnd(); if(u+v>1){ u=1-u; v=1-v; }
     const w=1-u-v, p=bary(P,t,u,v,w,new V3()), n=bary(Nn,t,u,v,w,new V3()).normalize(), uv=new THREE.Vector2(U.getX(I[3*t])*w+U.getX(I[3*t+1])*u+U.getX(I[3*t+2])*v,U.getY(I[3*t])*w+U.getY(I[3*t+1])*u+U.getY(I[3*t+2])*v);
     if(p.z>EZ+0.05&&Math.abs(p.x)<0.2&&p.y<EY+0.1) continue;           // the beak stub of the mesh, under the beak
-    if(eyesB.some(e=>p.distanceTo(e)<0.095)) continue;
+    if(eyesB.some(e=>p.distanceTo(e)<0.088)) continue;
     const hw=headW(p), head=hw>=0.95;
     if(!head&&k>=6000) continue;                                          // the last draws only add head feathers: they are smaller, so the head needs more
     const tail=ss(-0.6,-0.8,p.z), flow=head?headFlow:toTail.clone().lerp(tailTip.clone().sub(p).normalize(),tail), tt=flow.clone().addScaledVector(n,-flow.dot(n));   // tail feathers lie along the tail toward its tip
@@ -456,6 +472,7 @@ const bodyDefs=[], headDefs=[];
     tt.normalize();
     const r=rnd(), L=(head?0.1:0.2*(1+0.8*tail)*Math.min(1,0.4+p.distanceTo(tailTip)))*(0.88+0.24*r);
     const root=p.clone().addScaledVector(tt,-L*0.55); root.addScaledVector(sdfN(root),-sdf(root));
+    if(head&&eyesB.some(e=>{ for(let f=0;f<=1;f+=0.25) if(root.clone().addScaledVector(tt,L*f).distanceTo(e)<0.088+0.03*f) return true; return false; })) continue;   // no card may lie over the eye or its ring
     const sh=0.95+0.1*rnd(), color=colNear(root).multiplyScalar(sh), color2=colNear(root.clone().addScaledVector(tt,L*0.95)).multiplyScalar(sh);   // the card shades from the colour under its root to the colour under its tip
     if(head){
       const eyeK=ss(0.86,0.72,Math.max(...eyeDirs.map(e=>p.clone().sub(CH).normalize().dot(e))));
