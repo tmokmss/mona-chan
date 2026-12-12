@@ -653,7 +653,7 @@ for(const {sg,E,F} of LEG){
     const anklePad=.004*Math.exp(-(((t-.94)/.08)**2));
     const cuff=.013*ss(.35,.04,t);
     const scutes=.001*(.5+.5*Math.cos(t*2*Math.PI*16))*ss(.25,.46,t);
-    return .0175+cuff+.006*(1-t)+anklePad+scutes;
+    return .020+cuff+.006*(1-t)+anklePad+scutes;
   };
   bird.add(new THREE.Mesh(footTube(shin,shankRadius,(t,n)=>{
     const scales=ss(.2,.8,Math.cos(t*2*Math.PI*16))*ss(.28,.49,t);
@@ -665,9 +665,12 @@ for(const {sg,E,F} of LEG){
   ankleJoint.position.copy(F); bird.add(ankleJoint);
   legRigs.push({ankleJoint});
   const angle=Math.asin(THREE.MathUtils.clamp((F.z-PC.z)/PR,-.9,.9));
+  // The middle toe follows the outward set of the foot. The outer
+  // toe rests close to it, and the inner toe reaches toward the other foot.
+  const yaw=.142;
   for(const [az,len,r0,claw] of [
-    [-sg*.61,.201,.021,.049], [sg*.085,.247,.023,.056],
-    [sg*.63,.214,.021,.050], [Math.PI-sg*.38,.170,.020,.045]
+    [sg*(yaw-.52),.209,.025,.049], [sg*yaw,.248,.026,.056],
+    [sg*(yaw+.253),.202,.024,.048], [Math.PI-sg*.33,.170,.020,.045]
   ]){
     const back=Math.cos(az)<0, pts=[], tip=[];
     const path=(length,r)=>{
@@ -686,7 +689,7 @@ for(const {sg,E,F} of LEG){
     const toeRadius=t=>{
       const joints=pads.reduce((v,k)=>Math.max(v,Math.exp(-(((t-k)/.075)**2))),0);
       const scales=.025*Math.cos(2*Math.PI*(back?8:12)*t);
-      return r0*(1-.52*t)*(1+.23*joints+scales);
+      return r0*(1-.45*t)*(1+.23*joints+scales);
     };
     ankleJoint.add(new THREE.Mesh(footTube(toe,toeRadius,(t,n)=>{
       const scale=ss(.00,.62,Math.cos(t*(back?8:12)*2*Math.PI));
@@ -700,7 +703,7 @@ for(const {sg,E,F} of LEG){
       const t=k/9;
       const p=path(len+claw*t-.010,.009).sub(F);
       p.lerp(toeEnd,ss(.33,0,t));
-      p.y+=.007*(1-t)-.011*t*t;
+      p.y+=.007*(1-t)-.005*t*t;
       tip.push(p);
     }
     ankleJoint.add(new THREE.Mesh(footTube(new THREE.CatmullRomCurve3(tip),
