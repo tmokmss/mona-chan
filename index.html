@@ -105,7 +105,7 @@ renderer.setClearColor(0x000000, 0);
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-camera.position.set(3.9, 1.1, 5.9);
+camera.position.set(3.3, 0.9, 5.0);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0, 0.15);
 controls.enableDamping = true; controls.minDistance = 2.4; controls.maxDistance = 12;
@@ -168,18 +168,19 @@ const sdf0=p=>{   // trilinear in the grid; outside it, the distance to the grid
 };
 const sdfN=p=>{ const e=0.01, g=new V3(); for(const [k,ax] of [['x',0],['y',1],['z',2]]){ const q1=p.clone(), q2=p.clone(); q1.setComponent(ax,q1.getComponent(ax)+e); q2.setComponent(ax,q2.getComponent(ax)-e); g[k]=sdf(q1)-sdf(q2); } return g.normalize(); };
 /* The sculpt sets the head shape. Taper the last little bit of growth
-   across the nape, mapping mesh, landmarks and distance field together. */
-const EYE_FWD=0.069, HEAD_GROW=0.035;
+   across the nape, mapping mesh, landmarks and distance field together.
+   The front of the crown comes down a little: the sculpt follows the fluffed bird of the reference, and in the owner's photos the forehead rises from the bill at a lower angle. */
+const HEAD_GROW=0.035, CROWN=0.15;
 const inflate=(()=>{
   const ey=(META.eyeL[1]+META.eyeR[1])/2, ez=(META.eyeL[2]+META.eyeR[2])/2, C=new V3(0,ey-0.02,ez-0.09), N=C.clone().add(new V3(0,-0.24,-0.22)), D=C.clone().sub(N).normalize();
-  const t=p=>(p.clone().sub(N).dot(D)+0.02)/0.22, f=p=>1+HEAD_GROW*ss(0,1,t(p));
+  const t=p=>(p.clone().sub(N).dot(D)+0.02)/0.22, f=p=>{ const r=p.clone().sub(C); const l=r.length()+1e-6; return 1+ss(0,1,t(p))*(HEAD_GROW-CROWN*ss(0,0.8,r.y/l)*ss(-0.4,0.4,r.z/l)); };
   const fwd=p=>C.clone().addScaledVector(p.clone().sub(C),f(p));
-  // Inverse transpose of the neck blend. Keep the same normal on both
+  // Inverse transpose of the map's Jacobian (f I + r grad f^T). Keep the same normal on both
   // sides of the UV seam so the down shells never split at the crown.
   const normal=(p,n)=>{
-    const u=t(p); if(u<=0||u>=1) return n;
-    const r=p.clone().sub(C), slope=6*u*(1-u)*HEAD_GROW/0.22;
-    return n.addScaledVector(D,-slope*n.dot(r)/(f(p)+slope*D.dot(r))).normalize();
+    const r=p.clone().sub(C), e=0.002, g=new V3(), q=new V3();
+    for(let k=0;k<3;k++){ q.copy(p).setComponent(k,p.getComponent(k)+e); const a=f(q); q.setComponent(k,p.getComponent(k)-e); g.setComponent(k,(a-f(q))/(2*e)); }
+    return n.addScaledVector(g,-n.dot(r)/(f(p)+g.dot(r))).normalize();
   };
   const inv=p=>{ let q=p.clone(); for(let k=0;k<6;k++) q.sub(fwd(q).sub(p)); return q; };
   return {fwd,inv,f,normal};
@@ -200,11 +201,9 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
   }
 }
 const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+META.eyeR[1])/2, EZ=(META.eyeL[2]+META.eyeR[2])/2;   // the two side views disagree a little: use the mean of both eyes
-// Slide both eyes forward over the dome, bird's right first as in LEG.
-const eyesB=[new V3(-EX,EY,EZ),new V3(EX,EY,EZ)].map(e=>{
-  e.z+=EYE_FWD;
-  return e.addScaledVector(sdfN(e),-sdf(e));
-});
+// On the skin, bird's right first as in LEG.
+const eyesB=[new V3(-EX,EY,EZ),new V3(EX,EY,EZ)].map(e=>e.addScaledVector(sdfN(e),-sdf(e)));
+const EYE_A=0.040, EYE_R=0.060, RING=0.012, EYE_O=EYE_A+RING;     // radius of the opening between the lids, radius of the eyeball, width of the ring, the ring's outer radius
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
 const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
 const ND=CH.clone().sub(NP).normalize();
@@ -230,7 +229,6 @@ const eyeDirs=eyesB.map(e=>{
   }
   return axis.normalize().lerp(e.clone().sub(CH).normalize(),0.2).normalize();
 });
-const eyePos=eyesB.map((e,k)=>e.clone().addScaledVector(eyeDirs[k],-0.017).sub(NP));
 const TEXI=(()=>{ const im=skinSrc.material.map.image, c=document.createElement('canvas'); c.width=im.width; c.height=im.height; const g=c.getContext('2d'); g.drawImage(im,0,0); return {w:c.width,h:c.height,d:g.getImageData(0,0,c.width,c.height).data}; })();
 const texAt=(u,v)=>{ const x=Math.min(TEXI.w-1,Math.max(0,Math.floor(u*TEXI.w))), y=Math.min(TEXI.h-1,Math.max(0,Math.floor(v*TEXI.h))), i=(y*TEXI.w+x)*4;
   return new THREE.Color().setRGB(TEXI.d[i]/255,TEXI.d[i+1]/255,TEXI.d[i+2]/255,THREE.SRGBColorSpace); };
@@ -268,17 +266,41 @@ function facePaint(p,c){
   const tufts=vnoise(az*8+3*x,y*58)-0.5;
   // The white patch sweeps up towards the ear behind the eye.
   const cheek=Math.hypot((az-1.365)/1.025,(y-centre)/(0.101+0.016*ss(1.53,0.76,az)));
-  const feathers=1-ss(0.76,1.125,cheek+noise*0.065+tufts*0.110);
+  const feathers=Math.max(1-ss(0.76,1.125,cheek+noise*0.065+tufts*0.110),ss(0.43,0.39,y)*ss(0.24,0.29,y)*ss(0.79,0.83,z)*ss(0.04,0.08,ax));   // the white reaches the sides of the lower mandible
   const top=EY-0.070+0.040*ss(0.92,0.61,z)+noise*0.024;
   const nape=0.461+0.33*ax+0.051*noise;
   const cap=ss(top-0.027,top+0.016,y)*ss(nape-0.06,nape+0.05,z);
   const chin=ss(0.23,0.32,y)*ss(0.82,0.96,z);
   const face=BREAST.clone().lerp(CHIN,chin).lerp(FACE_K,cap).lerp(FACE_W,feathers);
   const streak=(u,b)=>1-ss(b*0.38,b,Math.abs(x-u)+0.030*noise);
-  const white=Math.max(streak(0.084-0.014*a,0.085),0.42*streak(-0.049,0.026),0.43*streak(-0.101,0.026),0.31*streak(-0.145,0.018));
+  const white=Math.max(streak(0.084-0.014*a,0.085),0.7*ss(0.56,0.7,vnoise(34*x+1.7,9*a+0.5))*ss(0.01,-0.03,x));   // a white patch on her left, white flecks in the black on her right
   face.lerp(FACE_W,white*ss(0.09,0.38,a+noise*0.27)*ss(x<0?0.94:1.61,0.55,a+0.28*noise)*ss(EY-0.018,EY+0.081,y));
   return c.clone().lerp(face,w);
 }
+/* The bill in side view, along its length: u = 0 where the culmen leaves the forehead, 1 at the tip, below 0 behind that, down to the corner of the mouth.
+   It spans the height measured in the reference's side views; inside that, the lines follow the owner's profile photo: the culmen is convex, the mouth line runs
+   a little above the middle and dips to the corner of the mouth close in front of the eye and to the tip, and the lower mandible's keel is convex. */
+const BEAK=META.beak;                          // base (its mid-height) and tip as (y, z) and the height at the base, measured in the side views
+const BILL=(()=>{
+  const z0=BEAK.base[1]+0.01, zt=BEAK.tip[1]-0.008, yTop=BEAK.base[0]+0.385*BEAK.height, yKeel=BEAK.base[0]-0.415*BEAK.height, H=yTop-yKeel, gP=yTop-0.60*H, gt=BEAK.tip[0]+0.02, W0=0.100;   // the tip reaches a little past the landmark: the feathered bird is larger than the bare mesh the landmarks were measured on
+  const rim=S=>(BEAK.base[1]-0.035+0.045*S-z0)/(zt-z0);   // where the bill ends at the feathers: u at the corner of the mouth (S = 0) up to the culmen (S = 1)
+  const gape=u=>gP-0.07*H*ss(0.05,rim(0),u)-(gP-gt)*ss(0.45,1,u);
+  const culmen=u=>u<0?yTop-0.6*(zt-z0)*u:yTop-(yTop-gt)*(0.5*u+0.5*Math.pow(u,2.4));   // behind the rim it carries on up the forehead
+  const keel=u=>u<0?yKeel:gape(u)-(gP-yKeel)*(1-Math.pow(u,1.25));
+  const hu=u=>culmen(u)-gape(u), hl=u=>gape(u)-keel(u), wd=u=>W0*(u<0?1+0.25*u:Math.pow(1-u,0.9));   // widest where the culmen starts; the corners of the mouth tuck into the cheeks
+  const eu=u=>1.12+0.3*ss(0.1,0.9,u);         // the upper mandible's cross-section: a dome at the base, more of a tent toward the tip
+  /* half the bill's width at height y */
+  const half=(u,y)=>{ const g=gape(u), up=y>=g, Y=Math.abs(y-g)/(up?hu(u):hl(u)); if(Y>=1) return 0;
+    const sn=Math.pow(Y,1/(up?0.92:0.9)), cs=Math.sqrt(1-sn*sn); return wd(u)*(up?Math.pow(cs,eu(u)):Math.pow(cs,0.85)*(0.93+0.25*sn)); };
+  /* The face gives way to the bill's base: in front of the rim the point p of the head's surface moves to just under the bill, and behind the culmen
+     the forehead runs down to it. Returns how far under the bill's base p lies (0 to 1). */
+  const seat=p=>{ if(p.z<BEAK.base[1]-0.16||p.y<0.2||Math.abs(p.x)>0.22) return 0;
+    const u=(p.z-z0)/(zt-z0), g=gape(u), ax=Math.abs(p.x);
+    let lo=0, hi=2; for(let k=0;k<11;k++){ const t=(lo+hi)/2; if(ax*t<=half(u,g+(p.y-g)*t)) lo=t; else hi=t; }
+    const t=0.94*lo, S=Math.max(0,(p.y-g)*t/hu(u)), ul=rim(S), k=1-ss(ul-0.21-0.35*S*S,ul-0.07,u)*(1-t);
+    p.set(p.x*k,g+(p.y-g)*k,p.z); return ss(ul-0.13,ul-0.02,u); };
+  return {z0,zt,gape,hu,hl,wd,eu,rim,seat};
+})();
 /* soft ambient occlusion baked into the colours from the distance field: creases (under the cheeks, between head and body, under the belly) darken a little and give the shape form */
 const AO_K=0.55;
 function aoAt(p,n){ let o=0; const q=new V3(); for(let i=1;i<=5;i++){ const h=0.05*i; q.copy(p).addScaledVector(n,h); o+=(h-Math.max(0,sdf(q)))/Math.pow(2,i); } return 1-AO_K*Math.min(1,Math.max(0,o*4)); }
@@ -286,13 +308,17 @@ const skinGeo=skinSrc.geometry.clone();
 const skin={};
 {
   const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=new Float32Array(P.count), sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3(), B0=new V3(0,META.beak.base[0],META.beak.base[1]);
-  for(let i=0;i<P.count;i++){   // a shallow socket round each eye so the eyeball and its ring sit proud of the face instead of half under the skin
-    p.fromBufferAttribute(P,i); const d=Math.min(...eyesB.map(q=>p.distanceTo(q))), k=0.012*ss(0.099,0.05,d);
+  const pre=P.array.slice(), seated=new Uint8Array(P.count), p0=new V3();
+  for(let i=0;i<P.count;i++){ p.fromBufferAttribute(P,i); p0.copy(p); bk[i]=1-BILL.seat(p);   // no down stands up under the bill's base
+    if(!p.equals(p0)){ seated[i]=1; P.setXYZ(i,p.x,p.y,p.z); } }
+  for(let i=0;i<P.count;i++){   // a shallow socket round each eye: the eyeball sits in it and the ring lies on its floor, level with the feathers
+    p.fromBufferAttribute(P,i); const d=Math.min(...eyesB.map(q=>p.distanceTo(q))), k=0.012*ss(EYE_O+0.05,EYE_O,d);
     if(k>0){ const n=new V3().fromBufferAttribute(skinGeo.attributes.normal,i); P.setXYZ(i,p.x-n.x*k,p.y-n.y*k,p.z-n.z*k); }
   }
   for(let i=0;i<P.count;i++){
-    p.fromBufferAttribute(P,i); W[i]=headW(p); sm[i]=Math.min(...eyesB.map(q=>ss(0.054,0.070,p.distanceTo(q)))); bk[i]=ss(0.13,0.24,p.distanceTo(B0))*(1-0.66*ss(0.14,0.42,p.y))*(1-0.84*ss(-0.32,-0.71,p.z));   // the down lies flat where the beak meets the face
-    const nn=new V3().fromBufferAttribute(skinGeo.attributes.normal,i), c=facePaint(p,breastPaint(p,texAt(U.getX(i),U.getY(i)))).multiplyScalar(aoAt(p,nn)); cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
+    p.fromBufferAttribute(P,i); W[i]=headW(p); sm[i]=Math.min(...eyesB.map(q=>ss(EYE_O+0.002,EYE_O+0.014,p.distanceTo(q)))); bk[i]*=ss(0.09,0.21,p.distanceTo(B0))*(1-0.66*ss(0.14,0.42,p.y))*(1-0.84*ss(-0.32,-0.71,p.z));   // the down lies flat where the beak meets the face
+    const pc=seated[i]?p0.fromArray(pre,3*i):p;   // skin seated against the bill keeps the colour and shading it had on the head's surface
+    const nn=new V3().fromBufferAttribute(skinGeo.attributes.normal,i), c=facePaint(pc,breastPaint(pc,texAt(U.getX(i),U.getY(i)))).multiplyScalar(aoAt(pc,nn)*(0.45+0.55*Math.min(...eyesB.map(q=>ss(EYE_O+0.002,EYE_O+0.018,p.distanceTo(q)))))); cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;   // the bare skin of the socket, under the ring's edge, stays in shadow
   }
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
@@ -315,7 +341,7 @@ function skinNeck(){
   skinGeo.attributes.position.needsUpdate=true; skinGeo.attributes.normal.needsUpdate=true;
 }
 skinGeo.setAttribute('color',skinGeo.attributes.dcol);   // the skin under the down uses the painted vertex colours, so nothing of the raw texture shows through gaps as dark specks
-const skinMat=new THREE.MeshStandardMaterial({vertexColors:true,color:0xd9d9d9,roughness:1});
+const skinMat=new THREE.MeshStandardMaterial({vertexColors:true,color:0xd9d9d9,roughness:1,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});   // drawn a hair behind the down, which lies right on the skin where it is pressed flat
 const skinMesh=new THREE.Mesh(skinGeo,skinMat); skinMesh.frustumCulled=false;
 body.add(skinMesh);
 
@@ -357,85 +383,118 @@ function addShells(geo,parent,rep){
 }
 addShells(skinGeo,body,[16,16]);
 
-/* beak and eyes */
-const BEAK=META.beak;                          // base and tip as (y, z) and the height at the base, measured in the side views
-{                                              // thick conical finch beak: domed upper mandible, flatter lower one
-  const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
-  const base=col('#e74a5e'), tipC=col('#fbceb3'), low=col('#f1a49c'), line=col('#ad4743');
-  for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-Math.pow(t,1.5),0.75)*(1-0.35*t), hw=0.279*k*(1-0.149*t), hu=0.257*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.294*Math.pow(1-Math.pow(t,1.11),0.81)*(1-0.24*t), yc=-0.076*t*t-0.053*Math.sin(Math.PI*t);
-    for(let j=0;j<=NA;j++){
-      const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=j<=NA/2;
-      const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.9)*(1-(up?0.20:0.10)*Math.pow(Math.abs(sy),up?1:0.8)), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.98:0.74);
-      pos.push(x,y,t*BL-0.038*cx*cx*(1-t)**3);
-      const c=base.clone().lerp(tipC,ss(0.47,1,t)); if(!up) c.lerp(low,0.68);
-      c.lerp(line,0.32*Math.exp(-((sy/0.10)**2))*ss(0.02,0.1,t)*ss(0.2,0.4,Math.abs(cx))); cols.push(c.r,c.g,c.b);
-    }
-  }
-  for(let i=0;i<NT;i++) for(let j=0;j<NA;j++){ const a=i*(NA+1)+j, b=a+NA+1; idx.push(a,b,a+1,a+1,b,b+1); }
+/* beak: an upper and a lower mandible, each lofted along the bill from its cross-sections (BILL) */
+{
+  const {z0,zt,gape,hu,hl,wd,eu,rim}=BILL;
+  const NT=48, NA=28;
+  const red=col('#de3d53'), pink=col('#ee7c88'), tipC=col('#fbe2dc'), low=col('#f0969f'), lowDark=col('#ee8e98'), dark=col('#a83c44');
+  const pw=(v,e)=>Math.sign(v)*Math.pow(Math.abs(v),e);
+  const pos=[], cols=[], idx=[];
+  /* one sheet of a mandible: rows along the bill from its rim at the feathers, columns across it; f(u, a) gives the point and its colour */
+  const sheet=(f,uEnd,u0=()=>rim(0))=>{
+    const o=pos.length/3;
+    for(let i=0;i<=NT;i++) for(let j=0;j<=NA;j++){ const a=j/NA*Math.PI, u=u0(a)+(uEnd-u0(a))*(1-Math.pow(1-i/NT,1.35));   // closer rows toward the tip
+      { const [x,y,un,c]=f(u,a); pos.push(x,y,z0+(zt-z0)*un); cols.push(c.r,c.g,c.b); } }
+    for(let i=0;i<NT;i++) for(let j=0;j<NA;j++){ const a=o+i*(NA+1)+j, b=a+NA+1; idx.push(a,b,a+1,a+1,b,b+1); }
+  };
+  const lip=u=>0.002+0.004*(1-Math.max(0,u));                               // the upper mandible's edge closes a little over the lower one
+  const UL=0.962;                              // the lower mandible stops just short of the tip, under the upper one
+  const upper=(u,a)=>[wd(u)*pw(Math.cos(a),eu(u)),gape(u)-lip(u)+(hu(u)+lip(u))*Math.pow(Math.sin(a),0.92)];
+  const lower=(u,a)=>{ const s=Math.sin(a), v=u<0?u:u*UL; return [wd(u)*pw(Math.cos(a),0.85)*(0.93+0.25*s),gape(v)-hl(u)*Math.pow(s,0.9),v]; };   // its sides bulge out under the upper mandible's edge
+  const rimU=a=>rim(Math.pow(Math.sin(a),0.92)), rimL=a=>rim(0)+0.32*Math.pow(Math.sin(a),1.5);   // the lower mandible ends further forward toward the keel, so the chin's feathers cover its heel on a slant
+  /* the rim turns in a little, so no gap shows between the bill and the face from behind */
+  const collar=(pt,ru,c)=>sheet((q,a)=>{ const u=ru(a), [x,y,v=u]=pt(u,a), k=1-0.14*q; return [x*k,gape(v)+(y-gape(v))*k,v,c]; },1,()=>0);
+  sheet((u,a)=>{ const s=Math.sin(a);         // coral red at the base and along the ridge, pink toward the cutting edge and the tip, with a pale tip
+    const c=red.clone().lerp(pink,Math.min(1,0.8*ss(0.1,0.9,u)+Math.pow(1-s,1.5)*(0.35+0.65*ss(0,0.5,u)))).lerp(tipC,0.45*ss(0.45,0.95,u)).lerp(tipC,0.6*ss(0.84,1,u)).lerp(tipC,0.55*ss(0.13,0.03,s)*ss(0,0.3,u));   // and a pale cutting edge
+    return [...upper(u,a),u,c]; },0.997,rimU);
+  const inside=u=>dark.clone().lerp(tipC,ss(0.6,0.95,u));   // the mouth's lining; pale at the tip, where a sliver of it can show
+  sheet((u,a)=>[wd(u)*Math.cos(a),gape(u)-lip(u)+0.15*hu(u)*Math.sin(a),u,inside(u)],0.997);                       // its underside
+  sheet((u,a)=>[...lower(u,a),low.clone().lerp(lowDark,Math.max(Math.sin(a),0.2*ss(0.22,0.02,Math.sin(a)))).lerp(tipC,0.3*ss(0.5,0.95,u)).lerp(tipC,0.6*ss(0.84,1,u))],1,rimL);   // the pink of the upper mandible's edge, deeper toward the keel and in the shade right under the upper mandible
+  sheet((u,a)=>{ const v=u<0?u:u*UL; return [0.93*wd(u)*Math.cos(a),gape(v)-0.003-0.12*hl(u)*Math.sin(a),v,inside(u)]; },1);   // its top
+  collar(upper,rimU,red); collar(lower,rimL,low);
   const g=new THREE.BufferGeometry(); g.setIndex(idx);
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
   g.computeVertexNormals();
-  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.5,clearcoat:0.3,clearcoatRoughness:0.35,sheen:0.3,sheenColor:new THREE.Color('#ffd0c8'),emissive:new THREE.Color('#713637'),emissiveIntensity:0.72,side:THREE.DoubleSide}));   // a little self-light keeps the underside of the beak coral, not maroon
-  const b0=new V3(0,BEAK.base[0],BEAK.base[1]), dir=new V3(0,BEAK.tip[0],BEAK.tip[1]).sub(b0), k=BEAK.height/0.6;
-  beak.position.copy(b0).addScaledVector(dir.clone().normalize(),-0.04).sub(NP); beak.scale.set(k,k,(dir.length()+0.04)/BL); beak.rotation.x=-Math.atan2(dir.y,dir.z); headG.add(beak);
+  const beak=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.5,clearcoat:0.3,clearcoatRoughness:0.35,sheen:0.15,sheenColor:new THREE.Color('#ffd0c8'),emissive:new THREE.Color('#713637'),emissiveIntensity:0.6,side:THREE.DoubleSide}));   // a little self-light keeps the underside of the beak coral, not maroon
+  beak.position.copy(NP).negate(); headG.add(beak);
 }
-const ES=0.648;                                 // eye size (stylized: a big glossy eye)
-const eyeMat=new THREE.MeshPhysicalMaterial({color:'#2a1c1c',roughness:0.42,clearcoat:0.14,clearcoatRoughness:0.23}), ringMat=new THREE.MeshPhysicalMaterial({color:'#bc827e',roughness:0.71,clearcoat:0.12,clearcoatRoughness:0.4});
-const glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
+/* eyes: the eyeball lies inside the head and only a low cap of it shows through the lids, whose bare rim is the fleshy pink eye ring.
+   The ring sits in a shallow socket below the feathers around it, so the eye never stands out of the head. */
+const eyeMat=new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.25,clearcoat:0.6,clearcoatRoughness:0.2}), ringMat=new THREE.MeshStandardMaterial({color:'#c298a8',roughness:1});
+const glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false,transparent:true,opacity:0.9});
 /* eyelids: a hemisphere just outside the eyeball, parked behind it; a blink swings it up from below over the front, like a bird's lower lid */
-const lidMat=new THREE.MeshStandardMaterial({color:'#574546',roughness:0.91}), lidGeo=new THREE.SphereGeometry(0.079*ES,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
+const lidMat=new THREE.MeshStandardMaterial({color:'#b98f8e',roughness:0.8}), lidGeo=new THREE.SphereGeometry(EYE_R*1.03,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
+const ballGeo=new THREE.SphereGeometry(EYE_R,32,20).rotateX(Math.PI/2);            // pole on +z, the eye's axis
+{ const P=ballGeo.attributes.position, c=[], pupil=col('#070506'), iris=col('#3d2217');
+  for(let i=0;i<P.count;i++){ const k=iris.clone().lerp(pupil,ss(0.031,0.024,Math.hypot(P.getX(i),P.getY(i)))); c.push(k.r,k.g,k.b); }
+  ballGeo.setAttribute('color',new THREE.Float32BufferAttribute(c,3)); }
+const ringGeo=new THREE.TorusGeometry(EYE_A+RING/2,RING/2,12,48); ringGeo.scale(1,0.88,0.22);
 eyeDirs.forEach((e,k)=>{
-  const R=0.075*ES; eyePos[k].addScaledVector(e,-(R-0.048)*1.1-0.012);   // a bigger eyeball sits deeper so it does not bulge out of the head
-  const ex=new V3(0,1,0).cross(e).normalize(), ey=new V3().crossVectors(e,ex);
-  const lid=new THREE.Mesh(lidGeo,lidMat), piv=new THREE.Group(); piv.position.copy(eyePos[k]); piv.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex,ey,e));
+  let floor=0, nf=0; { const P=skinGeo.attributes.position, p=new V3(); for(let i=0;i<P.count;i++) if(p.fromBufferAttribute(P,i).distanceTo(eyesB[k])<EYE_O){ floor+=p.sub(eyesB[k]).dot(e); nf++; } }   // how deep the socket's floor lies
+  const rim=eyesB[k].clone().addScaledVector(e,floor/nf+0.0005).sub(NP), c=rim.clone().addScaledVector(e,-Math.sqrt(EYE_R*EYE_R-EYE_A*EYE_A));   // the plane of the lids, and the eyeball's centre under it
+  const ex=new V3(0,1,0).cross(e).normalize(), ey=new V3().crossVectors(e,ex), q=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ex,ey,e));
+  const lid=new THREE.Mesh(lidGeo,lidMat), piv=new THREE.Group(); piv.position.copy(c); piv.quaternion.copy(q);
   lid.rotation.x=Math.PI; piv.add(lid); headG.add(piv); lids.push(lid);
-  const ball=new THREE.Mesh(new THREE.SphereGeometry(R,32,20),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
-  /* two catchlights (up-front, toward the key light) make the eye read as wet and alive */
-  for(const [dx,dy,r] of [[0.40,0.46,0.128],[-0.3,-0.38,0.044]]){
-    const d=e.clone().addScaledVector(new V3(0,0,1),dx*0.9).addScaledVector(new V3(0,1,0),dy).normalize();
-    const g=new THREE.Mesh(new THREE.CircleGeometry(R*r,20),glintMat); g.position.copy(eyePos[k]).addScaledVector(d,R*1.005); g.quaternion.setFromUnitVectors(new V3(0,0,1),d); headG.add(g);
-  }
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(R*0.982,R*0.077,16,48),ringMat);
-  ring.position.copy(eyePos[k]).addScaledVector(e,R*0.528); ring.scale.z=0.6; ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
+  const ball=new THREE.Mesh(ballGeo,eyeMat); ball.position.copy(c); ball.quaternion.copy(q); headG.add(ball);
+  /* one small catchlight, up and to the front, keeps the eye wet and alive */
+  const d=e.clone().multiplyScalar(2.2).addScaledVector(new V3(0,0,1),0.4).addScaledVector(new V3(0,1,0),0.45).normalize();
+  const gl=new THREE.Mesh(new THREE.CircleGeometry(0.0055,16),glintMat); gl.position.copy(c).addScaledVector(d,EYE_R*1.004); gl.quaternion.setFromUnitVectors(new V3(0,0,1),d); headG.add(gl);
+  const ring=new THREE.Mesh(ringGeo,ringMat); ring.position.copy(rim); ring.quaternion.copy(q); headG.add(ring);
 });
 
-/* legs, feet and perch: the tarsus comes out of the belly feathers at the rear, runs forward-down and splays out; three toes fan over the perch and one grips behind */
-const PR=0.17, LEG=[-1,1].map(sg=>{
-  const Eb=new V3(...META.legRoots[sg<0?0:1]), E=toBird(Eb);
+/* legs, feet and perch: the tarsus comes out of the belly feathers at the rear and runs forward-down to the foot; three toes spread forward
+   and one back, flat on a broad wooden perch as in the reference. Sizes follow the reference and the video frames: the tarsus is deeper than wide,
+   the toes are thin with a pad under each joint, the claws are pale, flattened sideways and hooked down to the wood. */
+const STEP=0.04;                               // the right foot stands this far ahead of the hips and the left one as far behind, as in the reference's side views
+const LEG=[-1,1].map(sg=>{
+  const Eb=new V3(...META.legRoots[sg<0?0:1]), E=toBird(Eb); E.z-=sg*STEP;
   const [dx,dy,dz]=META.ankleOffset;
   const F=E.clone().add(new V3(sg*dx,dy,dz));
   // Extend the shin up its own axis so it exits at the measured root.
   const J=E.clone().lerp(F,-0.25);
   return {sg,E,J,F};
 });
-const PC=new V3(0,LEG[0].F.y-PR-0.025,LEG[0].F.z);
-const perch=new THREE.Mesh(new THREE.CylinderGeometry(PR,PR,7,28),new THREE.MeshStandardMaterial({color:'#a07c58',roughness:0.85}));
-perch.rotation.z=Math.PI/2; perch.position.copy(PC); scene.add(perch);
+const GY=LEG[0].F.y-0.034, PC=new V3(0,GY-0.07,(LEG[0].F.z+LEG[1].F.z)/2);      // top of the perch; its centre, which the hop turns about
+const perch=new THREE.Mesh(new THREE.CylinderGeometry(1,1,7,56,1),new THREE.MeshStandardMaterial({color:'#a07c58',roughness:0.85}));
+{ const P=perch.geometry.attributes.position, pw=(v,e)=>Math.sign(v)*Math.pow(Math.abs(v),e);                // a plank with rounded edges: thickness along the mesh's x, depth along z
+  for(let i=0;i<P.count;i++){ const x=P.getX(i), z=P.getZ(i), r=Math.hypot(x,z); if(r<1e-6) continue; P.setX(i,0.07*pw(x/r,0.3)); P.setZ(i,0.52*pw(z/r,0.3)); }
+  perch.geometry.computeVertexNormals(); }
+perch.rotation.z=Math.PI/2; perch.position.set(0,PC.y,PC.z+0.05); scene.add(perch);
 {
-  const skinC=col('#f0b8b0'), legMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.75}), clawMat=new THREE.MeshStandardMaterial({color:'#efd6cc',roughness:0.45});
-  const scaled=(geo,along)=>{ const P=geo.attributes.position, c=[]; for(let i=0;i<P.count;i++){ const v=along(P,i), k=0.9+0.1*Math.pow(Math.abs(Math.sin(v*Math.PI)),0.3); c.push(skinC.r*k,skinC.g*k,skinC.b*k); } geo.setAttribute('color',new THREE.Float32BufferAttribute(c,3)); return geo; };
-  for(const {sg,E,J,F} of LEG){
-    const len=J.distanceTo(F), tar=new THREE.Mesh(scaled(new THREE.CylinderGeometry(0.036,0.041,len,16,24),(P,i)=>P.getY(i)/0.035),legMat);
-    tar.position.copy(J).add(F).multiplyScalar(0.5); tar.quaternion.setFromUnitVectors(new V3(0,1,0),J.clone().sub(F).normalize()); bird.add(tar);
-    /* tube along a curve whose radius follows prof(s), s = 0..1 along the curve */
-    const tube=(curve,prof,segs)=>{
-      const g=new THREE.TubeGeometry(curve,segs,1,10,false), P=g.attributes.position, c=new V3(), v=new V3();
-      for(let i=0;i<=segs;i++){ curve.getPointAt(i/segs,c); const r=prof(i/segs); for(let j=0;j<=10;j++){ const n=i*11+j; v.fromBufferAttribute(P,n).sub(c).multiplyScalar(r).add(c); P.setXYZ(n,v.x,v.y,v.z); } }
-      g.computeVertexNormals(); return g;
-    };
-    /* three front toes fan forward over the perch, the hind toe grips behind; each lies on the bark, with knuckles and a hooked claw */
-    // Middle toe including claw ≈ 28% of the new crown-to-belly height (1.25).
-    for(const [a,L,r0] of [[-0.38,0.26,0.032],[0,0.29,0.034],[0.38,0.26,0.032],[Math.PI,0.24,0.033]]){
-      const RR=PR+r0*0.8, pts=[], cl=[];
-      const at=(u,rr)=>{ const ph=u*Math.cos(a)/rr; return new V3(F.x+u*Math.sin(a),PC.y+rr*Math.cos(ph),PC.z+rr*Math.sin(ph)); };
-      pts.push(F.clone().add(new V3(0,0.012,0)));
-      for(let k=1;k<=14;k++) pts.push(at(k/14*L,RR));
-      const toe=new THREE.CatmullRomCurve3(pts), knuckles=a===Math.PI?[0.5]:[0.33,0.62,0.85];
-      const g=tube(toe,t=>r0*(1-0.35*t)*(1+0.18*knuckles.reduce((m,k)=>Math.max(m,Math.exp(-Math.pow((t-k)/0.05,2))),0)),40);
-      bird.add(new THREE.Mesh(scaled(g,(P,i)=>Math.floor(i/11)/40*L/0.035),legMat));
-      for(let k=0;k<=8;k++){ const t=k/8; cl.push(at(L-0.015+t*0.08,RR-0.005-0.03*t*t)); }   // claw keeps curling past the toe tip
-      bird.add(new THREE.Mesh(tube(new THREE.CatmullRomCurve3(cl),t=>r0*0.62*Math.pow(1-t,0.8)+0.0015,16),clawMat));
+  const skinC=col('#e8a09b'), soleC=col('#f2c2b9'), lineC=col('#c47c7b'), hornC=col('#e3cfb8'), quickC=col('#e2a79f');
+  const legMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.7}), clawMat=new THREE.MeshPhysicalMaterial({vertexColors:true,roughness:0.35,clearcoat:0.3,clearcoatRoughness:0.4});
+  /* a tube along the points P with an oval section: half-width a(i) sideways, half-height b(i) along the up vector U(i); colour(i, s) with s = -1 under, +1 on top */
+  const limb=(P,U,a,b,colour,NS=14)=>{
+    const pos=[], cols=[], idx=[], n=P.length, T=new V3(), S=new V3(), N=new V3();
+    for(let i=0;i<n;i++){
+      T.copy(P[Math.min(n-1,i+1)]).sub(P[Math.max(0,i-1)]).normalize(); S.crossVectors(T,U(i)).normalize(); N.crossVectors(S,T).normalize();
+      for(let j=0;j<=NS;j++){ const th=j/NS*Math.PI*2-Math.PI/2, c=Math.cos(th)*a(i), sn=Math.sin(th)*b(i), k=colour(i,Math.sin(th));
+        pos.push(P[i].x+S.x*c+N.x*sn,P[i].y+S.y*c+N.y*sn,P[i].z+S.z*c+N.z*sn); cols.push(k.r,k.g,k.b); }
+    }
+    for(let i=0;i<n-1;i++) for(let j=0;j<NS;j++){ const q=i*(NS+1)+j, r=q+NS+1; idx.push(q,q+1,r,q+1,r+1,r); }
+    const g=new THREE.BufferGeometry(); g.setIndex(idx); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
+    g.computeVertexNormals();
+    const Nn=g.attributes.normal; for(let i=0;i<n;i++){ const q=i*(NS+1), r=q+NS; N.set(Nn.getX(q)+Nn.getX(r),Nn.getY(q)+Nn.getY(r),Nn.getZ(q)+Nn.getZ(r)).normalize(); Nn.setXYZ(q,N.x,N.y,N.z); Nn.setXYZ(r,N.x,N.y,N.z); }   // close the seam under the limb
+    return g;
+  };
+  const bump=(t,ks,w)=>ks.reduce((m,k)=>Math.max(m,Math.exp(-(((t-k)/w)**2))),0);
+  const scute=(d,s,pitch)=>0.5+0.5*Math.cos(2*Math.PI*d/pitch)>0.9&&s>-0.2?1:0;        // a thin line between two scales, on the top and sides
+  const UP=new V3(0,1,0);
+  for(const {sg,J,F} of LEG){
+    /* tarsus: an oval shaft, a little thicker at the hock and where the toes join; its rounded end sits among the toes' roots */
+    const NTa=40, dir=F.clone().sub(J), len=dir.length(), fwd=new V3(0,0,1).addScaledVector(dir,-dir.z/len/len).normalize(), tp=[...Array(NTa+1)].map((_,i)=>J.clone().lerp(F,i/NTa));
+    const tk=i=>(1+0.22*bump(i/NTa,[0.2],0.12)+0.2*ss(0.8,1,i/NTa))*Math.sqrt(Math.max(0.02,1-Math.max(0,(i/NTa-0.94)/0.06)**2));
+    bird.add(new THREE.Mesh(limb(tp,()=>fwd,i=>0.025*tk(i),i=>0.033*tk(i),(i,s)=>skinC.clone().lerp(soleC,0.45*ss(0.2,-0.9,s)).lerp(lineC,0.4*scute(i/NTa*len,s,0.034))),legMat));
+    /* toes: inner, middle, outer and hind; angle from straight ahead (outward positive), length, radius, where the joints are */
+    for(const [deg,L,r0,joints,CL] of [[-38,0.21,0.0235,[0.45,0.78],0.075],[5,0.295,0.025,[0.3,0.56,0.8],0.08],[46,0.235,0.0235,[0.25,0.46,0.66,0.84],0.075],[172,0.165,0.025,[0.55],0.095]]){
+      const a=sg*deg*Math.PI/180, at=(u,l)=>new V3(F.x+(u-0.016)*Math.sin(a),GY+l,F.z+(u-0.016)*Math.cos(a));   // the rounded root starts just behind the foot's joint
+      const NTo=44, rad=t=>r0*(1-0.24*t)*(1+0.3*ss(0.2,0,t))*(1+0.09*bump(t,joints,0.06))*Math.sqrt(Math.max(0.02,1-Math.max(0,(t-0.94)/0.06,(0.07-t)/0.07)**2));
+      const lift=t=>0.034*ss(0.16,0,t)+(1-ss(0.16,0,t))*(r0*0.92+0.004*bump(t,joints,0.07)+0.003*ss(0.72,0.97,t));      // out of the foot's joint, then lying on the wood with the knuckles a little raised and the last joint off the wood
+      const toe=[...Array(NTo+1)].map((_,i)=>at(i/NTo*L,lift(i/NTo)));
+      bird.add(new THREE.Mesh(limb(toe,()=>UP,i=>rad(i/NTo)*1.06,i=>rad(i/NTo)*0.94,(i,s)=>skinC.clone().lerp(soleC,0.6*ss(0.1,-0.8,s)).lerp(lineC,0.38*scute(i/NTo*L,s,0.021))),legMat));
+      const NC=18, l0=lift(1), claw=[...Array(NC+1)].map((_,i)=>{ const t=i/NC; return at(L-0.012+CL*(1.06*t-0.1*t*t),l0*(1-t)+0.003*t+CL*0.5*t*(1-t)); });   // rises a little, then hooks down to the wood
+      const cr=t=>0.0125*Math.pow(1-t,0.75)+0.0008;
+      bird.add(new THREE.Mesh(limb(claw,()=>UP,i=>cr(i/NC)*0.62,i=>cr(i/NC),i=>quickC.clone().lerp(hornC,ss(0,0.45,i/NC)),10),clawMat));
     }
   }
 }
@@ -568,7 +627,8 @@ const bodyDefs=[], headDefs=[];
     const t=pick(); let u=rnd(), v=rnd(); if(u+v>1){ u=1-u; v=1-v; }
     const w=1-u-v, p=bary(P,t,u,v,w,new V3()), n=bary(Nn,t,u,v,w,new V3()).normalize();
     if(p.z>EZ+0.05&&Math.abs(p.x)<0.2&&p.y<EY+0.1) continue;   // keep the bill hinge clear
-    if(eyesB.some(e=>p.distanceTo(e)<0.088)) continue;
+    { const ub=(p.z-BILL.z0)/(BILL.zt-BILL.z0); if(p.y>0.2&&Math.abs(p.x)<0.2&&ub>BILL.rim(Math.min(1,Math.max(0,(p.y-BILL.gape(ub))/BILL.hu(ub))))-0.21) continue; }   // and no feather shows where the face gives way to the bill's base: the ones rooted just behind the rim cover it
+    if(eyesB.some(e=>p.distanceTo(e)<EYE_O+0.015)) continue;
     const head=headW(p)>=0.95;
     // Reserve the last draws for the finer head down. The tail beyond
     // the folded primaries has its own layer of long moving feathers.
@@ -579,8 +639,8 @@ const bodyDefs=[], headDefs=[];
     // Short down around the round cheeks and mantle follows the tight neck bend.
     const neck=ss(0.09,0.25,p.y)*ss(0.25,0.48,p.z);
     const r=rnd(), L=(head?0.081:0.16*(1-0.55*neck)*(1-0.29*ss(0.2,-0.25,p.z))*Math.min(1,0.4+p.distanceTo(tailTip)))*(0.88+0.24*r);
-    const root=p.clone().addScaledVector(tt,-L*0.55); root.addScaledVector(sdfN(root),-sdf(root));
-    if(head&&eyesB.some(e=>{ for(let f=0;f<=1;f+=0.25) if(root.clone().addScaledVector(tt,L*f).distanceTo(e)<0.088+0.03*f) return true; return false; })) continue;   // no card may lie over the eye or its ring
+    const root=p.clone().addScaledVector(tt,-L*0.55); root.addScaledVector(sdfN(root),-sdf(root)); BILL.seat(root);
+    if(head&&eyesB.some(e=>{ for(let f=0;f<=1;f+=0.25) if(root.clone().addScaledVector(tt,L*f).distanceTo(e)<EYE_O+0.015+0.03*f) return true; return false; })) continue;   // no card may lie over the eye or its ring
     const sh=0.95+0.1*rnd(), color=colNear(root.clone().lerp(p,0.7)).multiplyScalar(sh), color2=colNear(root.clone().addScaledVector(tt,L*0.95)).multiplyScalar(sh);   // the card shades from the colour under its root to the colour under its tip
     if(head){
       const eyeK=ss(0.86,0.72,Math.max(...eyeDirs.map(e=>p.clone().sub(CH).normalize().dot(e))));

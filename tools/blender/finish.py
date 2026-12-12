@@ -179,9 +179,7 @@ def landmarks(mesh, views):
         yy, xx = np.mgrid[0:v.r.shape[0], 0:v.r.shape[1]]
         win = (np.abs(yy - (by - 15)) < 25) & (dx * (xx - bx) > 2) & (dx * (xx - bx) < 50) & (lab[..., 1] > 11)
         ex, ey = xx[win].mean(), yy[win].mean()
-        wx, wy = v.from_ref(ex, ey); o = v.right * wx + v.up * wy + v.d * 10
-        hit, _, _ = mesh.ray.intersects_location([o], [-v.d], multiple_hits=False)
-        out["eye" + ("L" if name == "left" else "R")] = hit[0].round(4).tolist()
+        wx, wy = v.from_ref(ex, ey)
         # beak base (where it meets the feathers) and tip, in this side view
         cols = np.nonzero(beak.any(0))[0]; tipx = cols.min() if name == "left" else cols.max(); basex = bx
         tipy = np.nonzero(beak[:, tipx])[0].mean(); near = beak & (dx * (xx - basex) > -16); b0 = np.array([yy[near].min(), yy[near].max()])   # the last 16 columns before the feathers
@@ -189,7 +187,8 @@ def landmarks(mesh, views):
         # from_ref gives (right, up) coordinates; in the side views right is -z (left view) or +z (right view)
         sz = -1 if name == "left" else 1
         h = abs(v.from_ref(basex - dx * 8, b0.max())[1] - v.from_ref(basex - dx * 8, b0.min())[1])
-        out.setdefault("beak", []).append({"tip": [tyw, sz * tz], "base": [byw, sz * bz], "height": float(h)})
+        out.setdefault("beak", []).append({"tip": [tyw, sz * tz], "base": [byw, sz * bz], "height": float(h), "eye": [wy - byw, sz * (wx - bz)]})
+    eyes = [b.pop("eye") for b in out["beak"]]
     out["beak"] = {k: np.mean([b[k] for b in out["beak"]], 0).round(4).tolist() for k in ("tip", "base", "height")}
     # Seat the bill at the width of its hinge on the rounded forehead.
     # Preserve the measured bill length even where the two side views
@@ -200,9 +199,17 @@ def landmarks(mesh, views):
     hit, _, _ = mesh.ray.intersects_location([[hinge, y, 2]], [[0, 0, -1]], multiple_hits=False)
     bill["base"][1] = round(float(hit[0, 2]), 4)
     bill["tip"][1] = round(bill["tip"][1]+bill["base"][1]-z, 4)
+    # Each eye keeps the place its side view gives it relative to the bill's base:
+    # the views are scaled and centred on their own, so the absolute position drifts when the body changes.
+    for key, side, (dy, dz) in zip(("eyeL", "eyeR"), (1, -1), eyes):
+        hit, _, _ = mesh.ray.intersects_location([[side * 10, bill["base"][0] + dy, bill["base"][1] + dz]], [[-side, 0, 0]], multiple_hits=False)
+        out[key] = hit[0].round(4).tolist()
     # Trace the centre of each tarsus. The toes fan out in roughly
-    # the last third of the pink silhouette, so stop just above them.
+    # the last third of the pink silhouette, so fit the line above them.
     # Regress the centre line rather than trusting a single pink row.
+    # The reference looks down a little on the feet, which spreads the
+    # flat toes over that last third: the foot's joint lies below the
+    # fitted part, at about three quarters of the silhouette.
     def tarsus(name):
         _, mask, _, _ = profiles.load(name)
         ys, xs = np.nonzero(profiles.load.legs)
@@ -212,13 +219,14 @@ def landmarks(mesh, views):
         if name in ("front", "back"):
             xs = abs(xs-np.nonzero(mask.any(0))[0].mean())
         centres = [np.median(xs[ys == row]) for row in rows]
-        foot = np.polyval(np.polyfit(rows-top, centres, 1), [0, stop])
+        joint = round(.74*np.ptp(ys))
+        foot = np.polyval(np.polyfit(rows-top, centres, 1), [0, joint])
         view = views[name]
         if name in ("front", "back"):
             return (view.from_ref(foot[1], top)[0] - view.from_ref(foot[0], top)[0])
         sign = -1 if name == "left" else 1
         z0, y0 = view.from_ref(foot[0], top)
-        z1, y1 = view.from_ref(foot[1], top+stop)
+        z1, y1 = view.from_ref(foot[1], top+joint)
         return sign*z0, sign*z1, y0-y1
 
     lz, ankle_z, drop = np.mean([tarsus(name) for name in ("left", "right")], axis=0)

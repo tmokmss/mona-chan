@@ -21,10 +21,10 @@ VOXEL = 0.012
 # A high keel in front rolls into the breast. The back slopes more steeply
 # than the underside, tapering to the narrow wedge of undertail coverts.
 TORSO = [
-    ( .929, .055,  .185,  .117),
-    ( .900, .119,  .288,  .018),
-    ( .822, .220,  .395, -.154),
-    ( .715, .295,  .460, -.279),
+    ( .870, .055,  .185,  .120),
+    ( .845, .119,  .288,  .030),
+    ( .790, .215,  .395, -.110),
+    ( .700, .290,  .460, -.230),
     ( .540, .366,  .554, -.417),
     ( .365, .403,  .495, -.501),
     ( .188, .386,  .403, -.552),
@@ -40,18 +40,20 @@ TORSO = [
 
 # Horizontal rings of the skull and neck. The widest point is below the
 # eyes. Leave a short throat under the cheeks and a round crown above.
-# y, half width, forehead, nape
+# In front of the ears the face narrows to a wedge that the bill continues,
+# so the eyes look half forward and the chin stays behind the bill.
+# y, half width, forehead, nape, how much the face narrows
 HEAD = [
-    (.111, .113, .810, .505),
-    (.174, .179, .887, .452),
-    (.236, .226, .950, .435),
-    (.300, .255, .995, .431),
-    (.374, .247, 1.015, .419),
-    (.449, .216, 1.011, .415),
-    (.524, .210, .994, .451),
-    (.595, .183, .946, .506),
-    (.647, .117, .860, .606),
-    (.676, .041, .784, .690),
+    (.111, .113, .785, .505, .05),
+    (.174, .179, .835, .452, .08),
+    (.236, .226, .865, .435, .12),
+    (.300, .255, .895, .431, .15),
+    (.374, .247, .950, .419, .15),
+    (.449, .216, .995, .415, .24),
+    (.524, .210, .990, .451, .24),
+    (.595, .183, .940, .506, .20),
+    (.647, .117, .860, .606, .10),
+    (.676, .041, .784, .690, 0),
 ]
 
 # Folded wings in cross-section. The curved shell wraps from the mantle
@@ -102,7 +104,7 @@ def cage(bm, sections):
     bm.faces.new(rings[-1])
 
 
-def oval(rows, horizontal=False, power=1):
+def oval(rows, power=1):
     angles = np.arange(24) * math.tau / 24
     def shape(a):
         return np.sign(a) * np.abs(a)**power
@@ -110,7 +112,16 @@ def oval(rows, horizontal=False, power=1):
         x = radius * shape(np.sin(angles))
         y = (high + low)/2 + (high - low)/2 * shape(np.cos(angles))
         z = np.full_like(x, depth)
-        yield zip(x, z, y) if horizontal else zip(x, y, z)
+        yield zip(x, y, z)
+
+
+def skull(rows):
+    angles = np.arange(24) * math.tau / 24
+    forward = np.cos(angles)
+    for height, radius, front, back, narrow in rows:
+        x = radius * np.sin(angles) * (1 - narrow*smooth(0, .45, forward))
+        z = (front + back)/2 + (front - back)/2 * forward
+        yield zip(x, np.full_like(x, height), z)
 
 
 def wing(side):
@@ -153,7 +164,7 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bm = bmesh.new()
     cage(bm, oval(TORSO, power=.90))
-    cage(bm, oval(HEAD, horizontal=True))
+    cage(bm, skull(HEAD))
     cage(bm, oval(TAIL, power=.68))
     for side in (-1, 1):
         cage(bm, wing(side))
