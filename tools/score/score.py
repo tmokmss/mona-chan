@@ -34,12 +34,31 @@ def prep(html):
     """index.html with hooks for the camera, the renderer and the body surface, and no blinking."""
     return html.replace("$('msg').style.display='none';", HOOK, 1).replace("const blink={t:-1,next:2,", "const blink={t:-1,next:1e9,")
 
+def still_pose(html):
+    """Settle one neutral pose before either pixel judge measures or frames it."""
+    # Keep the page's actual physics. Run two seconds (three breaths) at
+    # fixed dt, starting with the head level. Only shoot() should render.
+    loop = "renderer.render(scene,camera);\n  requestAnimationFrame(frame);"
+    start = "$('msg').style.display='none';\nframe();"
+    if html.count(loop) != 1 or html.count(start) != 1:
+        raise ValueError("Cannot freeze the animation. Check the index.html frame hooks.")
+    return html.replace(loop, "").replace(start, """
+        ro.disconnect();
+        idleEl.checked=false;
+        blink.next=Infinity;
+        clock.getDelta=()=>1/60;
+        for(let i=0;i<120;i++) frame();
+        $('msg').style.display='none';
+    """)
+
 async def open_page(browser, html):
+    html = still_pose(html)
     pg = await browser.new_page(viewport={"width": SIZE, "height": SIZE}); pg.errs = []
     pg.on("pageerror", lambda e: pg.errs.append(str(e)))
     await pg.route("http://mona.local/index.html", lambda r: r.fulfill(body=html, content_type="text/html"))
     await pg.route("http://mona.local/model/*", lambda r: r.fulfill(path=str(HERE.parents[1] / "model" / r.request.url.rsplit("/", 1)[1])))
-    await pg.goto("http://mona.local/index.html"); await pg.wait_for_function("()=>getComputedStyle(document.getElementById('msg')).display==='none'", timeout=60000); await pg.wait_for_timeout(800); await pg.uncheck("#idle")
+    await pg.goto("http://mona.local/index.html")
+    await pg.wait_for_function("()=>getComputedStyle(document.getElementById('msg')).display==='none'", timeout=60000)
     # The responsive stage caps its height at 700 CSS pixels. Give the
     # judges a square drawing buffer independent of the page layout.
     await pg.evaluate("""size=>{
@@ -71,7 +90,7 @@ async def render(html_path, out):
         b = await pw.chromium.launch(args=GL_ARGS)
         pg = await open_page(b, prep(Path(html_path).read_text(encoding="utf-8")))
         for name in VIEWS:
-            await set_view(pg, name); await pg.wait_for_timeout(1200)
+            await set_view(pg, name)
             (out / f"model-{name}.png").write_bytes(await shoot(pg))
         await b.close()
     if pg.errs: raise SystemExit("page errors: " + "; ".join(pg.errs))
