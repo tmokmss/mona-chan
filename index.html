@@ -203,7 +203,7 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
 const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+META.eyeR[1])/2, EZ=(META.eyeL[2]+META.eyeR[2])/2;   // the two side views disagree a little: use the mean of both eyes
 // The two sockets are mirror images. Recess each globe just inside the
 // feather line, leaving the lateral gaze independent of the eyelid angle.
-const eyesB=[-1,1].map(side=>new V3(side*(EX-.031),EY-.021,EZ+.023));
+const eyesB=[-1,1].map(side=>new V3(side*(EX-.031),EY-.016,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
 const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
 const ND=CH.clone().sub(NP).normalize();
@@ -219,8 +219,8 @@ function headW(p){
 }
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
 // A shallow oval cut on the slope between the temple and the brow.
-const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.096,.565).normalize());
-const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.010, EYE_W=.047, EYE_H=.0367;
+const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.083,.572).normalize());
+const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.010, EYE_W=.047, EYE_H=.0368;
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
   across.applyAxisAngle(normal,origin.x>0?.116:-.116);
@@ -232,14 +232,12 @@ const sockets=eyesB.map((origin,k)=>{
       return d.dot(normal)<-.11?Infinity:Math.hypot(d.dot(across)/EYE_W,d.dot(up)/EYE_H);
     },
     point(x,y,z=0){ return origin.clone().addScaledVector(across,x).addScaledVector(up,y).addScaledVector(normal,z); },
-    surface(p){
-      let lo=-.09, hi=.045;
-      for(let i=0;i<12;i++){
-        const h=(lo+hi)*.5;
-        if(sdf(p.clone().addScaledVector(normal,h))>0) hi=h;
-        else lo=h;
-      }
-      return (lo+hi)*.5;
+    // A common seat for the lid and surrounding skin. Keep the transition
+    // smooth on the steeper cheek so it never pokes through the pink rim.
+    recess(p,r){
+      const depth=p.clone().sub(origin).dot(normal);
+      const seat=THREE.MathUtils.lerp(-.036,-.004,ss(.87,1.48,r));
+      p.addScaledVector(normal,(seat-depth)*ss(2.16,1.36,r));
     }
   };
 });
@@ -257,7 +255,7 @@ headG.position.copy(NP); headG.rotation.order='YXZ';
 
 /* The lower breast blends into the softly shaded flanks of the baked wings. */
 const BELLY=col('#eee6dc');
-const BREAST=col('#62646b'), BAR=col('#aaa9a7');
+const BREAST=col('#62646b'), BAR=col('#a9a8a5');
 function breastPaint(p,c){
   const {x,y,z}=p;
   // Pale feather tips sweep diagonally over the collar and the dark bib.
@@ -266,14 +264,14 @@ function breastPaint(p,c){
   const tips=vnoise(52*x+flow*8,22*flow);
   const tufts=vnoise(17*x+1,21*flow);
   const fine=vnoise(99*x-12*flow,55*flow);
-  const hem=-.178+.31*x*x+.051*(tufts-.5)+.025*(tips-.5);
+  const hem=-.177+.31*x*x+.055*(tufts-.5)+.025*(tips-.5);
   const collar=Math.exp(-(((flow-.083+.098*(tufts-.5))/.056)**2));
   const tipsBelow=Math.exp(-(((flow-.012+.055*(tips-.5))/.037)**2))*ss(.122,-.174,x);
   const bib=Math.exp(-(((flow+.075)/.058)**2));
-  const mixing=ss(.22,.81,z)*(.104+.36*collar+.205*tipsBelow+.21*tufts+.10*tips);
-  const grey=BREAST.clone().lerp(BAR,mixing).multiplyScalar(1-.25*bib+.14*(tips-.5)+.13*(fine-.5));
+  const mixing=ss(.22,.81,z)*(.115+.39*collar+.20*tipsBelow+.23*tufts+.10*tips);
+  const grey=BREAST.clone().lerp(BAR,mixing).multiplyScalar(1-.27*bib+.17*(tips-.5)+.12*(fine-.5));
   const pigment=ss(.20,.65,z)*ss(.51,.26,y);
-  const ivory=ss(hem+.047,hem-.111,y)*ss(-.32,.16,z)*(1-.59*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
+  const ivory=ss(hem+.048,hem-.118,y)*ss(-.32,.16,z)*(1-.59*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
   const pale=BELLY.clone().multiplyScalar(1+.15*(tips-.5)+.075*(fine-.5));
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.27*ivory*flank);
@@ -289,13 +287,13 @@ function wingPaint(p,n,c){
   const feather=ss(-.04,.054,d)*ss(.316,.13,y-.34*z)*ss(-.587,-.352,z);
   const margin=ss(-.11,.076,fold);
   const band=(a,b)=>Math.exp(-((a/b)**2));
-  const shoulder=side*feather*ss(.52,.32,z)*ss(-.44,.12,z);
+  const shoulder=side*feather*ss(.52,.32,z)*ss(-.27,.15,z);
   const arc=Math.abs(x)+.65*(.265+.8*z-y);
   const along=z+.47;
   const fan=(arc-.39*along)/(.086+.056*along);
   const vanes=Math.cos(2*Math.PI*fan);
   const accents=.098*vanes-.17*band(d-.055,.014);
-  c.multiplyScalar(1+shoulder*(margin*(-.063+accents)-.198*band(fold,.030)+.105*band(fold+.055,.035)));
+  c.multiplyScalar(1+shoulder*(margin*(-.023+accents)-.22*band(fold,.027)+.147*band(fold+.055,.035)));
 }
 const FACE_W=col('#f6f4ef'), FACE_K=col('#252429'), CHIN=col('#dad0c5'), NECK_GREY=col('#7b7a7a');
 function facePaint(p,c){
@@ -307,14 +305,14 @@ function facePaint(p,c){
   const az=Math.atan2(ax,z-.74);
   const tufts=vnoise(az*9+2*x,y*32)-.5;
   const centre=.367+.034*ss(.794,.602,z);
-  const side=Math.hypot((z-.75)/.192,(y-centre)/.111);
-  const front=Math.hypot((az-1.04)/.618,(y-.370)/.107);
-  const edge=THREE.MathUtils.lerp(front,side,ss(.939,.793,z))+.03*noise+.065*tufts;
+  const side=Math.hypot((z-.747)/.193,(y-centre)/.110);
+  const front=Math.hypot((az-1.065)/.66,(y-.361)/.106);
+  const edge=THREE.MathUtils.lerp(front,side,ss(.935,.819,z))+.03*noise+.065*tufts;
   const feathers=ss(1.094,.856,edge);
   const top=EY-.092+.043*ss(.93,.66,z)+noise*.017;
   const nape=.46+.33*ax+.033*noise;
   const cap=ss(top-.023,top+.011,y)*ss(nape-.056,nape+.049,z);
-  const chin=ss(.212,.306,y+tufts*.012)*ss(.402,.333,y)*ss(.878,.973,z);
+  const chin=ss(.213,.302,y+tufts*.012)*ss(.402,.333,y)*ss(.878,.973,z);
   const bib=ss(.155,.24,y)*ss(.60,.912,z);
   const neck=ss(.39,.57,z)*ss(.955,.733,z)*ss(.19,.40,y);
   const face=BREAST.clone().lerp(NECK_GREY,.67*neck).lerp(FACE_K,.59*bib)
@@ -323,7 +321,7 @@ function facePaint(p,c){
   const line=ss(.95,1.04,edge)*ss(1.23,1.09,edge)*shade*ss(.40,.83,az);
   face.lerp(FACE_K,.57*line).lerp(FACE_W,feathers).lerp(CHIN,shade*feathers*(.33+.2*tufts));
   // Dark lores frame the white cheek and separate it from the bill.
-  const lores=ss(.86,.917,z)*ss(.348,.412,y+tufts*.032)*ss(.093,.127,ax)*ss(.526,.472,y);
+  const lores=ss(.864,.924,z)*ss(.348,.418,y+tufts*.038)*ss(.093,.127,ax)*ss(.526,.472,y);
   face.lerp(FACE_K,lores*.995);
 
   // Swept-back white streaks and the larger patch on Mona's left brow.
@@ -412,16 +410,17 @@ const skin={};
   for(let i=0;i<P.count;i++){
     p.fromBufferAttribute(P,i); W[i]=headW(p);
     const radii=sockets.map(s=>s.radius(p)), r=Math.min(...radii);
-    if(r<2.07){
+    if(r<2.16){
       const socket=sockets[radii.indexOf(r)];
-      p.addScaledVector(socket.normal,-.041*ss(2.07,1.08,r));
+      W[i]=THREE.MathUtils.lerp(W[i],1,ss(2.16,1.45,r));
+      socket.recess(p,r);
     }
     // Let the jaw enter the cheek below the eye. Keep the centre of
     // the chin in place to form the shallow notch under the bill.
     const heel=ss(.824,.942,p.z)*ss(.234,.305,p.y)*ss(.47,.334,p.y);
-    p.z-=.033*heel*ss(.022,.16,Math.abs(p.x))*ss(.273,.352,p.y);
+    p.z-=.029*heel*ss(.022,.16,Math.abs(p.x))*ss(.273,.352,p.y);
     P.setXYZ(i,p.x,p.y,p.z);
-    sm[i]=ss(1.16,1.56,r);
+    sm[i]=ss(1.24,1.61,r);
     bk[i]=ss(.13,.24,p.distanceTo(BILL_ROOT))*(1-.66*ss(.14,.42,p.y))*(1-.84*ss(-.32,-.71,p.z))*ss(.91,1.57,r);
     nn.fromBufferAttribute(skinGeo.attributes.normal,i);
     const c=facePaint(p,breastPaint(p,texAt(U.getX(i),U.getY(i))));
@@ -437,14 +436,14 @@ const skin={};
     c.lerp(BELLY,.78*white);
     const wing=ss(.46,.04,p.z)*ss(-.62,-.33,p.z)*ss(-.25,-.14,p.y);
     c.multiplyScalar((1+.068*wing*ss(.40,.81,nn.y)-.100*wing*ss(.48,.92,Math.abs(nn.x)))*aoAt(p,nn));
-    c.lerp(FACE_K,ss(1.91,1.27,r)*.93);
+    c.lerp(FACE_K,ss(1.88,1.39,r)*.98);
     tintCoat(p,c);
     wingPaint(p,nn,c);
     cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
   }
   // Store the coordinates before neck skinning so the fine grain turns
   // with the bird and stays attached when the shells inflate.
-  skinGeo.setAttribute('rest',P.clone());
+  skinGeo.setAttribute('rest',skinSrc.geometry.attributes.position);
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
@@ -538,8 +537,8 @@ vec3 pigment=mix(vC, mix(vec3(.014,.015,.017),vec3(.89,.86,.82),tips),.50*tuft);
 // Short white feathers at the lores either side of the bridge.
 float bridge=smoothstep(.91,.953,p0.z)*smoothstep(.072,.125,abs(p0.x))
   *smoothstep(.416,.49,p0.y)*(1.-smoothstep(.50,.557,p0.y));
-float flick=texture2D(uGrain,vec2(p0.x-.23*p0.y,p0.y)*2.78).r;
-pigment+=vec3(.32)*bridge*smoothstep(.52,.92,flick);
+float flick=texture2D(uGrain,vec2(p0.x-.14*p0.y,p0.y)*3.65).r;
+pigment+=vec3(.255)*bridge*smoothstep(.53,.94,flick);
 vec3 coat=pigment*(1.+streak*mix(.70,1.48,face));
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
 gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
@@ -602,9 +601,9 @@ function section(table,u){
     [-.144,.058,-.048,-.097,.065,.075],
     [-.104,.089,-.042,-.123,.087,.115],
     [-.075,.106,-.038,-.142,.111,.135],
-    [-.041,.117,-.047,-.154,.130,.141],
+    [-.041,.117,-.047,-.154,.130,.143],
     [-.008,.109,-.040,-.156,.132,.136],
-    [ .030,.091,-.046,-.155,.115,.120],
+    [ .030,.091,-.046,-.155,.115,.122],
     [ .064,.066,-.054,-.148,.095,.101],
     [ .108,.024,-.066,-.140,.069,.075],
     [ .150,-.023,-.081,-.129,.048,.050],
@@ -633,7 +632,7 @@ function section(table,u){
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,roughness:.46,specularIntensity:.36,clearcoat:.07,clearcoatRoughness:.44,
-    emissive:0x963d42,emissiveIntensity:.13
+    emissive:0x903d42,emissiveIntensity:.12
   });
   // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
   const billSurface=[];
@@ -650,7 +649,7 @@ uniform sampler2D hornGrain;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
   float grain = texture2D(hornGrain, vHorn*8.).r;
   float fine = 1. - smoothstep(.004, .013, length(fwidth(vHorn)));
-  diffuseColor.rgb *= 1. + .093*fine*(grain-.5);
+  diffuseColor.rgb *= 1. + .087*fine*(grain-.5);
   float oval = dot(vBillSurface.xy, vBillSurface.xy);
   float opening = 1.0 - smoothstep(0.49, 1.12, oval);
   vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vBillSurface.y));
@@ -663,7 +662,7 @@ uniform sampler2D hornGrain;
     const [w,h,lower,edge,recess]=section(cross,Math.abs(2*u-1));
     const root=ss(.092,-.039,z);
     const jaw=ss(.19,-.53,h);
-    const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-.042*root);
+    const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-.046*root);
     const x=(u<.5?1:-1)*w*width;
     const mid=ss(.046,.125,z)*ss(.20,.14,z);
     const bend=.003*w*w*mid*ss(.8,0,Math.abs(h));
@@ -680,12 +679,12 @@ uniform sampler2D hornGrain;
       -.006*jaw*ss(.055,.153,z)*ss(.215,.174,z);
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     // The translucent keratin lightens towards the tip and cutting edge.
-    const ivory=ss(.081,.219,z), ridge=ss(.52,0,w)*(1-lower);
+    const ivory=ss(.075,.219,z), ridge=ss(.52,0,w)*(1-lower);
     const c=coral.clone().lerp(rose,lower);
     c.lerp(horn,ivory*(.83-.59*lower)+.12*ridge*(1-ivory));
     c.lerp(bevel,.55*edge).lerp(crease,.36*recess*ss(.215,.166,z));
     const nostrilY=h-.66;
-    billSurface.push((z-.020+.059*nostrilY)/.0059,nostrilY/.077,.52*ss(-.19,-.88,h));
+    billSurface.push((z-.020+.059*nostrilY)/.0059,nostrilY/.077,.39*ss(-.22,-.9,h)+.052*lower);
     const seat=ss(-.016,.040,sdf(p));
     const grain=.098*(vnoise(u*93+z*2.4,t*5)-.5)+.038*(vnoise(u*49,t*38)-.5);
     c.multiplyScalar(.78+.22*seat+grain);
@@ -1035,14 +1034,14 @@ sockets.forEach(socket=>{
   // Shape the inner edge against the cornea and tuck the outer edge
   // under the surrounding dark feathers. A row of small, connected
   // beads follows the rim without narrowing the front of the aperture.
-  const shadow=col('#783e3f'), pink=col('#cf7c78');
+  const shadow=col('#7f4643'), pink=col('#cd817c');
   const rim=[
     // radius, elevation, pink, feather blend
     [.88,-.005,0,0],[.88,-.004,0,0],
     [.94,-.0002,.23,0],[.99,.0012,.84,0],
-    [1.095,.002,1,0],[1.19,.0018,.98,0],[1.28,.0007,.78,.02],
-    [1.35,-.001,.3,.39],[1.46,-.002,0,.93],
-    [1.54,-.004,0,1],[1.76,-.008,0,1],[1.84,-.009,0,1]
+    [1.095,.002,1,0],[1.19,.0018,.98,0],[1.27,.0007,.75,.02],
+    [1.34,-.001,.27,.41],[1.46,-.002,0,.93],
+    [1.53,-.014,0,1],[1.56,-.024,0,1],[1.56,-.024,0,1]
   ];
   loft(36,240,(t,u)=>{
     const [r,h,blush,feather]=section(rim,t);
@@ -1051,18 +1050,15 @@ sockets.forEach(socket=>{
     const bead=Math.max(0,1-((r-1.12)/.165)**2-.48*(1-Math.cos(phase)));
     const radius=r+.008*Math.cos(phase)*ss(.9,1.2,r)*ss(1.4,1.23,r);
     const x=EYE_W*radius*cos, y=EYE_H*radius*sin;
-    const p=socket.point(x,y), z=socket.surface(p);
+    const p=socket.point(x,y);
     // Continue at nearly constant depth outside the cornea. Following
     // its full curvature here would hide the inner rim in a frontal view.
     const cornea=Math.sqrt(R*R-(x*x+y*y)/Math.max(1,r*r))-EYE_DEPTH;
-    const edge=THREE.MathUtils.lerp(cornea,z,ss(1.37,1.80,r))
-      -.007*ss(.92,1.32,r)*ss(1.83,1.42,r)*cos*cos;
+    const edge=cornea
+      -.0067*ss(.92,1.32,r)*ss(1.83,1.42,r)*cos*cos;
     const c=shadow.clone().lerp(pink,blush*(.85-.12*sin));
     c.multiplyScalar(1+.14*bead);
-    if(feather>0){
-      const surround=facePaint(p.clone().addScaledVector(normal,z),FACE_K);
-      c.lerp(FACE_K.clone().lerp(surround,ss(1.40,1.82,r)),feather);
-    }
+    c.lerp(FACE_K,feather);
     // Keep the rim above both rotating lids even at the widest section.
     const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
     const surface=Math.max(edge+h,lid-.008*ss(1.07,.90,r));
@@ -1087,7 +1083,7 @@ const bodyDefs=[], headDefs=[];
     const w=1-u-v, p=bary(P,t,u,v,w,new V3()), n=bary(Nn,t,u,v,w,new V3()).normalize();
     if(p.z>EZ+0.05&&Math.abs(p.x)<0.2&&p.y<EY+0.1) continue;   // keep the bill hinge clear
     const eyeDistance=Math.min(...sockets.map(s=>s.radius(p)));
-    if(eyeDistance<1.29) continue;
+    if(eyeDistance<1.73) continue;
     const head=headW(p)>=0.95;
     // Reserve the last draws for the finer head down. The tail beyond
     // the folded primaries has its own layer of long moving feathers.
@@ -1099,7 +1095,14 @@ const bodyDefs=[], headDefs=[];
     const neck=ss(0.09,0.25,p.y)*ss(0.25,0.48,p.z);
     const r=rnd(), L=(head?.041+.040*ss(1.33,2.35,eyeDistance):0.16*(1-0.55*neck)*(1-0.29*ss(0.2,-0.25,p.z))*Math.min(1,0.4+p.distanceTo(tailTip)))*(0.88+0.24*r);
     const root=p.clone().addScaledVector(tt,-L*0.55); root.addScaledVector(sdfN(root),-sdf(root));
-    if(head&&sockets.some(s=>{ for(let f=0;f<=1;f+=0.25) if(s.radius(root.clone().addScaledVector(tt,L*f))<1.25+.27*f) return true; return false; })) continue;   // keep cards clear of the lid
+    // The down is continuous around each socket. Allow for the full
+    // width of the moving vanes when keeping them clear of the rim.
+    if(eyeDistance<4&&sockets.some(s=>{
+      for(let f=0;f<=1;f+=.25){
+        if(s.radius(root.clone().addScaledVector(tt,L*f))<1.52+L*.31/EYE_H) return true;
+      }
+      return false;
+    })) continue;
     const sh=0.95+0.1*rnd(), color=colNear(root.clone().lerp(p,0.7)).multiplyScalar(sh), color2=colNear(root.clone().addScaledVector(tt,L*0.95)).multiplyScalar(sh);   // the card shades from the colour under its root to the colour under its tip
     if(head){
       const eyeK=ss(0.86,0.72,Math.max(...eyeDirs.map(e=>p.clone().sub(CH).normalize().dot(e))));
