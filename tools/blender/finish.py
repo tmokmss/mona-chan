@@ -1,11 +1,12 @@
-"""Turns body.glb from build_bird.py into the page's model files: colour texture, distance grid and landmarks.
-  colour: each texel takes the colour of the reference view that faces it most squarely (and sees it), from the view smoothed with a median filter
-          so feather-scale noise goes and colour edges stay sharp; the pink beak and legs in the views are left out
-  distance grid: signed distance to the surface, for planting feathers and the down shells
-  landmarks: eyes (the pupils in the side views, carried onto the surface), leg roots (where the pink legs meet the belly in the side and front views),
-             the beak's base and tip (from the side views)
-Writes ../../model/mona.glb, mona-sdf.bin, mona.json.
-usage: python3 finish.py   (python with trimesh, scipy, opencv, pillow)"""
+"""Bake the Blender sculpt into mona.glb, mona-sdf.bin and mona.json.
+
+Blend visible reference views on the welded surface and shade the folded
+wings using the sculpt's feather contours. Fit the eye rings, bill hinge,
+leg roots and ankle offsets to the reference masks. The padded distance
+grid lets the page plant feathers on the same surface.
+
+Run python3 finish.py with trimesh, scipy, opencv and pillow.
+"""
 import json, sys
 from pathlib import Path
 import numpy as np, trimesh, cv2
@@ -16,9 +17,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools/score")); sys.path.insert(0, str(HERE))
 import score, profiles
+from plumage import paint_wings, smooth
 
-TEX, GRID, N = 2048, 0.03, 800
-BODY = json.loads((HERE / "body.json").read_text())
+TEX, GRID, N = 2048, 0.025, 800
+
 
 def view_frame(name):
     d, up = (np.array(a, float) for a in score.VIEWS[name]); return d, up, np.cross(up, d)
@@ -48,6 +50,7 @@ class View:
 def project(pts, nrm, views):
     """The reference colour at each surface point: from the views that face it most squarely and see it (pink beak, legs and eye rings left out)."""
     acc = np.zeros((len(pts), 3)); wsum = np.zeros(len(pts))
+    details = np.zeros(len(pts))
     for v in views:
         lab = score.lab(v.r); pink = (lab[..., 1] > 14) & v.rm
         sm = cv2.medianBlur(v.r.astype(np.uint8), 7).astype(float)
@@ -60,7 +63,16 @@ def project(pts, nrm, views):
         col = np.stack([ndi.map_coordinates(rf[..., k], [ry, rx], order=1, mode="nearest") for k in range(3)], -1)
         w = np.clip(nrm @ v.d, 0, 1) ** 8 * (z > zb[yi, xi] - 0.03)
         acc += w[:, None] * col; wsum += w
-    return acc / np.maximum(wsum, 1e-9)[:, None]
+        # Mid-scale changes of value within the grey and ivory plumage.
+        # Suppress the outline, pink areas and strong boundaries so a
+        # projected colour break never produces a second edge.
+        value = sm.mean(axis=-1)
+        contrast = ndi.gaussian_filter(value, 1.8) - ndi.gaussian_filter(value, 6)
+        inside = ndi.binary_erosion(ok, iterations=9)
+        band = 11*np.tanh(contrast/11)*inside*smooth(42, 74, value)
+        details += w*ndi.map_coordinates(band, [ry, rx], order=1, mode="nearest")
+    denom = np.maximum(wsum, 1e-9)
+    return acc / denom[:, None], details / denom
 
 def texture(mesh, views):
     """Colour classes (black / grey / light) from the projected references, per vertex, smoothed over the surface so specks go and edges run smooth,
@@ -68,12 +80,12 @@ def texture(mesh, views):
     uv = mesh.visual.uv; F = mesh.faces; V = mesh.vertices; Nv = mesh.vertex_normals
     key = np.round(V / 1e-5).astype(np.int64); _, uq, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel()
     U, Un = V[uq], Nv[uq]; Fu = inv[F]
-    raw = project(U, Un, views)
+    raw, details = project(U, Un, views)
     M = member(raw, U)
-    ex, ey, ez = EYES[0]; sst = lambda a, b, x: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
-    k = (sst(ez - 0.05, ez - 0.01, U[:, 2]) * sst(ey - 0.07, ey - 0.03, U[:, 1]))[:, None]      # the black cap comes down over the forehead and lores to the beak
+    _, ey, ez = EYES[0]
+    k = (smooth(ez - 0.05, ez - 0.01, U[:, 2]) * smooth(ey - 0.07, ey - 0.03, U[:, 1]))[:, None]      # the black cap comes down over the forehead and lores to the beak
     M = M * (1 - k) + k * np.array([1.0, 0, 0, 0])
-    k = (sst(ez - 0.02, ez + 0.03, U[:, 2]) * sst(0.36, 0.32, U[:, 1]) * sst(0.2, 0.26, U[:, 1]))[:, None]      # white chin: the cheeks meet under the beak
+    k = (smooth(ez - 0.02, ez + 0.03, U[:, 2]) * smooth(0.36, 0.32, U[:, 1]) * smooth(0.2, 0.26, U[:, 1]))[:, None]      # white chin: the cheeks meet under the beak
     M = M * (1 - k) + k * np.array([0, 0, 0, 1.0])
     for e in EYES:                                   # the eye sits in the black of the cap: a black patch around it
         k = np.exp(-(np.linalg.norm(U - e, axis=1) / EYE_R) ** 4)[:, None]
@@ -96,8 +108,14 @@ def texture(mesh, views):
     l2 = ((c[:, 1] - a[:, 1]) * (q[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (q[:, 1] - c[:, 1])) / den
     L = np.clip(np.stack([l1, l2, 1 - l1 - l2], -1), 0, 1); L /= L.sum(1, keepdims=True)
     pts = (V[f] * L[..., None]).sum(1); m = (M[inv[f]] * L[..., None]).sum(1)
+    detail = (details[inv[f]] * L).sum(1)
     img = np.zeros((TEX, TEX, 3)); have = np.zeros((TEX, TEX), bool)
-    img[ty, tx] = paint(m, pts); have[ty, tx] = True
+    for start in range(0, len(pts), 100000):
+        chunk = slice(start, start+100000)
+        colour = paint_wings(pts[chunk], paint(m[chunk], pts[chunk]))
+        value = detail[chunk] * smooth(-.59, -.35, pts[chunk, 2])
+        img[ty[chunk], tx[chunk]] = colour + value[:, None]
+    have[ty, tx] = True
     ii = ndi.distance_transform_edt(~have, return_distances=False, return_indices=True)
     return np.stack([img[..., k][tuple(ii)] for k in range(3)], -1)
 
@@ -154,12 +172,12 @@ def landmarks(mesh, views):
     out = {}
     for name in ("left", "right"):
         v = views[name]; lab = score.lab(v.r)
-        # pupil: the darkest blob ringed by pink in the head; search near the beak base
+        # Use the pink ring as the landmark. The black cap joins the pupil in the side views.
         _, m, body, beak = profiles.load(name)
         bys, bxs = np.nonzero(beak); bx = bxs.max() if name == "left" else bxs.min(); by = bys.mean()
         dx = 1 if name == "left" else -1
         yy, xx = np.mgrid[0:v.r.shape[0], 0:v.r.shape[1]]
-        win = (np.abs(yy - (by - 15)) < 25) & (dx * (xx - bx) > 0) & (dx * (xx - bx) < 50) & (lab[..., 0] < 22)
+        win = (np.abs(yy - (by - 15)) < 25) & (dx * (xx - bx) > 2) & (dx * (xx - bx) < 50) & (lab[..., 1] > 11)
         ex, ey = xx[win].mean(), yy[win].mean()
         wx, wy = v.from_ref(ex, ey); o = v.right * wx + v.up * wy + v.d * 10
         hit, _, _ = mesh.ray.intersects_location([o], [-v.d], multiple_hits=False)
@@ -173,11 +191,45 @@ def landmarks(mesh, views):
         h = abs(v.from_ref(basex - dx * 8, b0.max())[1] - v.from_ref(basex - dx * 8, b0.min())[1])
         out.setdefault("beak", []).append({"tip": [tyw, sz * tz], "base": [byw, sz * bz], "height": float(h)})
     out["beak"] = {k: np.mean([b[k] for b in out["beak"]], 0).round(4).tolist() for k in ("tip", "base", "height")}
-    # leg roots: top of the pink legs in the left view (depth) and the front view (sideways spread), on the belly
-    v = views["left"]; _, m, body, beak = profiles.load("left"); legs = profiles.load.legs; ys, xs = np.nonzero(legs); top = ys.min()
-    lz = -v.from_ref(xs[ys < top + 8].mean(), top)[0]
-    v = views["front"]; _, m, body, beak = profiles.load("front"); legs = profiles.load.legs; ys, xs = np.nonzero(legs); top = ys.min()
-    cx = np.nonzero(m.any(0))[0].mean(); xl = np.abs(xs[ys < top + 12] - cx).mean()
+    # Seat the bill at the width of its hinge on the rounded forehead.
+    # Preserve the measured bill length even where the two side views
+    # disagree about how deeply its base lies inside the cheek.
+    bill = out["beak"]
+    y, z = bill["base"]
+    hinge = bill["height"] * .40
+    hit, _, _ = mesh.ray.intersects_location([[hinge, y, 2]], [[0, 0, -1]], multiple_hits=False)
+    bill["base"][1] = round(float(hit[0, 2]), 4)
+    bill["tip"][1] = round(bill["tip"][1]+bill["base"][1]-z, 4)
+    # Trace the centre of each tarsus. The toes fan out in roughly
+    # the last third of the pink silhouette, so stop just above them.
+    # Regress the centre line rather than trusting a single pink row.
+    def tarsus(name):
+        _, mask, _, _ = profiles.load(name)
+        ys, xs = np.nonzero(profiles.load.legs)
+        top = ys.min()
+        stop = round(.62*np.ptp(ys))
+        rows = np.unique(ys[ys < top + stop])
+        if name in ("front", "back"):
+            xs = abs(xs-np.nonzero(mask.any(0))[0].mean())
+        centres = [np.median(xs[ys == row]) for row in rows]
+        foot = np.polyval(np.polyfit(rows-top, centres, 1), [0, stop])
+        view = views[name]
+        if name in ("front", "back"):
+            return (view.from_ref(foot[1], top)[0] - view.from_ref(foot[0], top)[0])
+        sign = -1 if name == "left" else 1
+        z0, y0 = view.from_ref(foot[0], top)
+        z1, y1 = view.from_ref(foot[1], top+stop)
+        return sign*z0, sign*z1, y0-y1
+
+    lz, ankle_z, drop = np.mean([tarsus(name) for name in ("left", "right")], axis=0)
+    spread = np.mean([tarsus(name) for name in ("front", "back")])
+    out["ankleOffset"] = np.round([spread, -drop, ankle_z-lz], 4).tolist()
+    v = views["front"]
+    _, m, _, _ = profiles.load("front")
+    ys, xs = np.nonzero(profiles.load.legs)
+    top = ys.min()
+    cx = np.nonzero(m.any(0))[0].mean()
+    xl = np.abs(xs[ys < top + 12] - cx).mean()
     lx = abs(v.from_ref(cx + xl, top)[0] - v.from_ref(cx, top)[0])
     roots = []
     for sx in (-lx, lx):
@@ -187,8 +239,11 @@ def landmarks(mesh, views):
     return out
 
 def main():
-    mesh = trimesh.load(HERE / "body.glb", force="mesh")
-    pts = mesh.sample(400000)
+    # Loading as a concatenated mesh recomputes normals on either side
+    # of the UV seam. Preserve Blender's continuous, smooth normals.
+    scene = trimesh.load_scene(HERE / "body.glb", process=False)
+    mesh, = scene.geometry.values()
+    pts = mesh.sample(400000, seed=20261210)
     views = {n: View(n, pts) for n in score.VIEWS}
     lm = landmarks(mesh, views)
     ex, ey, ez = (abs(lm["eyeL"][0]) + abs(lm["eyeR"][0])) / 2, (lm["eyeL"][1] + lm["eyeR"][1]) / 2, (lm["eyeL"][2] + lm["eyeR"][2]) / 2
@@ -200,16 +255,22 @@ def main():
     out.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=trimesh.visual.material.PBRMaterial(baseColorTexture=tex, roughnessFactor=1.0, metallicFactor=0.0))
     out.export(ROOT / "model/mona.glb")
     # distance grid (page units), positive outside: from a fine voxel fill of the surface
-    P = 0.01; vg = mesh.voxelized(P).fill(); occ = vg.matrix; o = vg.transform[:3, 3]
-    sd = (ndi.distance_transform_edt(~occ) - ndi.distance_transform_edt(occ)) * P
-    lo, hi = o - 0.3, o + (np.array(occ.shape) - 1) * P + 0.3; n = np.ceil((hi - lo) / GRID).astype(int) + 1
-    g = np.stack(np.meshgrid(*[lo[k] + np.arange(n[k]) * GRID for k in range(3)], indexing="ij"), -1)
-    idx = (g - o) / P
-    d = ndi.map_coordinates(sd, idx.reshape(-1, 3).T, order=1, mode="nearest").reshape(n)
-    d += np.linalg.norm(np.maximum(0, np.maximum(-idx, idx - (np.array(occ.shape) - 1))), axis=-1) * P
+    # Measure to the surface voxels, including those at grid extrema.
+    # Measuring to empty cells in a tight crop pushes crown and shoulder
+    # feather roots out beyond the skin.
+    pitch = 0.008
+    vg = mesh.voxelized(pitch)
+    surface = vg.matrix.copy()
+    inside = ndi.binary_fill_holes(surface)
+    margin = 38
+    sd = ndi.distance_transform_edt(~np.pad(surface, margin)) * pitch
+    sd[np.pad(inside, margin)] *= -1
+    lo = vg.transform[:3, 3] - margin*pitch
+    n = np.ceil((np.array(sd.shape)-1)*pitch/GRID).astype(int) + 1
+    g = np.indices(n, dtype=float) * (GRID/pitch)
+    d = ndi.map_coordinates(sd, g, order=1, mode="nearest")
     (ROOT / "model/mona-sdf.bin").write_bytes(np.ascontiguousarray(np.clip(np.round(d / 0.004), -127, 127).astype(np.int8).transpose(2, 1, 0)).tobytes())
-    lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}}
-    lm.update(landmarks(mesh, views))
+    lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}, **lm}
     (ROOT / "model/mona.json").write_text(json.dumps(lm, indent=1))
     print(json.dumps({k: v for k, v in lm.items() if k != "sdf"}))
 

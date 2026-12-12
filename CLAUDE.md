@@ -5,7 +5,7 @@
 ## 現状の構成 (index.html)
 
 - three.js 0.170.0 を jsdelivr から importmap で読み込み。ビルドなし
-- 体の形: `model/` のメッシュ。`tools/blender/profiles.py` (基準の図から高さごとの輪郭を測る) → `blender -b -P tools/blender/build_bird.py` (輪郭に沿って断面をつなぐロフト) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ、距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`) の順に作り直す
+- 体の形: `model/` のメッシュ。`blender -b -P tools/blender/build_bird.py` (頭・胴・たたんだ翼・尾をサブディビジョンのケージで作り、ボクセルでつないでなめらかにする。形を変えるときは `HEAD` / `TORSO` / `WING` / `TAIL` の制御点を直す。翼の羽の重なりは `plumage.py`) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ、距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`。基準の図の輪郭は `profiles.py` で測る) の順に作り直す
 - ページはメッシュを `GLTFLoader` で読み、頭を `HEAD_GROW` だけ膨らませる (`inflate`。距離のグリッドと目・くちばしの位置も同じ変換で動かす)
 - シーングラフ: `bird` (ジャンプと向き変え) > `pose` (腰 `HIP` を軸に `PITCH` だけ前傾) > `body` (ぶるぶる回転) > `headG` (首の向き、ピボットは `NP`)。首は頂点ごとの頭の重み (`headW`) で頭の回転に追従する (`skinNeck`)
 - 色: テクスチャの色の上に、`wingPaint` / `breastPaint` / `throatPaint` / `facePaint` (白い頬・額の白い筋・くちばしの付け根の黒) で塗り分けを重ね、距離のグリッドから出した AO を掛けて頂点色にする
