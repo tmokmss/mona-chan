@@ -169,7 +169,7 @@ const sdf0=p=>{   // trilinear in the grid; outside it, the distance to the grid
 const sdfN=p=>{ const e=0.01, g=new V3(); for(const [k,ax] of [['x',0],['y',1],['z',2]]){ const q1=p.clone(), q2=p.clone(); q1.setComponent(ax,q1.getComponent(ax)+e); q2.setComponent(ax,q2.getComponent(ax)-e); g[k]=sdf(q1)-sdf(q2); } return g.normalize(); };
 /* The sculpt sets the head shape. Taper the last little bit of growth
    across the nape, mapping mesh, landmarks and distance field together. */
-const EYE_FWD=.044, EYE_DROP=.008, HEAD_GROW=.035;
+const EYE_FWD=.031, EYE_DROP=.013, HEAD_GROW=.035;
 const inflate=(()=>{
   const ey=(META.eyeL[1]+META.eyeR[1])/2, ez=(META.eyeL[2]+META.eyeR[2])/2, C=new V3(0,ey-0.02,ez-0.09), N=C.clone().add(new V3(0,-0.24,-0.22)), D=C.clone().sub(N).normalize();
   const t=p=>(p.clone().sub(N).dot(D)+0.02)/0.22, f=p=>1+HEAD_GROW*ss(0,1,t(p));
@@ -237,11 +237,11 @@ const eyeDirs=eyesB.map(e=>{
   return axis.normalize().lerp(lateral,.32).normalize();
 });
 // The painted skin, feather mask and lid share the same slanted oval.
-const EYE_RADIUS=.084, EYE_DEPTH=EYE_RADIUS-.008, EYE_W=.048, EYE_H=.040;
+const EYE_RADIUS=.092, EYE_DEPTH=EYE_RADIUS-.008, EYE_W=.056, EYE_H=.044;
 const socketRecess=r=>.045*ss(1.51,.76,r);
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
-  across.applyAxisAngle(normal,origin.x>0?.21:-.21);
+  across.applyAxisAngle(normal,origin.x>0?.15:-.15);
   const up=new V3().crossVectors(normal,across);
   return {
     normal,across,up,
@@ -410,7 +410,9 @@ const eyeMargin=col('#b47a72');
     const c=facePaint(p,breastPaint(p,texAt(U.getX(i),U.getY(i))));
     const flecks=vnoise(p.z*57+p.x*18,p.y*44);
     const lashes=ss(.92,1.03,r)*ss(1.72,1.20,r+.20*(flecks-.5))*ss(EY+.036,EY-.052,p.y);
-    c.lerp(FACE_K,.53*lashes);
+    // Carry the dark lores up to the front edge of the eye ring.
+    const forwardLashes=ss(EZ+.018,EZ+.066,p.z);
+    c.lerp(FACE_K,(.53+.25*forwardLashes)*lashes);
     // The ivory flanks rise just behind the folded wing.
     const rear=ss(.30,.03,p.z)*ss(-.66,-.30,p.z), side=ss(.10,.32,Math.abs(p.x));
     const edge=-.202+.24*p.z+.030*(vnoise(p.x*39,p.z*24)-.5);
@@ -886,7 +888,7 @@ const eyeMat=new THREE.MeshPhysicalMaterial({
 });
 const eyeGeo=new THREE.SphereGeometry(EYE_RADIUS,48,32);
 {
-  const pupil=col('#231816'), iris=col('#644236'), p=eyeGeo.attributes.position, colors=[];
+  const pupil=col('#231816'), iris=col('#5c3b31'), p=eyeGeo.attributes.position, colors=[];
   for(let i=0;i<p.count;i++){
     const x=p.getX(i), y=p.getY(i), r=Math.hypot(x+.002,y-.001);
     const variation=.80+.20*Math.sin(Math.atan2(y,x)*44);
