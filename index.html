@@ -559,20 +559,21 @@ function section(table,u){
     vertexColors:true,roughness:.45,specularIntensity:.33,clearcoat:.06,clearcoatRoughness:.46,
     emissive:0x81484a,emissiveIntensity:.27
   });
-  // Place the nostril in the same surface coordinates on either side.
-  const nostrilUV=[];
+  // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
+  const billSurface=[];
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader=`attribute vec2 nostrilUV;
-varying vec2 vNostrilUV;
+    shader.vertexShader=`attribute vec3 billSurface;
+varying vec3 vBillSurface;
 `+shader.vertexShader.replace('#include <color_vertex>',
-      '#include <color_vertex>\n  vNostrilUV = nostrilUV;');
-    shader.fragmentShader=`varying vec2 vNostrilUV;
+      '#include <color_vertex>\n  vBillSurface = billSurface;');
+    shader.fragmentShader=`varying vec3 vBillSurface;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-  float oval = dot(vNostrilUV, vNostrilUV);
+  float oval = dot(vBillSurface.xy, vBillSurface.xy);
   float opening = 1.0 - smoothstep(0.49, 1.12, oval);
-  vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vNostrilUV.y));
+  vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vBillSurface.y));
   diffuseColor.rgb = mix(diffuseColor.rgb, recess, opening * .84);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vBillSurface.z;');
   };
   const billGeometry=loft(100,144,(t,u)=>{
     const [z,top,gape,bottom,wu,wl]=section(profile,t);
@@ -597,14 +598,14 @@ varying vec2 vNostrilUV;
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
     c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.16*lip);
     const nostrilY=h-.632;
-    nostrilUV.push((z-.017+.032*nostrilY)/.007,nostrilY/.082);
+    billSurface.push((z-.017+.032*nostrilY)/.007,nostrilY/.082,.16*ss(-.54,-.97,h));
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
     const seat=ss(.001,.034,sdf(p)+fringe);
     const grain=.052*(vnoise(u*89+z*2.4,t*4)-.5)+.024*(vnoise(u*37,t*17)-.5);
     c.multiplyScalar(.87+.13*seat+grain);
     return [p.sub(NP),c];
   },mat,headG);
-  billGeometry.setAttribute('nostrilUV',new THREE.Float32BufferAttribute(nostrilUV,2));
+  billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,3));
 }
 
 /* Slender tarsi and anisodactyl feet. The cut across the top of the wood
