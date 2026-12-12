@@ -22,7 +22,11 @@ GL_ARGS = ["--use-angle=metal", "--ignore-gpu-blocklist"] if sys.platform == "da
 VIEWS = {  # camera direction from the bird (x = bird's left, y = up, z = forward) and screen up
     "front": ((0, 0, 1), (0, 1, 0)), "left": ((1, 0, 0), (0, 1, 0)), "back": ((0, 0, -1), (0, 1, 0)),
     "right": ((-1, 0, 0), (0, 1, 0)), "top": ((0, 1, 0), (0, 0, 1)), "bottom": ((0, -1, 0), (0, 0, 1))}
-TARGET, DIST, FOV, SIZE = (0, 0.2, 0.1), 80, 3.6, 800
+# Frame the full bird tightly enough for even the short front silhouette
+# to fill 80% of S. Changing the lens leaves the perspective unchanged.
+TARGET, DIST, FOV = (0, 0.2, 0.1), 80, 2.2
+S = 960  # comparison canvas, shared with the face judge
+SIZE = round(S * 5 / 3)
 
 HOOK = "window.__cam=camera;window.__ctl=controls;window.__scene=scene;window.__r=renderer;window.__shellU=shellU;window.__fn={sdf,sdfN,body,V3};\n$('msg').style.display='none';"
 
@@ -36,6 +40,13 @@ async def open_page(browser, html):
     await pg.route("http://mona.local/index.html", lambda r: r.fulfill(body=html, content_type="text/html"))
     await pg.route("http://mona.local/model/*", lambda r: r.fulfill(path=str(HERE.parents[1] / "model" / r.request.url.rsplit("/", 1)[1])))
     await pg.goto("http://mona.local/index.html"); await pg.wait_for_function("()=>getComputedStyle(document.getElementById('msg')).display==='none'", timeout=60000); await pg.wait_for_timeout(800); await pg.uncheck("#idle")
+    # The responsive stage caps its height at 700 CSS pixels. Give the
+    # judges a square drawing buffer independent of the page layout.
+    await pg.evaluate("""size=>{
+        const r=window.__r, c=window.__cam;
+        r.setPixelRatio(1); r.setSize(size,size,false);
+        c.aspect=1; c.updateProjectionMatrix();
+    }""", SIZE)
     await pg.evaluate("()=>window.__scene.children.forEach(o=>{ if(o.geometry&&o.geometry.type==='CylinderGeometry') o.visible=false; })")
     return pg
 
@@ -117,14 +128,47 @@ def scales(rm, mm, S=480):
     k = 0.8 * S / max(np.ptp(np.where(rm)[0]), np.ptp(np.where(rm)[1]))
     return k, k * math.sqrt(rm.sum() / mm.sum())
 
-def near(a, b, r, d):
-    """For each pixel of a, the smallest d(a, b shifted) over the shifts of b within radius r."""
-    bp = np.pad(b, [(r, r), (r, r)] + [(0, 0)] * (b.ndim - 2), mode="edge"); h, w = a.shape[:2]; best = None
-    for dy in range(-r, r + 1):
-        for dx in range(-r, r + 1):
-            if dx * dx + dy * dy > r * r: continue
-            v = d(a, bp[r + dy:r + dy + h, r + dx:r + dx + w]); best = v if best is None else np.minimum(best, v)
-    return best
+def markings(ref, model, core, r):
+    """Bidirectional nearest colour and class matches within a disk, plus local contrast.
+
+    At double resolution there are 16x as many pixel pairs. Visit each pair
+    once for both directions and both metrics, just around the scored area.
+    Eroding the overlap by r already excluded the outer r pixels.
+    """
+    de = np.zeros(core.shape)
+    if not core.any():
+        return de, 100.0, 0.0
+    x0, y0, x1, y1 = bbox(core)
+    crop = np.s_[y0-r:y1+r, x0-r:x1+r]
+    a, b = ref[crop], model[crop]
+    ac, bc = classes(a), classes(b)
+    h, w = ac.shape
+    ab, ba = np.full((2, h, w), np.inf)
+    am, bm = np.zeros((2, h, w), bool)
+    # Contiguous channel planes make the inner loop much cheaper.
+    a, b = (np.ascontiguousarray(t.transpose(2, 0, 1)) for t in (a, b))
+    for dy in range(-r, r+1):
+        for dx in range(-r, r+1):
+            if dx*dx + dy*dy > r*r:
+                continue
+            i = np.s_[max(0,-dy):min(h,h-dy), max(0,-dx):min(w,w-dx)]
+            j = np.s_[max(0,dy):min(h,h+dy), max(0,dx):min(w,w+dx)]
+            dist2 = sum((p[i]-q[j])**2 for p, q in zip(a, b))
+            np.minimum(ab[i], dist2, out=ab[i])
+            np.minimum(ba[j], dist2, out=ba[j])
+            match = ac[i] == bc[j]
+            am[i] |= match
+            bm[j] |= match
+
+    def contrast(lightness):
+        size = 2*r+1
+        return np.sqrt(np.maximum(0, ndi.uniform_filter(lightness**2, size) -
+                                  ndi.uniform_filter(lightness, size)**2))
+
+    de[crop] = (np.sqrt(ab) + np.sqrt(ba))/2 + np.abs(contrast(a[0]) - contrast(b[0]))
+    mask = core[crop]
+    agree = (am[mask].mean() + bm[mask].mean()) / 2
+    return de, float(de[core].mean()), float(agree)
 
 def compare(out):
     ref, mod = {}, {}
@@ -133,7 +177,7 @@ def compare(out):
         m = np.asarray(Image.open(out / f"model-{name}.png").convert("RGBA")).astype(float)
         a = m[..., 3:] / 255; mod[name] = (m[..., :3] * a + 255 * (1 - a), m[..., 3] > 128)
     # each view is scaled on its own: the generated sheet draws the bird at a different size in each cell (the front view is 12% taller than the side views)
-    S = 480; report = {"views": {}}
+    report = {"views": {}}
     for name in VIEWS:
         kr, km = scales(ref[name][1], mod[name][1], S)
         rr, rm = place(*ref[name], kr, S); mr, mm = place(*mod[name], km, S)
@@ -141,11 +185,7 @@ def compare(out):
         sig, r = S * 0.003, round(S * 0.012)
         rl = lab(np.stack([ndi.gaussian_filter(rr[..., c], sig) for c in range(3)], -1)); ml = lab(np.stack([ndi.gaussian_filter(mr[..., c], sig) for c in range(3)], -1))
         core = ndi.binary_erosion(inter, iterations=r)
-        dist = lambda a, b: np.linalg.norm(a - b, axis=-1)
-        sd = lambda L: np.sqrt(np.maximum(0, ndi.uniform_filter(L[..., 0] ** 2, 2 * r + 1) - ndi.uniform_filter(L[..., 0], 2 * r + 1) ** 2))
-        de = (near(rl, ml, r, dist) + near(ml, rl, r, dist)) / 2 + np.abs(sd(rl) - sd(ml)); dE = float(de[core].mean()) if core.any() else 100.0
-        rc, mc = classes(rl), classes(ml); miss = lambda a, b: (a != b).astype(float)
-        agree = float(1 - ((near(rc, mc, r, miss) + near(mc, rc, r, miss)) / 2)[core].mean()) if core.any() else 0.0
+        de, dE, agree = markings(rl, ml, core, r)
         score = 40 * iou + 30 * agree + 30 * max(0.0, 1 - dE / 30)
         report["views"][name] = {"score": round(score, 1), "shape_iou": round(float(iou), 3), "pattern_agree": round(agree, 3), "colour_dE": round(dE, 1)}
         sil = np.full((S, S, 3), 0, np.uint8); sil[inter] = 255; sil[rm & ~mm] = [220, 40, 40]; sil[mm & ~rm] = [40, 90, 230]

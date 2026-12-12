@@ -1,11 +1,13 @@
 """Bake the Blender sculpt into mona.glb, mona-sdf.bin and mona.json.
 
-Blend visible reference views on the welded surface and shade the folded
+Blend the six body views on the welded surface, project the native
+face close-ups per texel across the head and shade the folded
 wings using the sculpt's feather contours. Fit the eye rings, bill hinge,
 leg roots and ankle offsets to the reference masks. The padded distance
 grid lets the page plant feathers on the same surface.
 
 Run python3 finish.py with trimesh, scipy, opencv and pillow.
+Use --texture-only to update the existing GLB without a new sculpt.
 """
 import argparse
 import json, sys
@@ -17,10 +19,10 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools/score")); sys.path.insert(0, str(HERE))
-import score, profiles
+import score, face, profiles
 from plumage import paint_wings, smooth
 
-TEX, GRID, N = 2048, 0.025, 800
+TEX, GRID, N = 3072, 0.025, 800
 
 
 def view_frame(name):
@@ -39,7 +41,11 @@ class View:
         mm = ndi.binary_fill_holes(ndi.binary_closing(mm, iterations=3))
         _, _, body, beak = profiles.load(name)
         self.body = body                                            # the reference outline without legs and beak, to match the model's
-        kr, km = score.scales(body, mm); self.xr, self.xm = score.place_xf(body, kr, 480), score.place_xf(mm, km, 480)
+        # Keep landmark and body registration independent of the judge resolution.
+        canvas = 480
+        kr, km = score.scales(body, mm, canvas)
+        self.xr = score.place_xf(body, kr, canvas)
+        self.xm = score.place_xf(mm, km, canvas)
     def project(self, p):
         return (p @ self.right - self.c[0]) * self.s + N / 2, N / 2 - (p @ self.up - self.c[1]) * self.s, p @ self.d
     def to_ref(self, x, y):
@@ -75,6 +81,103 @@ def project(pts, nrm, views):
     denom = np.maximum(wsum, 1e-9)
     return acc / denom[:, None], details / denom
 
+class FacePaint:
+    """Project the three close-ups onto the uninflated head, before shell lighting.
+
+    The drawings differ in scale and crown height. Register at the eye
+    centres and fit crown and throat separately (pixels per body unit).
+    """
+    # Ring x, y, horizontal scale towards the nape, crown and cheek
+    # scales and the rise of the upper cheek towards the back (px).
+    PROFILES = {"left": (415, 315, 932, 815, 975, 25),
+                "right": (549, 252, 819, 655, 871, 39)}
+
+    def __init__(self):
+        self.sources = {}
+        for name in face.VIEWS:
+            rgb = np.asarray(Image.open(score.HERE / "target" / f"face-{name}.png").convert("RGB"), float)
+            # Only borrow plumage. Fill the interiors of the pink eye
+            # rings too, including the dark pupils and catchlights.
+            mask = score.ref_mask(rgb)
+            pink = (rgb[..., 0] - rgb[..., 1] > 28) & mask
+            pink = ndi.binary_fill_holes(ndi.binary_closing(pink, iterations=5))
+            # Do not stretch the white background into the nape where
+            # the profile turns away. Ease to black above the cheek.
+            row = np.arange(len(rgb))[:, None]
+            eye_y = 284 if name == "front" else self.PROFILES[name][1]
+            undercoat = 30 + 92*smooth(eye_y+25, eye_y+96, row)
+            inside = smooth(4, 20, ndi.distance_transform_edt(mask))
+            value = undercoat + (rgb.mean(axis=2)-undercoat)*inside
+            # The exposed feather line and the procedural bill and eyes
+            # do not coincide exactly. Extend the surrounding plumage a
+            # few pixels under the join without sampling the pink edges.
+            ok = smooth(3, 7, ndi.distance_transform_edt(~pink))
+            fill = 29 + 168*smooth(eye_y+71, eye_y+122, row)
+            blur = cv2.GaussianBlur(value*ok, (0, 0), 9)
+            margin = (blur + .002*fill)/(cv2.GaussianBlur(ok, (0, 0), 9) + .002)
+            self.sources[name] = margin + (value-margin)*ok
+
+    def sample(self, name, u, v):
+        return ndi.map_coordinates(self.sources[name], [v, u], order=1, mode="nearest")
+
+    def __call__(self, pts, colour):
+        # The six-view cheek ends further back than the close-ups.
+        # Pass through the grey of the mantle to avoid a second edge.
+        x, y, z = pts.T
+        weight = smooth(.392, .489, z)*smooth(.135, .225, y)
+        keep = weight > 0
+        if not keep.any():
+            return colour
+        x, y, z = pts[keep].T
+        # Centre of the visible rings on the skull, in the sculpt's frame.
+        dy, dz = y-.477, z-.844
+        profile = np.empty_like(x)
+        for name, sign in (("left", 1), ("right", -1)):
+            u, v, sx, above, below, rise = self.PROFILES[name]
+            use = (x >= 0) if sign == 1 else (x < 0)
+            sy = below + (above-below)*smooth(-.04, .04, dy[use])
+            # The reference on the right shows a longer cheek sweeping
+            # up into a lower crown. Keep the same fit at the bill.
+            back = smooth(.835, .61, z[use])
+            sx = 1000 + (sx-1000)*smooth(.845, .706, z[use])
+            v += rise*back*smooth(.327, .45, y[use])*smooth(.587, .495, y[use])
+            profile[use] = self.sample(name, u-sign*dz[use]*sx, v-dy[use]*sy)
+
+        # Screen up tilts towards the bill in the low frontal view.
+        a = np.deg2rad(face.BELOW["front"])
+        height = np.cos(a)*dy + np.sin(a)*dz
+        v = 284-1430*height
+        front = self.sample("front", 510+1370*x, v)
+        # The bill hides different amounts of cheek in the three drawings.
+        # Use the front of the chin across the join below the lores.
+        # Hand over to the profiles before the front projection folds
+        # back on itself at the crown. Keep one source across the midline.
+        brow = smooth(.47, .565, y)
+        width = .127 - .026*brow + .047*smooth(.395, .328, y)
+        frontal = (1-smooth(width, width+.060, abs(x))) * smooth(.73, .867, z)
+        profile = profile + (29-profile)*(1-smooth(.054, .135, abs(x)))*brow
+        value = profile + (front-profile)*frontal
+
+        # Neutralise the light in the drawings and put the markings in
+        # the same cool black, grey and warm ivory as the rest of the coat.
+        tone = np.interp(value, [0, 28, 92, 133, 213, 240, 255],
+                         [28, 35, 79, 121, 236, 247, 248])
+        # The drawings already shade the overhang of the cheeks. Lift
+        # the shadow before the page relights it, retaining fine tips.
+        jaw = smooth(.414, .329, y)*smooth(.105, .195, abs(x))
+        tone += .49*jaw*np.maximum(119-tone, 0)
+        # Pale chin down sits in the shadow of the lower jaw.
+        chin = smooth(.386, .302, y)*smooth(.207, .262, y)*smooth(.824, .938, z)
+        tone -= 24*chin*smooth(115, 211, tone)
+        pigment = tone[:, None] + [1, 0, 3] + smooth(130, 215, value)[:, None]*[2, 0, -8]
+        # Taper the cap into the nape above the rear tips of the cheeks.
+        nape = .485 + .046*smooth(.400, .515, y) + .013*smooth(.07, .18, abs(x))
+        mantle = np.array([118, 119, 123])
+        pigment = mantle + (pigment-mantle)*smooth(nape-.044, nape+.036, z)[:, None]
+        colour[keep] += (pigment-colour[keep])*weight[keep, None]
+        return colour
+
+
 def texture(mesh, views):
     """Colour classes (black / grey / light) from the projected references, per vertex, smoothed over the surface so specks go and edges run smooth,
     then sharpened per texel and painted with flat palette colours."""
@@ -102,23 +205,26 @@ def texture(mesh, views):
     tid = np.full((TEX, TEX), -1, np.int32); P = np.stack([uv[:, 0], 1 - uv[:, 1]], -1) * TEX - 0.5   # image rows go down, uv v goes up
     for i, f in enumerate(F):
         cv2.fillConvexPoly(tid, np.round(P[f] * 16).astype(np.int32), int(i), lineType=cv2.LINE_8, shift=4)
-    ty, tx = np.nonzero(tid >= 0); t = tid[ty, tx]; f = F[t]
-    a, b, c = P[f[:, 0]], P[f[:, 1]], P[f[:, 2]]; q = np.stack([tx, ty], -1).astype(float)
-    den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1]); den = np.where(np.abs(den) < 1e-12, 1e-12, den)
-    l1 = ((b[:, 1] - c[:, 1]) * (q[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (q[:, 1] - c[:, 1])) / den
-    l2 = ((c[:, 1] - a[:, 1]) * (q[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (q[:, 1] - c[:, 1])) / den
-    L = np.clip(np.stack([l1, l2, 1 - l1 - l2], -1), 0, 1); L /= L.sum(1, keepdims=True)
-    pts = (V[f] * L[..., None]).sum(1); m = (M[inv[f]] * L[..., None]).sum(1)
-    detail = (details[inv[f]] * L).sum(1)
-    img = np.zeros((TEX, TEX, 3)); have = np.zeros((TEX, TEX), bool)
-    for start in range(0, len(pts), 100000):
-        chunk = slice(start, start+100000)
-        colour = paint_wings(pts[chunk], paint(m[chunk], pts[chunk]))
-        value = detail[chunk] * smooth(-.59, -.35, pts[chunk, 2])
-        img[ty[chunk], tx[chunk]] = colour + value[:, None]
-    have[ty, tx] = True
-    ii = ndi.distance_transform_edt(~have, return_distances=False, return_indices=True)
-    return np.stack([img[..., k][tuple(ii)] for k in range(3)], -1)
+    paint_face = FacePaint()
+    img = np.zeros((TEX, TEX, 3), np.uint8)
+    # Bound memory at higher atlas resolutions. Only materialise the
+    # triangles, barycentric coordinates and colours for one strip.
+    for start in range(0, TEX, 64):
+        ty, tx = np.nonzero(tid[start:start+64] >= 0)
+        ty += start
+        f = F[tid[ty, tx]]
+        a, b, c = P[f[:, 0]], P[f[:, 1]], P[f[:, 2]]; q = np.stack([tx, ty], -1).astype(float)
+        den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1]); den = np.where(np.abs(den) < 1e-12, 1e-12, den)
+        l1 = ((b[:, 1] - c[:, 1]) * (q[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (q[:, 1] - c[:, 1])) / den
+        l2 = ((c[:, 1] - a[:, 1]) * (q[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (q[:, 1] - c[:, 1])) / den
+        L = np.clip(np.stack([l1, l2, 1 - l1 - l2], -1), 0, 1); L /= L.sum(1, keepdims=True)
+        pts = (V[f] * L[..., None]).sum(1); m = (M[inv[f]] * L[..., None]).sum(1)
+        detail = (details[inv[f]] * L).sum(1)
+        colour = paint_wings(pts, paint(m, pts))
+        value = detail * smooth(-.59, -.35, pts[:, 2])
+        img[ty, tx] = np.clip(paint_face(pts, colour + value[:, None]), 0, 255)
+    ii = ndi.distance_transform_edt(tid < 0, return_distances=False, return_indices=True)
+    return img[tuple(ii)]
 
 # flat colour regions: black / dark grey / grey / light; light is white on the head and wing patch, cream on the belly.
 # Between the coarse classes (black, the greys, light) the edge is crisp; the two greys blend smoothly (the breast and flanks a little darker than the back)
@@ -239,22 +345,28 @@ def landmarks(mesh, views):
     out["legRoots"] = roots
     return out
 
-def main(keep_attachments=False):
+def main(keep_attachments=False, texture_only=False):
     # Loading as a concatenated mesh recomputes normals on either side
     # of the UV seam. Preserve Blender's continuous, smooth normals.
-    scene = trimesh.load_scene(HERE / "body.glb", process=False)
+    model = ROOT / "model/mona.glb"
+    scene = trimesh.load_scene(model if texture_only else HERE / "body.glb", process=False)
     mesh, = scene.geometry.values()
     pts = mesh.sample(400000, seed=20261210)
     views = {n: View(n, pts) for n in score.VIEWS}
-    lm = landmarks(mesh, views)
+    lm = json.loads((ROOT / "model/mona.json").read_text()) if texture_only else landmarks(mesh, views)
     ex, ey, ez = (abs(lm["eyeL"][0]) + abs(lm["eyeR"][0])) / 2, (lm["eyeL"][1] + lm["eyeR"][1]) / 2, (lm["eyeL"][2] + lm["eyeR"][2]) / 2
     EYES[:] = [np.array([ex, ey, ez]), np.array([-ex, ey, ez])]
     img = texture(mesh, views.values())
     (ROOT / "model").mkdir(exist_ok=True)
-    tex = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)); tex.save(HERE / "tex.png")
+    tex = Image.fromarray(img)
     out = trimesh.Trimesh(mesh.vertices, mesh.faces, vertex_normals=mesh.vertex_normals, process=False)
     out.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=trimesh.visual.material.PBRMaterial(baseColorTexture=tex, roughnessFactor=1.0, metallicFactor=0.0))
-    out.export(ROOT / "model/mona.glb")
+    # Existing normals have already been normalised. Repeating that on
+    # each texture pass can drift by a float32 rounding step.
+    out.export(model, unitize_normals=not texture_only)
+    if texture_only:
+        return
+    tex.save(HERE / "tex.png")
     # distance grid (page units), positive outside: from a fine voxel fill of the surface
     # Measure to the surface voxels, including those at grid extrema.
     # Measuring to empty cells in a tight crop pushes crown and shoulder
@@ -283,4 +395,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-attachments", action="store_true",
                         help="reuse the page's bill, eye and leg landmarks")
-    main(parser.parse_args().keep_attachments)
+    parser.add_argument("--texture-only", action="store_true",
+                        help="rebake on the existing mona.glb mesh, preserving its UVs, grid and attachments")
+    main(**vars(parser.parse_args()))

@@ -27,7 +27,7 @@ BELOW = {"front": 10, "left": 0, "right": 0}
 NECK = {"front": [(0, 0.58), (1, 0.58), (1, 1), (0, 1)],
         "left": [(0, 0.46), (0.28, 0.48), (0.35, 0.53), (0.52, 0.53), (0.64, 0.46), (0.73, 0.34), (1, 0.34), (1, 1), (0, 1)],
         "right": [(1, 0.42), (0.66, 0.42), (0.55, 0.47), (0.40, 0.47), (0.28, 0.40), (0.22, 0.28), (0, 0.28), (0, 1), (1, 1)]}
-S = 480
+S = score.S
 
 async def render(html, out):
     async with async_playwright() as pw:
@@ -97,11 +97,8 @@ def compare(out):
         beak = (gb & ab).sum() / max(1, (gb | ab).sum())
         ge, me = eye_mask(g, gm), eye_mask(ar, am); eye = (ge & me).sum() / max(1, (ge | me).sum())
         gl = score.lab(np.stack([ndi.gaussian_filter(g[..., c], sig) for c in range(3)], -1)); ml = score.lab(np.stack([ndi.gaussian_filter(ar[..., c], sig) for c in range(3)], -1))
-        core = ndi.binary_erosion(gm & am & Wb, iterations=r); dist = lambda p, q: np.linalg.norm(p - q, axis=-1)
-        sd = lambda L: np.sqrt(np.maximum(0, ndi.uniform_filter(L[..., 0] ** 2, 2 * r + 1) - ndi.uniform_filter(L[..., 0], 2 * r + 1) ** 2))
-        de = (score.near(gl, ml, r, dist) + score.near(ml, gl, r, dist)) / 2 + np.abs(sd(gl) - sd(ml)); dE = float(de[core].mean()) if core.any() else 100.0
-        gc, mc = score.classes(gl), score.classes(ml); miss = lambda p, q: (p != q).astype(float)
-        agree = float(1 - ((score.near(gc, mc, r, miss) + score.near(mc, gc, r, miss)) / 2)[core].mean()) if core.any() else 0.0
+        core = ndi.binary_erosion(gm & am & Wb, iterations=r)
+        de, dE, agree = score.markings(gl, ml, core, r)
         sc = 25 * head + 25 * beak + 20 * eye + 15 * agree + 15 * max(0.0, 1 - dE / 30)
         report["views"][name] = {"score": round(float(sc), 1), "head_iou": round(float(head), 3), "beak_iou": round(float(beak), 3), "eye_iou": round(float(eye), 3), "eye_area_ratio": round(float(me.sum() / max(1, ge.sum())), 2), "pattern_agree": round(agree, 3),
                                  "colour_dE": round(dE, 1), "beak_area_ratio": round(float(ab.sum() / max(1, gb.sum())), 2)}
