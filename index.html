@@ -316,10 +316,13 @@ function facePaint(p,c){
   const bib=ss(.207,.31,y)*ss(.66,.91,z);
   const face=BREAST.clone().lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
     .lerp(FACE_K,cap*(1-.57*chin)).lerp(FACE_W,feathers);
+  // A warmer shade follows the lower cheek into the throat.
+  const cheekShade=ss(centre+.028,centre-.097,y)*feathers;
+  face.lerp(CHIN,cheekShade*(.13+.16*vnoise(az*14+7*y,47*y-3*az)));
   // Dark short feathers trace the lower edge of the white cheek.
   const cheekHem=ss(.87,1.04,cheekEdge)*ss(1.32,1.09,cheekEdge)
     *ss(centre+.018,centre-.044,y)*ss(.54,.89,az)*ss(2.64,2.26,az);
-  face.lerp(FACE_K,.22*cheekHem);
+  face.lerp(FACE_K,.15*cheekHem);
   // One broad pale tuft on the cap, with smaller flecks on the opposite brow.
   const fleck=vnoise(96*x+1.5*a,a*12)+.34*vnoise(171*x+3*a,a*34);
   const streak=(u,b)=>1-ss(b*.43,b,Math.abs(x-u)+.042*noise);
@@ -328,7 +331,7 @@ function facePaint(p,c){
   const speckles=brow*ss(.51,1.065,fleck)*(x<0?.79:.39);
   const lores=ss(.894,.970,z)*ss(.023,.093,ax)*ss(.188,.101,ax)*ss(.438,.483,y)*ss(.567,.50,y);
   face.lerp(FACE_W,Math.max(tuft*(.73+.26*ss(.24,.75,fleck)),speckles,.55*lores*ss(.72,1.04,fleck)));
-  face.lerp(FACE_W,.55*chinDown);
+  face.lerp(FACE_W,.68*chinDown);
   return c.clone().lerp(face,w);
 }
 
@@ -564,7 +567,7 @@ function section(table,u){
   const bevel=col('#e8a99b'), crease=col('#c27b75');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.50,specularIntensity:.29,clearcoat:.049,clearcoatRoughness:.46,
+    vertexColors:true,roughness:.54,specularIntensity:.27,clearcoat:.046,clearcoatRoughness:.50,
     emissive:0x81484a,emissiveIntensity:.27
   });
   // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
@@ -597,7 +600,7 @@ varying vec3 vBillSurface;
     // Draw in the round lower flank just in front of the cheek.
     const flank=1-.014*jawBlend*ss(.055,-.046,z)*ss(-.04,-.65,h);
     const x=(u<.5?1:-1)*w*width*flank;
-    const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
+    const bend=.005*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
     // Seat the lower heel beneath the chin, with a shallow V at the midline.
     const centre=THREE.MathUtils.clamp(1-(Math.hypot(x,.004)-.004)/.109,0,1);
     const chinSeat=centre*ss(.093,-.045,z)*ss(-0.41,-0.95,h);
@@ -611,7 +614,7 @@ varying vec3 vBillSurface;
     const p=new V3(x,y+.003*lowerSide,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.29*ridge*(1-ivory));
-    c.lerp(bevel,edge*.61*lip).lerp(crease,recess*.14*lip);
+    c.lerp(bevel,edge*.53*lip).lerp(crease,recess*.13*lip);
     const nostrilY=h-.632;
     billSurface.push((z-.017+.032*nostrilY)/.007,nostrilY/.082,.26*ss(-.76,-.99,h));
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
