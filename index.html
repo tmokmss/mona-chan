@@ -1047,7 +1047,7 @@ uniform sampler2D hornGrain;
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
 }
 
-/* Slender tarsi and anisodactyl feet. The cut across the top of the wood
+/* Scaled tarsi and anisodactyl feet. The cut across the top of the wood
    is an ellipse. Sample that same surface under the pads and claw tips. */
 const LEG=[-1,1].map((sg,i)=>{
   const E=toBird(new V3(...META.legRoots[i]));
@@ -1056,12 +1056,14 @@ const LEG=[-1,1].map((sg,i)=>{
   return {sg,E,F};
 });
 const PR=.144, PD=.346;
-const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2+.035);
+// Set the staggered pads astride the crest so the leading claw
+// can hook over the steeper part of the rail.
+const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2-.008);
 const woodY=z=>PC.y+PR*Math.sqrt(Math.max(0,1-((z-PC.z)/PD)**2));
 const contacts=[], toeHinges=[];
 {
-  const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72});
-  const coral=col('#c48178'), light=col('#e6ada3'), nail=col('#f4d9b8'), sole=col('#a75d54');
+  const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.59});
+  const coral=col('#d8776e'), light=col('#ffb6a6'), nail=col('#f0cbad'), sole=col('#a7514e');
   // Sweep rounded sections along a centre line. The top follows the
   // curve so the transverse scales stay on the front of each leg.
   function sweep(path,steps,paint,grounded=false){
@@ -1069,7 +1071,10 @@ const contacts=[], toeHinges=[];
     for(let i=0;i<=steps;i++){
       const t=i/steps, p=path(t);
       const T=path(Math.min(1,t+.001)).sub(path(Math.max(0,t-.001))).normalize();
-      const S=new V3(-T.z,0,T.x).normalize(), N=new V3().crossVectors(S,T);
+      // A nearly vertical shank has no reliable horizontal tangent.
+      // Face its scutes forward through the bend at the hock.
+      const up=grounded ? new V3(0,1,0) : new V3(0,.68,1);
+      const S=T.clone().cross(up).normalize(), N=new V3().crossVectors(S,T);
       for(let j=0;j<sides;j++){
         const a=j*Math.PI*2/sides, top=Math.cos(a);
         const [w,h,c]=paint(t,top);
@@ -1091,49 +1096,59 @@ const contacts=[], toeHinges=[];
   }
   // Shallow curved scutes, pale across the centre and warm in the folds.
   const scale=(u,n)=>{
-    const phase=u+.13*Math.sin(u*2.09)-.17*n*n;
-    return ss(-.35,.75,n)*(.5+.5*Math.cos(2*Math.PI*phase))**4;
+    const phase=u+.083*Math.sin(u*1.74)-.29*n*n;
+    return ss(-.42,.52,n)*(.5+.5*Math.cos(2*Math.PI*phase))**3;
   };
   const bump=(x,w)=>Math.exp(-((x/w)**2));
   for(const {sg,E,F} of LEG){
     F.y=woodY(F.z)+.031;
     const J=E.clone().lerp(F,-.42);
-    const hock=E.clone().lerp(F,.14).add(new V3(sg*.002,0,-.010));
-    const shin=E.clone().lerp(F,.76).add(new V3(0,.002,-.008));
+    // Keep the hip and the pad fixed. Tuck the hock back and let
+    // the shank curve out to meet the weight-bearing pad.
+    const hock=E.clone().lerp(F,.17).add(new V3(sg*.005,0,-.018));
+    const shin=E.clone().lerp(F,.66).add(new V3(-sg*.007,.008,-.015));
     const leg=new THREE.CatmullRomCurve3([J,E,hock,shin,
-      F,F.clone().add(new V3(sg*.005,-.008,.037))]);
-    const tarsus=sweep(t=>leg.getPointAt(t),112,(t,n)=>{
-      const fold=scale(t*16,n);
-      const r=.018+.011*bump(t-.33,.079)+.010*bump(t-.936,.080)-.00043*fold;
-      const c=coral.clone().lerp(light,.37+.21*n).lerp(sole,.25*fold);
-      c.multiplyScalar(.38+.52*ss(.32,.76,t));
-      const w=r*ss(1,.942,t);
-      return [w,w*1.10,c];
+      F,F.clone().add(new V3(sg*.009,-.009,.041))]);
+    const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
+      const u=t*17.5+.13*sg+.36*Math.sin(t*10);
+      const fold=scale(u,n), lip=scale(u+.24,n);
+      const r=.026+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
+      const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
+      c.multiplyScalar(.48+.46*ss(.26,.66,t));
+      const w=(r-.00080*fold+.00040*lip)*ss(1,.945,t);
+      return [w,w*1.05,c];
     });
     bird.add(tarsus);
     const padMat=new THREE.MeshStandardMaterial({color:coral.clone().lerp(light,.2),roughness:.81});
     const pad=new THREE.Mesh(new THREE.SphereGeometry(1,28,18),padMat);
-    pad.scale.set(.036,.024,.043);
+    pad.scale.set(.042,.030,.043);
     pad.position.copy(F);
     pad.position.z+=.007;
     bird.add(pad);
-    // Offset, reach, radius, knuckles and claw length. The long middle
-    // digit is just over a quarter of the crown-to-belly height.
-    for(const [dx,dz,r,joints,claw] of [
-      [-.091,.173,.018,[.52,.85],.047],
-      [ .011,.279,.0194,[.34,.62,.88],.058],
-      [ .106,.198,.0182,[.31,.56,.84],.050],
-      [-.028,-.207,.0192,[.38,.84],.055]
+    // The feet land a little fore and aft on the rail. Spread the
+    // leading foot farther and oppose the middle toe with the hallux.
+    // Offsets and joint positions leave about .28 of the crown-to-belly
+    // height visible from the front of the pad to the middle claw tip.
+    const lead=sg>0;
+    for(const [dx,dz,r,joints,claw,bow] of [
+      [-.065,lead ? .212 : .208,.021,[.49,.84],.041,-.022],
+      [lead ? .069 : .046, lead ? .2624 : .2887,.023,[.31,.59,.83],.044,.004],
+      [lead ? .156 : .144,lead ? .217 : .209,.021,[.29,.54,.82],.037,.028],
+      [-.058,lead ? -.265 : -.247,.023,[.43,.82],.049,-.028]
     ]){
       const len=Math.hypot(dx,dz), end=1+claw/len;
-      const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.067),0);
-      const radius=u=>r*(1.10-.38*u+.21*knuckles(u));
+      const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.082),0);
+      const radius=u=>r*(1.09-.35*u+.15*knuckles(u));
+      // The pads rest on the rail between flexed joints. Beyond the
+      // last pad the claw turns steeply back into contact with the wood.
       function point(t){
-        const u=t*end, f=ss(.04,1,u);
-        const z=F.z+u*dz, x=F.x+sg*(dx*u+dx*.079*Math.sin(Math.PI*f));
-        const v=Math.max(0,(u-1)/(end-1));
-        const y=u<1 ? radius(u)*.78+.014*(1-ss(0,.40,u))+.011*ss(.70,1,u)+.0032*knuckles(u)
-                    : radius(1)*.78+.011+.006*Math.sin(v*Math.PI)-.027*v*v;
+        const u=t*end, v=Math.max(0,(u-1)/(end-1));
+        const reach=u+(end-1)*.82*v*(1-v);
+        const z=F.z+reach*dz, x=F.x+sg*(dx*reach+bow*Math.sin(Math.PI*ss(0,1,u)));
+        const base=.78*radius(Math.min(u,1));
+        const y=u<1
+          ? base+.010*(1-ss(.04,.37,u))+.012*ss(.67,1,u)+.004*knuckles(u)+.009*bump(u-.23,.18)
+          : (base+.012)*(1-v*v)+.003*Math.sin(v*Math.PI);
         return new V3(x,woodY(z)+y,z);
       }
       // Pads cast a soft shadow over most of their width. Near the
@@ -1141,17 +1156,17 @@ const contacts=[], toeHinges=[];
       for(let i=0;i<=24;i++){
         const u=i/24*end, root=point(i/24);
         const nailEnd=ss(1,end,u);
-        const blur=THREE.MathUtils.lerp(.032,.012,nailEnd);
-        const weight=THREE.MathUtils.lerp(.58,.24,nailEnd);
+        const blur=THREE.MathUtils.lerp(.035,.014,nailEnd);
+        const weight=THREE.MathUtils.lerp(.74,.72,nailEnd);
         contacts.push({x:root.x,z:root.z-PC.z,spread:blur*blur,weight});
       }
-      const toe=sweep(point,96,(t,n)=>{
+      const toe=sweep(point,144,(t,n)=>{
         const u=t*end, v=ss(.966,1.013,u);
-        const fold=scale(u*len/.018,n)*(1-v);
+        const fold=scale(u*len/.021,n)*(1-v);
         const taper=Math.max(0,(end-u)/(end-1));
-        const w=(1-v)*radius(u)*(1-.038*fold)+v*r*.59*taper**.69;
-        const c=coral.clone().lerp(light,.44+.23*n).lerp(sole,.30*fold+.36*ss(0,-.76,n));
-        c.lerp(nail,v).multiplyScalar(.63+.31*ss(0,.74,u));
+        const w=(1-v)*radius(u)*(1-.068*fold)+v*r*.55*taper**.72;
+        const c=coral.clone().lerp(light,.355+.22*n).lerp(sole,.34*fold+.36*ss(0,-.76,n));
+        c.lerp(nail,v*(.51+.49*ss(1,end,u))).multiplyScalar(.63+.31*ss(0,.74,u)-.35*ss(1,end,u));
         return [w,w*.98,c];
       },true);
       const hinge=new THREE.Group();
@@ -1185,7 +1200,9 @@ const shadePerch=(()=>{
         if(d<4*p.spread) contact=Math.max(contact,p.weight*Math.exp(-d/p.spread));
       }
     }
-    return ss(-.2,.6,h)*(.99*contact+.19*Math.exp(-3.8*x*x-5.5*(z+.075)**2));
+    // The nail at the steep front edge needs contact shade even
+    // where the broader shadow of the belly has faded away.
+    return .98*contact*ss(-.14,.09,h)+.19*ss(-.2,.6,h)*Math.exp(-3.8*x*x-5.5*(z+.075)**2);
   };
   for(let i=0;i<P.count;i++){
     const t=-P.getY(i)/3.5, x=t*(.53+2.97*t**6), h=P.getX(i), z=P.getZ(i)*PD;
