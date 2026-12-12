@@ -7,6 +7,7 @@ grid lets the page plant feathers on the same surface.
 
 Run python3 finish.py with trimesh, scipy, opencv and pillow.
 """
+import argparse
 import json, sys
 from pathlib import Path
 import numpy as np, trimesh, cv2
@@ -238,7 +239,7 @@ def landmarks(mesh, views):
     out["legRoots"] = roots
     return out
 
-def main():
+def main(keep_attachments=False):
     # Loading as a concatenated mesh recomputes normals on either side
     # of the UV seam. Preserve Blender's continuous, smooth normals.
     scene = trimesh.load_scene(HERE / "body.glb", process=False)
@@ -270,9 +271,16 @@ def main():
     g = np.indices(n, dtype=float) * (GRID/pitch)
     d = ndi.map_coordinates(sd, g, order=1, mode="nearest")
     (ROOT / "model/mona-sdf.bin").write_bytes(np.ascontiguousarray(np.clip(np.round(d / 0.004), -127, 127).astype(np.int8).transpose(2, 1, 0)).tobytes())
+    metadata = ROOT / "model/mona.json"
+    if keep_attachments:
+        previous = json.loads(metadata.read_text())
+        lm = {key: previous[key] for key in lm}
     lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}, **lm}
-    (ROOT / "model/mona.json").write_text(json.dumps(lm, indent=1))
+    metadata.write_text(json.dumps(lm, indent=1))
     print(json.dumps({k: v for k, v in lm.items() if k != "sdf"}))
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep-attachments", action="store_true",
+                        help="reuse the page's bill, eye and leg landmarks")
+    main(parser.parse_args().keep_attachments)
