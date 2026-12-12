@@ -649,17 +649,17 @@ float detail=smoothstep(.43,.55,p0.z)*smoothstep(.199,.241,p0.y)*smoothstep(.5,1
 vec3 pigment=mix(vC,texture2D(uCoat,vUv).rgb,detail);
 float x=abs(p0.x), y=p0.y, z=p0.z;
 // Short pale barbs interrupt the dark feathers between bill and eye.
-vec2 tuft=vec2(x+.46*(y-.43),y-.59*z);
+vec2 tuft=vec2(x+.28*(y-.43),y-.64*z);
 float fluff=texture2D(uGrain,tuft*5.45).r;
 float lore=smoothstep(.82,.907,z)*smoothstep(.087,.134,x)
   *smoothstep(.374,.431,y)*(1.-smoothstep(.432,.511,y));
 float tips=smoothstep(.47,.80,fluff+.5*streak);
-pigment=mix(pigment,vec3(.72,.689,.63),.238*lore*tips);
+pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips);
 // Let the cheek's pale down overlap the tapered lower corners of the mask.
-float cheekEdge=y+.045*streak-.23*(x-.15);
-float cheekTip=smoothstep(.835,.905,z)*smoothstep(.09,.149,x)
-  *smoothstep(.305,.377,y)*(1.-smoothstep(.375,.419,cheekEdge));
-pigment=mix(pigment,vec3(.76,.724,.68),.365*cheekTip);
+float cheekEdge=y+.064*streak-.15*(x-.15);
+float cheekTip=smoothstep(.794,.889,z)*smoothstep(.09,.147,x)
+  *smoothstep(.307,.379,y)*(1.-smoothstep(.38,.431,cheekEdge));
+pigment=mix(pigment,vec3(.78,.755,.704),(.431+.25*(fluff-.5))*cheekTip);
 // Follow the folded flights back to their cream edge. The curves are
 // in the same coordinates as the sculpted fans in plumage.py.
 float d=y+.177-.341*z-.104*z*z;
@@ -867,7 +867,7 @@ function section(table,u){
     [.941,-.73,1,0,0],[.81,-.856,1,0,0],[.604,-.947,1,0,0],
     [.34,-.989,1,0,0],[0,-1.006,1,0,0],[-.34,-.989,1,0,0]
   ];
-  const coral=col('#d34349'), rose=col('#dc7676'), horn=col('#ffdcce');
+  const coral=col('#d1464d'), rose=col('#dc7676'), horn=col('#ffdcce');
   const bevel=col('#ffb5a2'), crease=col('#9c5442');
   const scale=META.beak.height/.278;
   const mat=new THREE.MeshPhysicalMaterial({
@@ -931,9 +931,9 @@ uniform sampler2D hornGrain;
       -.005*jaw*ss(.046,.140,z)*ss(.214,.15,z);
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     // The translucent keratin lightens towards the tip and cutting edge.
-    const ivory=ss(.06,.24,z), ridge=ss(.44,0,w)*(1-lower);
+    const ivory=ss(.06,.24,z), ridge=ss(.36,0,w)*(1-lower);
     const c=coral.clone().lerp(rose,lower);
-    c.lerp(horn,ivory*(.731-.664*lower)+.079*ridge*(1-ivory));
+    c.lerp(horn,ivory*(.731-.664*lower)+.098*ridge*(1-ivory));
     // Soften the bright streak along the ridge as the horn turns over.
     c.lerp(coral,.042*ridge*ss(.035,.103,z)*ss(.21,.157,z));
     // The pale cutting edge catches light along the seam. Its
