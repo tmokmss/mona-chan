@@ -290,12 +290,12 @@ function breastPaint(p,c){
   const tips=vnoise(57*u-8*v,33*v)-.5;
   const shade=vnoise(7*u+2.4*v,6*v-2*u)-.5;
   const grey=BREAST.clone().multiplyScalar(1+.13*shade+.102*tufts+.082*tips);
-  const hem=-.188+.32*x*x+.028*tufts+.020*tips;
+  const hem=-.194+.49*x*x+.028*tufts+.020*tips;
   const pigment=ss(.23,.67,z)*ss(.51,.26,y);
-  const ivory=ss(hem+.027,hem-.082,y)*ss(-.32,.16,z)*(1-.64*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
+  const ivory=ss(hem+.027,hem-.082,y)*ss(-.32,.16,z)*(1-.61*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
   const pale=BELLY.clone().multiplyScalar(1+.06*tufts+.05*tips);
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
-  return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.27*ivory*flank);
+  return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.256*ivory*flank);
 }
 // Follow the fold into the cream primaries. The vanes converge
 // along the same arc as the relief on the sculpted wing.
@@ -317,7 +317,7 @@ function wingPaint(p,n,c){
   // The leading edge casts a shadow on the breast. A narrow cream
   // edge follows the long flight feathers out from under the coverts.
   c.lerp(BREAST,.085*margin*shoulder);
-  c.multiplyScalar(1+shoulder*(margin*(-.022+accents)-.34*band(fold,.023)+.167*band(fold+.045,.032)));
+  c.multiplyScalar(1+shoulder*(margin*(-.022+accents)-.137*band(fold,.032)+.075*band(fold+.045,.038)));
   const flight=side*ss(.25,-.075,z)*ss(-.58,-.47,z)*ss(.4,.81,Math.abs(n.x));
   const tip=band(d+.008,.031);
   c.lerp(BELLY,.25*flight*tip);
@@ -583,14 +583,45 @@ float folded=smoothstep(-.64,-.48,z)*(1.-smoothstep(.02,.39,z))
 float arc=x+.65*(.265+.8*z-y);
 float shaft=(arc-.39*(z+.47))/(.086+.056*(z+.47));
 float vane=cos(6.283185*shaft);
-float tip=z+.339-2.87*(arc-.103)*(arc-.103)+.006*vane;
-float lip=1.-smoothstep(.0,.012,abs(tip-.008));
-float fold=1.-smoothstep(.0,.021,abs(tip+.006));
+// The long primaries overlap across the tail. Their rounded ends
+// show beyond the shorter coverts. Soften the boundaries by a pixel
+// at a distance to keep them quiet while the bird moves.
+float aa=clamp(.6*fwidth(arc),.0018,.012);
 float fleck=texture2D(uGrain,wing*vec2(2.67,1.85)).g-.5;
-pigment*=1.+folded*(.51*fleck+.16*lip-.122*fold+.039*vane);
-float edge=1.-smoothstep(.002,.013,abs(d-.043-.054*(z+.27)));
-float trim=smoothstep(-.65,-.49,z)*(1.-smoothstep(-.17,.15,z))*smoothstep(.053,.14,x);
-pigment=mix(pigment,vec3(.76,.69,.60),.37*trim*edge);
+float ridge=texture2D(uGrain,vec2(arc-.39*z,z)*vec2(3.55,1.47)).r-.5;
+// The inner tips are narrow over the rump. On the sides the same
+// feathers sweep upward into the longer fold along the cream flank.
+float split=arc-.114;
+float tip=z+.519-(split>0. ? 2.1 : 6.92)*split*split+.002*vane+.004*ridge;
+float cover=z+.337-2.83*(arc-.102)*(arc-.102)+.004*vane+.006*fleck;
+float inner=smoothstep(.013,.055,x);
+float fan=inner*smoothstep(-.005,.044,d)*(1.-smoothstep(-.26,-.10,z));
+float edge=1.-smoothstep(.002,.013+aa,abs(d-.043-.054*(z+.27)));
+float trim=smoothstep(-.65,-.49,z)*(1.-smoothstep(-.17,.155,z))*smoothstep(.053,.14,x);
+pigment=mix(pigment,vec3(.76,.69,.60),.39*trim*edge);
+// Restore the two dark grey tips against the base of the black tail.
+float feather=fan*smoothstep(-aa,.007+aa,tip);
+float seam=1.-smoothstep(.003,.017+aa,abs(fract(shaft)-.5)*.11);
+float hook=1.-smoothstep(.016,.066,abs(split));
+vec3 slate=vec3(.14,.14,.149)*(.979+.085*vane-.172*seam);
+pigment=mix(pigment,slate,feather*(1.-smoothstep(-.44,-.31,z))*.85);
+float rim=1.-smoothstep(.003,.014+aa,abs(tip-.005));
+float stack=tip-.041-.12*split;
+float overlap=1.-smoothstep(.0,.009+aa,abs(stack));
+float shadow=1.-smoothstep(.0,.018+aa,abs(stack+.014));
+float fringe=fan*smoothstep(-.074,.003,split)*(1.-smoothstep(.078,.218,split));
+pigment*=1.-.245*fringe*shadow;
+pigment=mix(pigment,vec3(.69,.64,.56),fringe*((.195+.433*hook)*rim+.093*overlap));
+float lip=1.-smoothstep(.001,.018+aa,abs(cover-.008));
+float fold=1.-smoothstep(.0,.024+aa,abs(cover+.012));
+float roll=smoothstep(-.025,.012,cover)*(1.-smoothstep(.02,.28,z));
+pigment*=1.+folded*(.46*fleck+.28*ridge+.195*lip-.143*fold+roll*(.042*vane-.117*seam));
+// A little bounce from the cream flanks on the underside of the wing.
+float underwing=smoothstep(.14,.32,x)*(1.-smoothstep(-.09,.32,z))
+  *smoothstep(-.67,-.44,z)*smoothstep(-.18,-.085,d)*(1.-smoothstep(-.034,.02,d));
+pigment=mix(pigment,vec3(.78,.73,.67),.215*underwing);
+float shoulder=folded*(1.-smoothstep(.01,.26,z))*smoothstep(.09,.31,x);
+pigment*=1.+.106*shoulder*smoothstep(.025,.15,d);
 float bib=chest*(1.-smoothstep(.17,.28,p0.y));
 vec2 fans=vec2(breast.x+.006*sin(21.*p0.y+17.*p0.x),breast.y-.48*p0.x*p0.x);
 float barb=texture2D(uGrain,fans*vec2(1.62,2.36)).g-.5;
