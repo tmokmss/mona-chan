@@ -311,7 +311,7 @@ function facePaint(p,c){
   const nape=.461+.33*ax+.051*noise;
   const cap=ss(top-.027,top+.016,y)*ss(nape-.06,nape+.05,z);
   const chin=ss(.271,.354,y+noise*.021)*ss(.438,.408,y)*ss(.847,.973,z);
-  const chinDown=ss(.148,.038,ax)*ss(.790,.958,z)*ss(.231,.327,y)*ss(.423,.361,y);
+  const chinDown=ss(.156,.038,ax)*ss(.790,.958,z)*ss(.224,.324,y+noise*.012)*ss(.423,.361,y);
   const bib=ss(.207,.31,y)*ss(.66,.91,z);
   const face=BREAST.clone().lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
     .lerp(FACE_K,cap*(1-.57*chin)).lerp(FACE_W,feathers);
@@ -323,7 +323,7 @@ function facePaint(p,c){
   const speckles=brow*ss(.51,1.065,fleck)*(x<0?.79:.39);
   const lores=ss(.894,.970,z)*ss(.023,.093,ax)*ss(.188,.101,ax)*ss(.438,.483,y)*ss(.567,.50,y);
   face.lerp(FACE_W,Math.max(tuft*(.73+.26*ss(.24,.75,fleck)),speckles,.55*lores*ss(.72,1.04,fleck)));
-  face.lerp(FACE_W,0.42*chinDown);
+  face.lerp(FACE_W,.55*chinDown);
   return c.clone().lerp(face,w);
 }
 
