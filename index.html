@@ -329,10 +329,10 @@ function breastPaint(p,c){
   const tufts=vnoise(21*u+1,17*v)-.5;
   const tips=vnoise(57*u-8*v,33*v)-.5;
   const shade=vnoise(7*u+2.4*v,6*v-2*u)-.5;
-  const grey=BREAST.clone().multiplyScalar(1+.13*shade+.102*tufts+.082*tips);
-  const hem=-.194+.49*x*x+.028*tufts+.020*tips;
+  const grey=BREAST.clone().multiplyScalar(1+.23*shade+.121*tufts+.092*tips);
+  const hem=-.185+.42*x*x+.034*tufts+.024*tips;
   const pigment=ss(.23,.67,z)*ss(.51,.26,y);
-  const ivory=ss(hem+.027,hem-.082,y)*ss(-.32,.16,z)*(1-.61*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
+  const ivory=ss(hem+.036,hem-.086,y)*ss(-.32,.16,z)*(1-.61*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
   const pale=BELLY.clone().multiplyScalar(1+.06*tufts+.05*tips);
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.256*ivory*flank);
@@ -510,7 +510,7 @@ const _q=new V3(), _r=new V3();
 function skinNeck(amount){
   const q=headG.quaternion, P=skinGeo.attributes.position.array, N=skinGeo.attributes.normal.array, {idx,W,P0,N0,loft}=skin;
   // Settle the head between the shoulders as the breast fills out.
-  headG.position.set(NP.x,NP.y-.061*amount,NP.z-.039*amount);
+  headG.position.set(NP.x,NP.y-.028-.058*amount,NP.z-.011-.038*amount);
   for(const i of idx){
     const i3=i*3, w=W[i];
     P[i3]=P0[i3]+loft[i3]*amount;
@@ -688,18 +688,18 @@ pigment*=1.+folded*(.46*fleck+.28*ridge+.195*lip-.143*fold+roll*(.042*vane-.117*
 // The chin turns away from the key light under the jaw. Let
 // its short white feathers lose the light gradually into the throat.
 float throat=chin*(1.-smoothstep(.169,.329,y+.064*streak));
-pigment*=1.-.53*throat;
+pigment*=1.-.79*throat;
 // White under the jaw fades to smoke grey in the hollow below each cheek.
 float bibEdge=y+.018*streak+.014*sin(33.*x+z*6.);
 float jaw=chin*smoothstep(.25,.332,bibEdge);
 pigment=mix(pigment,vec3(.81,.765,.708),.33*jaw);
 float collar=face*smoothstep(.60,.79,z)*(1.-smoothstep(.191,.297,bibEdge-.015*smoothstep(.04,.14,x)))
   *(1.-smoothstep(.15,.242,x));
-pigment=mix(pigment,vec3(.104,.099,.098),.47*collar);
+pigment=mix(pigment,vec3(.104,.099,.098),.67*collar);
 // Break up the shadow at the throat while retaining the darker line under the ears.
 float hollow=1.-smoothstep(.0,.067,abs(y-.242+.03*streak));
 float neck=hollow*smoothstep(.716,.88,z)*(1.-smoothstep(.11,.19,x));
-pigment=mix(pigment,vec3(.21,.197,.185),.56*neck);
+pigment=mix(pigment,vec3(.11,.102,.095),.46*neck);
 // A little bounce from the cream flanks on the underside of the wing.
 float underwing=smoothstep(.14,.32,x)*(1.-smoothstep(-.09,.32,z))
   *smoothstep(-.67,-.44,z)*smoothstep(-.18,-.085,d)*(1.-smoothstep(-.034,.02,d));
@@ -729,6 +729,11 @@ float bib=chest*(1.-smoothstep(.17,.28,p0.y));
 vec2 fans=vec2(breast.x+.006*sin(21.*p0.y+17.*p0.x),breast.y-.48*p0.x*p0.x);
 float barb=texture2D(uGrain,fans*vec2(1.62,2.36)).g-.5;
 float scale=mix(.86,1.48,face)+.18*bib+.24*folded;
+// Catch light on scattered silver tips below the shadow of the throat.
+float chestDown=smoothstep(.43,.72,z)*smoothstep(-.15,.003,y)*(1.-smoothstep(.19,.275,y));
+float lobe=texture2D(uGrain,vec2(p0.x+.39*y,y-.44*x)*.67).g-.5;
+float silver=smoothstep(.012,.27,lobe+.46*barb+.21*streak);
+pigment*=1.+chestDown*(.19*silver-.117);
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib*.87);
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
 gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
