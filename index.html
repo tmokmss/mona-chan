@@ -591,7 +591,7 @@ const LEG=[-1,1].map((sg,i)=>{
 const PR=.144, PD=.346;
 const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2+.035);
 const woodY=z=>PC.y+PR*Math.sqrt(Math.max(0,1-((z-PC.z)/PD)**2));
-const contacts=[];
+const contacts=[], toeHinges=[];
 {
   const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72});
   const coral=col('#c48178'), light=col('#e6ada3'), nail=col('#f4d9b8'), sole=col('#a75d54');
@@ -687,7 +687,12 @@ const contacts=[];
         c.lerp(nail,v).multiplyScalar(.63+.31*ss(0,.74,u));
         return [w,w*.98,c];
       },true);
-      bird.add(toe);
+      const hinge=new THREE.Group();
+      hinge.position.copy(F);
+      toe.position.copy(F).negate();
+      hinge.add(toe);
+      bird.add(hinge);
+      toeHinges.push({hinge,side:Math.sign(dz)});
     }
   }
 }
@@ -1085,6 +1090,10 @@ function frame(){
     bird.position.y=0.55*4*s*(1-s);
     bird.rotation.y=hop.from+Math.PI*(s<0.5?2*s*s:1-((-2*s+2)**2)/2);
     bird.position.x=-PC.z*Math.sin(bird.rotation.y); bird.position.z=PC.z*(1-Math.cos(bird.rotation.y));   // turn about the feet so they land back on the perch
+    // Fold the toes slightly while airborne, with the original grip
+    // restored at both ends so the claws meet the rail on landing.
+    const curl=.24*Math.sin(Math.PI*s)**2;
+    for(const {hinge,side} of toeHinges) hinge.rotation.x=curl*side;
     shadePerch();
     if(s>=1){ hop.t=-1; bird.position.y=0; }
   }
