@@ -325,22 +325,22 @@ function breastPaint(p,c){
 function wingPaint(p,n,c){
   const {x,y,z}=p;
   const side=ss(.112,.31,Math.abs(x))*ss(.14,.70,Math.abs(n.x));
-  if(!side||z<-.58||z>.55) return;
+  if(!side||z<-.58||z>.65) return;
   const d=y+.177-.341*z-.104*z*z;
-  const fold=.49-3.3*(y-.066)**2-z+.016*(vnoise(y*35,z*27)-.5);
-  const feather=ss(-.04,.054,d)*ss(.316,.13,y-.34*z)*ss(-.587,-.352,z);
+  const fold=.556-3.74*(y-.111)**2-z+.035*(vnoise(y*35,z*27)-.5);
+  const feather=ss(-.12,.012,d)*ss(.301,.14,y-.34*z)*ss(-.587,-.352,z);
   const margin=ss(-.028,.047,fold);
   const band=(a,b)=>Math.exp(-((a/b)**2));
-  const shoulder=side*feather*ss(.55,.498,z)*ss(-.25,.135,z);
+  const shoulder=side*feather*ss(.65,.571,z)*ss(-.25,.135,z);
   const arc=Math.abs(x)+.65*(.265+.8*z-y);
   const along=z+.47;
   const fan=(arc-.39*along)/(.086+.056*along);
   const vanes=Math.cos(2*Math.PI*fan);
-  const accents=.092*vanes-.17*band(d-.055,.014);
+  const accents=.108*vanes-.14*band(d-.055,.019);
   // The leading edge casts a shadow on the breast. A narrow cream
   // edge follows the long flight feathers out from under the coverts.
   c.lerp(BREAST,.085*margin*shoulder);
-  c.multiplyScalar(1+shoulder*(margin*(-.022+accents)-.137*band(fold,.032)+.075*band(fold+.045,.038)));
+  c.multiplyScalar(1+shoulder*(margin*(-.113+accents)-.259*band(fold,.041)+.122*band(fold+.066,.052)));
   const flight=side*ss(.25,-.075,z)*ss(-.58,-.47,z)*ss(.4,.81,Math.abs(n.x));
   const tip=band(d+.008,.031);
   c.lerp(BELLY,.25*flight*tip);
@@ -662,6 +662,12 @@ pigment=mix(pigment,vec3(.955,.897,.817)*(1.+.59*plume),covert*(.38+.596*pale));
 float tail=smoothstep(.518,.686,-z);
 float rachis=cos(255.*x/(1.-.23*(z+.82))+.4*ridge);
 pigment*=1.+tail*(.083*rachis-.061*(2.*rachis*rachis-1.));
+// The short coverts follow the curve of the shoulder. Fade into the
+// softer breast texture across their irregular leading edge.
+float turn=.556-3.74*(y-.111)*(y-.111)-z+.057*fleck;
+float frontWing=smoothstep(.245,.365,x)*smoothstep(.147,.36,z)
+  *smoothstep(-.115,.027,d)*(1.-smoothstep(.151,.25,y))*smoothstep(-.049,.015,turn);
+pigment*=1.+frontWing*(.64*ridge+.52*fleck-.070+.057*vane);
 float bib=chest*(1.-smoothstep(.17,.28,p0.y));
 vec2 fans=vec2(breast.x+.006*sin(21.*p0.y+17.*p0.x),breast.y-.48*p0.x*p0.x);
 float barb=texture2D(uGrain,fans*vec2(1.62,2.36)).g-.5;
