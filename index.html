@@ -365,6 +365,15 @@ function wingPaint(p,n,c){
   const arc=Math.abs(x)+.65*(.265+.8*z-y);
   const along=z+.47;
   const fan=(arc-.39*along)/(.086+.056*along);
+  // The pale feather on the right wing follows its neighbours
+  // towards the rump, tapering at both ends.
+  if(x<0&&z<.06&&z>-.45&&d>.14){
+    const t=(z+.188)/.139;
+    const delta=arc-.287-.793*(z+.19)+.009*(vnoise(arc*88,z*39)-.5);
+    const patch=ss(1.38,.45,t*t+(delta/.049)**2);
+    const vein=band(delta+.014,.006);
+    c.lerp(BREAST,.784*ss(.246,.59,c.r)).lerp(BELLY,(.88-.094*vein)*patch);
+  }
   const vanes=Math.cos(2*Math.PI*fan);
   const accents=.059*vanes-.115*band(d-.055,.019);
   // The leading edge casts a shadow on the breast. A narrow cream
@@ -496,6 +505,10 @@ const skin={};
     c.lerp(FACE_K,ss(1.58,1.27,r)*.84);
     tintCoat(p,c);
     wingPaint(p,nn,c);
+    // Let the black cap run down the nape, including on the
+    // moving feather tips where it meets the grey mantle.
+    const neck=p.z-1.83*p.x*p.x+.094*(flecks-.5);
+    c.lerp(FACE_K,.33*ss(.418,.507,neck)*ss(.47,.535,p.y)*ss(.636,.525,p.z));
     cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
   }
   // Store the coordinates before neck skinning so the fine grain turns
@@ -651,6 +664,10 @@ float streak=grain-.5;
 float detail=smoothstep(.43,.55,p0.z)*smoothstep(.199,.241,p0.y)*smoothstep(.5,1.,vSm);
 vec3 pigment=mix(vC,texture2D(uCoat,vUv).rgb,detail);
 float x=abs(p0.x), y=p0.y, z=p0.z;
+// Stagger the back edge of the cap in the direction of feather growth.
+float nape=z-1.83*x*x+.224*streak+.014*sin(p0.x*117.+4.*z);
+float capEdge=smoothstep(.404,.485,nape)*smoothstep(.487,.54,y)*(1.-smoothstep(.539,.605,z));
+pigment=mix(pigment,vec3(.017,.016,.019),.628*capEdge);
 // Short pale barbs interrupt the dark feathers between bill and eye.
 vec2 tuft=vec2(x+.28*(y-.43),y-.64*z);
 float fluff=texture2D(uGrain,tuft*5.45).r;
@@ -700,11 +717,11 @@ float rim=(1.-smoothstep(.001,.012+aa,abs(tip-.004)))
   *smoothstep(.062,.094,x)*(1.-smoothstep(-.527,-.413,z));
 float shadow=1.-smoothstep(.003,.029+aa,abs(tip+.016));
 float stack=smoothstep(-.005-aa,.005+aa,layer);
-float band=1.-smoothstep(.001,.009+aa,abs(layer-.002));
+float band=1.-smoothstep(.001,.007+aa,abs(layer-.002));
 float shadeBelow=1.-smoothstep(.0,.017+aa,abs(layer+.009));
-vec3 slate=vec3(.163,.162,.170)*(.991+.026*vane-.052*seam+.39*ridge);
-vec3 flight=slate*(.85+.15*stack+.39*band-.27*shadeBelow);
-flight=mix(flight,vec3(.814,.77,.705),.64*rim*(1.-smoothstep(.155,.33,arc)));
+vec3 slate=vec3(.166,.165,.172)*(.991+.026*vane-.052*seam+.39*ridge);
+vec3 flight=slate*(.85+.15*stack+.46*band-.278*shadeBelow);
+flight=mix(flight,vec3(.814,.77,.705),.66*rim*(1.-smoothstep(.155,.33,arc)));
 pigment*=1.-.31*fan*shadow*smoothstep(.024,.099,x);
 pigment=mix(pigment,flight,fan*blade*.95);
 float lip=1.-smoothstep(.0,.012+aa,abs(cover-.006));
@@ -714,7 +731,7 @@ float seamLight=smoothstep(.014,.04,x);
 lip*=seamLight;
 fold*=seamLight;
 pigment=mix(pigment,slate*1.164,.94*roll*fan);
-pigment*=1.+folded*(.44*fleck+.26*ridge+.147*lip-.261*fold+roll*(.02*vane-.049*seam));
+pigment*=1.+folded*(.44*fleck+.26*ridge+.172*lip-.278*fold+roll*(.02*vane-.049*seam));
 // The chin is a short white patch separate from the cheeks. Follow
 // the jaw upwards at the ends, with a few longer tufts at the edge.
 float middle=1.-smoothstep(.078,.146,x+.018*streak);
