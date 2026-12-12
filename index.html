@@ -550,13 +550,13 @@ function section(table,u){
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
   const coral=col('#dc4852'), rose=col('#d07b7b'), horn=col('#f3bfa4');
-  const bevel=col('#e8a99b'), crease=col('#c27b75'), nostril=col('#ad6258');
+  const bevel=col('#e8a99b'), crease=col('#c27b75'), nostril=col('#542c29');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,roughness:.45,specularIntensity:.33,clearcoat:.06,clearcoatRoughness:.46,
     emissive:0x81484a,emissiveIntensity:.27
   });
-  loft(82,128,(t,u)=>{
+  loft(146,240,(t,u)=>{
     const [z,top,gape,bottom,wu,wl]=section(profile,t);
     const [w,h,lower,edge,recess]=section(cross,Math.abs(2*u-1));
     const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
@@ -577,9 +577,15 @@ function section(table,u){
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
     c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.22*lip);
-    const pit=Math.exp(-(((z-.016)/.010)**2+((h-.622)/.071)**2));
-    c.lerp(nostril,.39*pit*(1-lower));
-    p.x*=1-.039*pit*(1-lower);
+    // Recess each nostril just ahead of the forehead feather line.
+    const naresY=h-.662, naresZ=z-.027+0.050*naresY;
+    const pit=(naresZ/.007)**2+(naresY/.096)**2;
+    const inside=ss(1.03,.40,pit), lipShade=ss(1.56,.79,pit)-inside;
+    const depth=.007*inside-.0012*lipShade;
+    p.x-=Math.sign(x)*.74*depth;
+    p.y-=.58*depth;
+    p.z-=.29*depth;
+    c.multiplyScalar(1-.075*lipShade).lerp(nostril,.89*inside);
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
     const seat=ss(.001,.034,sdf(p)+fringe);
     const grain=.052*(vnoise(u*89+z*2.4,t*4)-.5)+.024*(vnoise(u*37,t*17)-.5);
