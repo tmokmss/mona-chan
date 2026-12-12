@@ -528,21 +528,22 @@ function section(table,u){
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
   // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
-  // Broaden the upper base and bow the lower keel toward the tip.
+  // Preserve the upper flare and deepen the lower jaw near the cheek.
+  // Taper the outside of the lower jaw steadily from the heel.
   const profile=[
-    [-.145,.082,-.053,-.130,.089,.0926],
-    [-.104,.111,-.048,-.137,.119,.1202],
-    [-.072,.124,-.044,-.144,.137,.1396],
-    [-.038,.124,-.041,-.148,.138,.1434],
-    [.0019,.108,-.038,-.150,.126,.1400],
-    [.041,.081,-.0449,-.149,.103,.1320],
-    [.078,.048,-.0556,-.146,.081,.1160],
-    [.1124,.0124,-.0713,-.140,.063,.0850],
-    [.1476,-.0285,-.088,-.132,.046,.0520],
-    [.1744,-.0685,-.0993,-.124,.030,.0270],
-    [.1955,-.099,-.109,-.119,.014,.01],
-    [.2035,-.1067,-.1121,-.1166,.008,.006],
-    [.2071,-.1107,-.1134,-.115,.004,.0036],
+    [-.145,.082,-.053,-.1309,.089,.0926],
+    [-.104,.111,-.048,-.1404,.119,.1202],
+    [-.072,.124,-.044,-.1535,.137,.1380],
+    [-.038,.124,-.041,-.1609,.138,.1415],
+    [.0019,.108,-.038,-.1630,.126,.1330],
+    [.041,.081,-.0449,-.1595,.103,.1230],
+    [.078,.048,-.0556,-.1531,.081,.1040],
+    [.1124,.0124,-.0713,-.1440,.063,.0790],
+    [.1476,-.0285,-.088,-.1340,.046,.0510],
+    [.1744,-.0685,-.0993,-.1249,.030,.0280],
+    [.1955,-.099,-.109,-.1193,.014,.0100],
+    [.2035,-.1067,-.1121,-.1166,.008,.0060],
+    [.2071,-.1107,-.1134,-.1150,.004,.0036],
     [.208,-.1136,-.1136,-.1136,0,0],
     [.208,-.1136,-.1136,-.1136,0,0],
     [.208,-.1136,-.1136,-.1136,0,0],
@@ -590,17 +591,19 @@ varying vec3 vBillSurface;
     const shoulder=1+.082*root*ss(.29,.71,h)*ss(.994,.76,h);
     // Ease the flare into the cheek over a wider arc at the back of the gape.
     const corner=ss(.083,-.041,z)*ss(.65,.96,w);
-    const jawBlend=THREE.MathUtils.lerp(ss(.14,-.19,h),ss(.19,-.65,h),corner);
+    const jawBlend=THREE.MathUtils.lerp(ss(.13,-.25,h),ss(.19,-.65,h),corner);
     const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
     const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
-    const x=(u<.5?1:-1)*w*width;
+    // Draw in the round lower flank just in front of the cheek.
+    const flank=1-.014*jawBlend*ss(.055,-.046,z)*ss(-.04,-.65,h);
+    const x=(u<.5?1:-1)*w*width*flank;
     const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
     // Seat the lower heel beneath the chin, with a shallow V at the midline.
     const centre=THREE.MathUtils.clamp(1-(Math.hypot(x,.004)-.004)/.109,0,1);
     const chinSeat=centre*ss(.093,-.045,z)*ss(-0.41,-0.95,h);
     const tipLift=.015*ss(.016,.207,z);
-    const keelLift=.006*ss(-.03,.083,z)*ss(.174,.102,z)*ss(-.30,-.93,h);
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.031*chinSeat+tipLift+keelLift;
+    const keelLift=.005*ss(-.03,.083,z)*ss(.174,.102,z)*ss(-.30,-.93,h);
+    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.036*chinSeat+tipLift+keelLift;
     const lowerSide=ss(.062,-.060,z)*ss(-.03,-.35,h)*ss(-1,-.64,h)*ss(.49,.98,w);
     // The outer heel reaches back into the cheek beside the chin notch.
     const heel=ss(.073,-.042,z)*ss(-.06,-.43,h)*ss(-1,-.74,h)*ss(.52,.98,w);
