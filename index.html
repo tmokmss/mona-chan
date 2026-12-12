@@ -478,12 +478,13 @@ const skin={};
     // Let the jaw enter the cheek below the eye.
     const heel=ss(.824,.942,p.z)*ss(.234,.305,p.y)*ss(.462,.331,p.y);
     const cheek=ss(.023,.151,Math.abs(p.x))*ss(.294,.364,p.y);
-    p.z-=heel*cheek*(.044+.04*ss(.454,.385,p.y));
+    const hinge=ss(.424,.356,p.y);
+    p.z-=heel*cheek*(.044+.04*ss(.454,.385,p.y)-.007*hinge);
     // Recess the chin more to either side of the midline. The white
     // feathers cut a shallow V into the heel of the lower mandible.
-    const chin=ss(.824,.935,p.z)*ss(.219,.289,p.y)*ss(.399,.326,p.y);
+    const chin=ss(.824,.935,p.z)*ss(.219,.293,p.y)*ss(.399,.326,p.y);
     const dx=Math.abs(p.x);
-    p.z-=chin*(.014+.009*ss(-.017,.041,dx)-.017*ss(.114,.131,dx))*ss(.151,.089,dx);
+    p.z-=chin*(.015+.012*ss(-.013,.043,dx)-.01*ss(.114,.132,dx))*ss(.153,.091,dx);
     // A little negative space where the underside of the jaw meets the neck.
     p.z-=.010*ss(.73,.898,p.z)*ss(.023,.19,p.y)*ss(.34,.191,p.y);
     P.setXYZ(i,p.x,p.y,p.z);
@@ -746,6 +747,7 @@ vec3 ash=vec3(.146,.147,.153)*(1.+.77*fleck);
 float shade=1.-smoothstep(.0,.026,abs(jaw+.008));
 vec3 neck=mix(ash*(1.-.38*shade),vec3(.821,.782,.714),whiteChin);
 pigment=mix(pigment,neck,throat*middle);
+light+=vec3(.122,.118,.113)*chin*whiteChin;
 // Leave the dark border only at the bottom of the cheek.
 float underEar=throat*(1.-middle)*(1.-smoothstep(.216,.245,y+.044*streak));
 pigment=mix(pigment,ash,.82*underEar);
@@ -860,20 +862,19 @@ function section(table,u){
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
   // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
-  // Keep the broad heel under the cheeks and taper both jaws to a common point.
   const profile=[
     [-.144,.058,-.048,-.097,.065,.075],
     [-.104,.089,-.042,-.12,.087,.115],
-    [-.075,.103,-.043,-.135,.113,.140],
-    [-.041,.113,-.043,-.146,.128,.141],
-    [-.008,.106,-.038,-.153,.122,.134],
-    [ .030,.089,-.042,-.144,.103,.117],
-    [ .064,.061,-.051,-.134,.079,.09],
-    [ .108,.023,-.062,-.122,.059,.068],
-    [ .153,-.019,-.075,-.112,.041,.045],
-    [ .187,-.054,-.084,-.103,.025,.025],
-    [ .206,-.075,-.088,-.096,.014,.013],
-    [ .217,-.086,-.09,-.094,.007,.006],
+    [-.075,.103,-.043,-.135,.113,.141],
+    [-.041,.113,-.043,-.148,.128,.1415],
+    [-.008,.106,-.038,-.153,.129,.1343],
+    [ .030,.089,-.042,-.144,.111,.117],
+    [ .064,.061,-.051,-.134,.08,.092],
+    [ .108,.023,-.063,-.122,.057,.065],
+    [ .153,-.019,-.077,-.112,.039,.042],
+    [ .187,-.055,-.085,-.103,.022,.022],
+    [ .206,-.076,-.089,-.097,.012,.011],
+    [ .217,-.087,-.091,-.095,.006,.0055],
     [ .221,-.092,-.093,-.094,.0026,.0024],
     [ .222,-.094,-.094,-.094,0,0],
     [ .222,-.094,-.094,-.094,0,0],
@@ -891,7 +892,7 @@ function section(table,u){
     [.941,-.73,1,0,0],[.81,-.856,1,0,0],[.604,-.947,1,0,0],
     [.34,-.989,1,0,0],[0,-1.006,1,0,0],[-.34,-.989,1,0,0]
   ];
-  const coral=col('#d1464d'), rose=col('#dc7676'), horn=col('#ffdcce');
+  const coral=col('#d43e48'), rose=col('#da6a69'), horn=col('#ffdcce');
   const bevel=col('#ffbfa6'), crease=col('#9c5442');
   const scale=META.beak.height/.278;
   const mat=new THREE.MeshPhysicalMaterial({
@@ -937,11 +938,11 @@ uniform sampler2D hornGrain;
     const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-root*(.053+.034*waist+.006*jaw));
     // Turn the buried edge of the upper mandible in before the
     // hollow of the eye socket. The lower heel remains full width.
-    const inset=ss(-.017,-.065,z)*ss(-.275,.171,h);
-    const x=(u<.5?1:-1)*w*width*(1-.43*inset);
+    const inset=ss(-.012,-.059,z)*ss(-.275,.171,h);
+    const x=(u<.5?1:-1)*w*width*(1-.47*inset);
     const mid=ss(.046,.125,z)*ss(.20,.14,z);
     // Rise gently at the gape and turn the cutting edge down at the tip.
-    const bend=.005*w*w*mid*ss(.72,0,Math.abs(h))-.0058*ss(.19,.229,z);
+    const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-.009*ss(.13,.224,z);
     // Raise the centre of the heel towards the chin and draw the sides
     // back beneath the cheek feathers. Both blend out before the tip.
     const centre=Math.max(0,1-Math.hypot(x,.004)/.125);
@@ -953,39 +954,38 @@ uniform sampler2D hornGrain;
     // A low ridge along the upper mandible, rounded into the
     // forehead at the root and tapering away before the point.
     const culmen=ss(.015,.102,z)*ss(.21,.162,z)*ss(.31,0,w);
-    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0193*notch;
+    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0186*notch;
     // Sweep the sides of the upper jaw back from the tapered plate.
     // Leave the central ridge and the full width of the heel in place.
     const zz=z-root*w*w*(.023+.026*jaw)
       -.001*jaw*ss(.046,.140,z)*ss(.222,.15,z)
-      -.018*ss(-.043,.02,z)*ss(.15,.053,z)*ss(-.15,.47,h)*w*w;
+      -.017*ss(-.026,.011,z)*ss(.15,.045,z)*ss(-.07,.45,h)*w*w;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     // The translucent keratin lightens towards the tip and cutting edge.
     const ivory=ss(.06,.24,z), ridge=ss(.387,0,w)*(1-lower);
     const c=coral.clone().lerp(rose,lower);
-    c.lerp(horn,ivory*(.72-.475*lower));
+    c.lerp(horn,ivory*(.561-.465*lower));
     // The central ridge catches a narrow highlight as the horn
     // rises out of the forehead and rolls over the tip.
     c.lerp(horn,ridge*(.039+.062*ss(.016,.151,z)));
     // The pale cutting edge catches light along the seam. Its
     // underside fades into the pink of the lower plate.
-    const pearl=.435+.169*(vnoise(4*w,16*t)-.5);
-    c.lerp(bevel,pearl*edge).lerp(crease,.568*recess*ss(.204,.155,z));
+    const pearl=.55+.21*(vnoise(4*w,16*t)-.5);
+    c.lerp(bevel,pearl*edge).lerp(crease,.684*recess*ss(.218,.176,z));
     // The plate thins towards the point. Light also filters through
     // the middle of the underside between its darker cutting edges.
     const plate=lower*ss(-.23,-.96,h);
     c.lerp(rose,.29*plate);
-    c.lerp(horn,plate*(.113*ss(.82,0,w)+.43*ss(.158,.226,z)));
+    c.lerp(horn,plate*(.108*ss(.82,0,w)+.152*ss(.177,.227,z)));
     const nostrilY=h-.667;
-    // The thin lower plate transmits light through to its underside.
-    const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
-    billSurface.push((z-.036+.078*nostrilY)/.00532,nostrilY/.069,bounce,lower);
+    const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.045*ivory);
+    billSurface.push((z-.029+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
     const seat=ss(-.02,.024,sdf(p));
     const grain=.053*(vnoise(133*u+z*2,t*7)-.5)+.052*(vnoise(u*53,t*39)-.5);
     // The thinner horn near the top of the lower jaw lets more light through.
-    c.lerp(horn,.109*lower*ss(-.9,-.22,h)*ss(-.04,.055,z));
-    const warmth=lower*(.031*ss(-.47,-1,h)+.036*w*w);
-    c.multiplyScalar(1-(.40-.17*plate)*(1-seat)+grain-warmth);
+    c.lerp(horn,.14*lower*ss(-.9,-.22,h)*ss(-.04,.055,z));
+    const warmth=.044*lower*(ss(-.47,-1,h)+w*w);
+    c.multiplyScalar(1-(.40-.12*plate)*(1-seat)+grain-warmth);
     return [p.sub(NP),c];
   },mat,headG);
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
