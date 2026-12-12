@@ -9,7 +9,7 @@ The radius forgives small misplacements of a pattern without blurring: a blurred
 score per view = 40 shape + 30 pattern + 30 colour (0-100); the total is the mean over the views.
 Writes out/score.json and out/<view>.png (reference | model | silhouettes: white both, red reference only, blue model only | colour difference).
 usage: python3 score.py [--html ../../index.html] [--out out]"""
-import asyncio, argparse, json, math, base64
+import asyncio, argparse, json, math, base64, sys
 from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
@@ -17,6 +17,8 @@ from PIL import Image
 from playwright.async_api import async_playwright
 
 HERE = Path(__file__).resolve().parent
+# WebGL on the Mac's GPU (Metal); elsewhere SwiftShader renders it on the CPU
+GL_ARGS = ["--use-angle=metal", "--ignore-gpu-blocklist"] if sys.platform == "darwin" else ["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"]
 VIEWS = {  # camera direction from the bird (x = bird's left, y = up, z = forward) and screen up
     "front": ((0, 0, 1), (0, 1, 0)), "left": ((1, 0, 0), (0, 1, 0)), "back": ((0, 0, -1), (0, 1, 0)),
     "right": ((-1, 0, 0), (0, 1, 0)), "top": ((0, 1, 0), (0, 0, 1)), "bottom": ((0, -1, 0), (0, 0, 1))}
@@ -55,7 +57,7 @@ async def shoot(pg):
 
 async def render(html_path, out):
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(args=["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"])
+        b = await pw.chromium.launch(args=GL_ARGS)
         pg = await open_page(b, prep(Path(html_path).read_text(encoding="utf-8")))
         for name in VIEWS:
             await set_view(pg, name); await pg.wait_for_timeout(1200)

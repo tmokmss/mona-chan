@@ -5,12 +5,15 @@ Usage:
   python3 -m http.server 8765 &        # run from the repo root
   python3 tools/screenshot.py          # writes shots/*.png and prints page errors
 
-Uses SwiftShader (software WebGL), so it works without a GPU. MSAA and
-alphaToCoverage may look rougher than in a real browser.
+On a Mac WebGL runs on the GPU (Metal); elsewhere SwiftShader renders it on the CPU,
+where MSAA and alphaToCoverage may look rougher than in a real browser.
 """
 import asyncio
 import os
+import sys
 from playwright.async_api import async_playwright
+
+GL_ARGS = ["--use-angle=metal", "--ignore-gpu-blocklist"] if sys.platform == "darwin" else ["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"]
 
 URL = os.environ.get("URL", "http://localhost:8765/index.html")
 OUT = "shots"
@@ -19,7 +22,7 @@ OUT = "shots"
 async def main():
     os.makedirs(OUT, exist_ok=True)
     async with async_playwright() as p:
-        b = await p.chromium.launch(args=["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"])
+        b = await p.chromium.launch(args=GL_ARGS)
         pg = await b.new_page(viewport={"width": 1100, "height": 900})
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))

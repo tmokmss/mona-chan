@@ -42,7 +42,7 @@
 ## 確認の仕方
 
 - `python3 -m http.server 8765` を起動してブラウザで開く
-- ヘッドレスで確認する場合: `python3 tools/screenshot.py` (Playwright + SwiftShader)。スクリーンショットを `shots/` に保存して、ページのエラーを表示する
+- ヘッドレスで確認する場合: `python3 tools/screenshot.py` (Playwright。Mac では GPU、それ以外では SwiftShader で描く)。スクリーンショットを `shots/` に保存して、ページのエラーを表示する
 - 見た目を変えたら、静止、膨らみ、風、後ろ向きのスクリーンショットを見て崩れていないか確認すること
 - 6方向の基準の図 (`tools/score/target/`、写真から生成した前・左・後ろ・右・上・下の図) との類似度は `python3 tools/score/score.py` で採点する。結果は `tools/score/out/` (score.json と向きごとの比較画像)。続けて `python3 tools/score/vlm_score.py` で Codex にも同じ6方向を採点させ、違いを書き出させる (out/vlm.json)。VLM の点は向きごとに数点揺れるので、2回流して比べる
 - 人が見て自然か (気持ち悪くないか) は `python3 tools/score/appeal.py` で Codex に判定させる (out/appeal.json: 0〜100 と gross)。`python3 tools/score/evaluate.py` は 3 つをまとめて流し、0.4×画素 + 0.3×VLM + 0.3×自然さを out/eval.json に書く。gross が true の版は採らない。自然さの点は同じ版でも ±5 ほど揺れるので、2〜3点の差は4回以上流して平均で比べる

@@ -23,7 +23,7 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["score",
 
 async def shots(html):
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(args=["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"])
+        b = await pw.chromium.launch(args=score.GL_ARGS)
         pg = await b.new_page(viewport={"width": 700, "height": 700}); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.route("http://mona.local/index.html", lambda r: r.fulfill(body=html, content_type="text/html"))
