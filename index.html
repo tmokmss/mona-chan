@@ -817,7 +817,7 @@ pigment*=1.+.112*shoulder*smoothstep(.025,.15,d);
 // middle of the dark fan. Stagger the ends with the feather grain.
 float quill=x*(1.-.59*(z+.62));
 float plume=texture2D(uGrain,vec2(quill*4.9,(z+.28*y)*3.2)).g-.5;
-float vent=z+.742-12.45*x*x+.006*cos(155.*x)+.023*plume;
+float vent=z+.747-12.45*x*x+.006*cos(155.*x)+.023*plume;
 float covert=smoothstep(-.025,.021,vent)*(1.-smoothstep(-.53,-.265,z))
   *(1.-smoothstep(-.465,-.385,y-.42*(z+.68)));
 float pale=1.-smoothstep(.056,.137,x);
@@ -1555,11 +1555,11 @@ const tailDefs=[];
     const down=ss(-.084,-.524,y)*hip;
     const thigh=Math.exp(-(((Math.abs(x)-.184)/.084)**2+((z-.094)/.154)**2));
     p.x*=1-.101*down-.026*ss(-.492,-.759,z);
-    p.y+=.041*down-.068*down*thigh;
-    p.y+=.091*ss(.045,-.85,z)+.016*ss(-.41,-.721,z);
+    p.y+=.043*down-.068*down*thigh;
+    p.y+=.094*ss(.045,-.85,z)+.016*ss(-.41,-.721,z);
     // Soften the drop from the folded tips to the base of the fan.
-    p.y+=.021*ss(-.493,-.711,z)*ss(-1.087,-.706,z);
-    p.z+=.029*ss(.01,-.645,z);
+    p.y+=.008*ss(-.493,-.711,z)*ss(-1.087,-.706,z);
+    p.z+=.033*ss(.01,-.645,z);
     return p;
   }
   // Carry surface normals and the feather directions through the bend.
