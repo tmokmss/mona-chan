@@ -47,10 +47,34 @@ class View:
         x, y = score.from_canvas(self.xm, *score.to_canvas(self.xr, rx, ry))
         return (x - N / 2) / self.s + self.c[0], (N / 2 - y) / self.s + self.c[1]
 
+def reflectance(rgb, normal, view):
+    """Estimate diffuse feather colour under the page's neutral studio."""
+    s = rgb / 255
+    rgb_lin = np.where(s > .04045, ((s+.055)/1.055)**2.4, s/12.92)
+    aces_in = np.array([[.59719,.35458,.04823], [.076,.90834,.01566], [.0284,.13383,.83777]])
+    aces_out = np.array([[1.60475,-.53108,-.07367], [-.10208,1.10813,-.00605], [-.00327,-.07276,1.07602]])
+    fit = np.clip(rgb_lin @ np.linalg.inv(aces_out).T, 0, .982)
+    a = 1-.983729*fit
+    b = .0245786-.432951*fit
+    c = .000090537+.238081*fit
+    linear = .6*((np.sqrt(b*b+4*a*c)-b)/(2*a)) @ np.linalg.inv(aces_in).T
+    nd = normal @ view
+    wrap = np.maximum(0, (nd+.35)/1.35)
+    hemi = .5+.5*normal[:,1:2]
+    illumination = (.58*(np.array([.30,.25,.21])+hemi*np.array([.70,.70,.68]))
+                    +.78*wrap[:,None]**2*np.array([1,.90,.8])
+                    +.70*np.maximum(0,-nd[:,None]))
+    rim = .068*(1-np.abs(nd))**3*(.6+.4*np.maximum(0,normal[:,1]))
+    albedo = np.clip((linear-rim[:,None]*np.array([1,.95,.90])) /
+                     np.maximum(.26,illumination), 0, 1)
+    srgb = np.where(albedo > .0031308, 1.055*albedo**(1/2.4)-.055, 12.92*albedo)
+    return 255*srgb
+
+
 def project(pts, nrm, views):
     """The reference colour at each surface point: from the views that face it most squarely and see it (pink beak, legs and eye rings left out)."""
     acc = np.zeros((len(pts), 3)); wsum = np.zeros(len(pts))
-    details = np.zeros(len(pts))
+    details = np.zeros(len(pts)); intrinsic = np.zeros_like(acc)
     for v in views:
         lab = score.lab(v.r); pink = (lab[..., 1] > 14) & v.rm
         sm = cv2.medianBlur(v.r.astype(np.uint8), 7).astype(float)
@@ -60,9 +84,37 @@ def project(pts, nrm, views):
         zb = np.full((N, N), -1e9); xi, yi = np.clip(np.round(x).astype(int), 0, N - 1), np.clip(np.round(y).astype(int), 0, N - 1)
         np.maximum.at(zb, (yi, xi), z); zb = ndi.maximum_filter(zb, 3)
         rx, ry = v.to_ref(x, y)
+
+        # Use the position across a feathered section when the two
+        # drawings differ slightly in width or belly curvature.
+        # Do not stretch the tips of the head, tail or toes.
+        def align(A, B, axis, a, b, ra, rb):
+            ar = np.arange(A.shape[axis])
+            br = np.arange(B.shape[axis])
+            A = A if axis == 0 else A.T
+            B = B if axis == 0 else B.T
+            def spans(m, rows, at):
+                has = m.any(1)
+                lo = np.argmax(m, axis=1)
+                hi = m.shape[1]-np.argmax(m[:,::-1], axis=1)-1
+                return (np.interp(at, rows[has], lo[has]), np.interp(at, rows[has],hi[has]))
+            lo, hi = spans(A, ar, a)
+            rlo, rhi = spans(B, br, ra)
+            frac = (b-lo)/np.maximum(1,hi-lo)
+            warped = rlo+frac*(rhi-rlo)
+            wt = smooth(38, 110, hi-lo)*smooth(22, 55, rhi-rlo)
+            return rb + wt*.64*(warped-rb)
+        _, _, body, _ = profiles.load(v.name)
+        mm = ndi.binary_fill_holes(ndi.binary_closing(zb>-1e8, iterations=2))
+        if v.name in ("left","right"):
+            ry = align(mm, body, 1, x, y, rx, ry)
+        else:
+            rx = align(mm, body, 0, y, x, ry, rx)
+
         col = np.stack([ndi.map_coordinates(rf[..., k], [ry, rx], order=1, mode="nearest") for k in range(3)], -1)
         w = np.clip(nrm @ v.d, 0, 1) ** 8 * (z > zb[yi, xi] - 0.03)
         acc += w[:, None] * col; wsum += w
+        intrinsic += w[:,None] * reflectance(col,nrm,v.d)
         # Mid-scale changes of value within the grey and ivory plumage.
         # Suppress the outline, pink areas and strong boundaries so a
         # projected colour break never produces a second edge.
@@ -72,7 +124,7 @@ def project(pts, nrm, views):
         band = 11*np.tanh(contrast/11)*inside*smooth(42, 74, value)
         details += w*ndi.map_coordinates(band, [ry, rx], order=1, mode="nearest")
     denom = np.maximum(wsum, 1e-9)
-    return acc / denom[:, None], details / denom
+    return acc / denom[:, None], details / denom, intrinsic / denom[:,None]
 
 def texture(mesh, views):
     """Colour classes (black / grey / light) from the projected references, per vertex, smoothed over the surface so specks go and edges run smooth,
@@ -80,7 +132,7 @@ def texture(mesh, views):
     uv = mesh.visual.uv; F = mesh.faces; V = mesh.vertices; Nv = mesh.vertex_normals
     key = np.round(V / 1e-5).astype(np.int64); _, uq, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel()
     U, Un = V[uq], Nv[uq]; Fu = inv[F]
-    raw, details = project(U, Un, views)
+    raw, details, intrinsic = project(U, Un, views)
     M = member(raw, U)
     _, ey, ez = EYES[0]
     k = (smooth(ez - 0.05, ez - 0.01, U[:, 2]) * smooth(ey - 0.07, ey - 0.03, U[:, 1]))[:, None]      # the black cap comes down over the forehead and lores to the beak
@@ -109,11 +161,20 @@ def texture(mesh, views):
     L = np.clip(np.stack([l1, l2, 1 - l1 - l2], -1), 0, 1); L /= L.sum(1, keepdims=True)
     pts = (V[f] * L[..., None]).sum(1); m = (M[inv[f]] * L[..., None]).sum(1)
     detail = (details[inv[f]] * L).sum(1)
+    diffuse = (intrinsic[inv[f]] * L[...,None]).sum(1)
     img = np.zeros((TEX, TEX, 3)); have = np.zeros((TEX, TEX), bool)
     for start in range(0, len(pts), 100000):
         chunk = slice(start, start+100000)
         colour = paint_wings(pts[chunk], paint(m[chunk], pts[chunk]))
-        value = detail[chunk] * smooth(-.59, -.35, pts[chunk, 2])
+        x, y, z = pts[chunk].T
+        albedo = diffuse[chunk]
+        # Preserve the baked feather contour around the pale tips.
+        # Fit continuous shades of grey on the breast and the mantle.
+        coverage = (smooth(.17,.58,z)*smooth(.36,.22,y)*.91 +
+                    smooth(.37,.12,z)*smooth(-.59,-.35,z)*smooth(-.33,-.14,y)*.27)
+        coverage *= smooth(12,35,albedo.mean(1))
+        colour += coverage[:,None] * np.clip(albedo-colour, -61, 58)
+        value = detail[chunk] * smooth(-.59, -.35, z) * .72
         img[ty[chunk], tx[chunk]] = colour + value[:, None]
     have[ty, tx] = True
     ii = ndi.distance_transform_edt(~have, return_distances=False, return_indices=True)

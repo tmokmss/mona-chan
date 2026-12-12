@@ -49,9 +49,9 @@ HEAD = [
     (.374, .247, 1.015, .419),
     (.449, .216, 1.011, .415),
     (.524, .210, .994, .451),
-    (.595, .183, .946, .506),
-    (.647, .117, .860, .606),
-    (.676, .041, .784, .690),
+    (.586, .186, .951, .511),
+    (.625, .135, .873, .592),
+    (.645, .051, .795, .664),
 ]
 
 # Folded wings in cross-section. The curved shell wraps from the mantle
@@ -145,6 +145,19 @@ def sculpt(me):
     notch = .031*np.exp(-(x/.022)**2) + .032*(x/.096)**4
     z += tip*notch
     y += tip*notch*.88
+    # Fit the lower belly and flanks to the front and rear outlines.
+    # Vary the depth of the adjustment so the throat and rump keep their
+    # volume. Lift the mantle slightly before it tucks under the wings.
+    x, y, z = points.T
+    belly = smooth(-.13, -.53, y) * smooth(-.71, -.36, z)
+    flank = smooth(.18, -.45, y) * smooth(-.60, -.18, z)
+    breast = smooth(.32, .95, z) * smooth(.38, -.13, y)
+    trunk = smooth(.48, .21, y) * smooth(-.85, -.47, z)
+    mantle = smooth(-.22, .34, y) * smooth(.52, -.08, z) * smooth(-.81, -.26, z)
+    tail = smooth(-.53, -1.08, z)
+    x *= 1 - .081*flank - .017*trunk
+    y += .029*belly + .017*mantle + .051*tail
+    z += .009*breast + .014*tail
     vertices.foreach_set('co', points.ravel())
     me.update()
 
