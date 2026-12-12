@@ -1,73 +1,109 @@
-"""Asks a vision-language model (Codex CLI) how closely the model's face matches the owner's photos of the real bird, view by view.
-The photos are the owner's private ones in ref/ (not in the repo); only the head is cropped out of each (CROPS). The model's head is rendered
-up close from the same directions in the page's lighting, and each view is sent as one image: the photo crops on the left, the render on the right.
-Writes out/face-<view>.png and out/face.json: per view a likeness score 0-100, gross (the face would look off-putting to a person) and issues;
-score is the mean over the views.
+"""Scores how closely the model's face matches the face reference in target/ (face-front, face-left, face-right: the head drawn from the owner's photos).
+Renders the head up close from the same three axis views (far camera, narrow field, perch hidden, lit evenly from the viewer like score.py). Only the head counts: the neck and body
+below the line from the throat to the nape (NECK, drawn on each reference) are left out, as the reference draws them as it likes. The render is lined up with the reference: the scale, rotation
+and shift that make the head silhouettes without the beak overlap best (intersection over union).
+The beak (the largest red-pink patch) is left out of the alignment, so a beak that is too long, too thin or set too high loses points instead of moving the head.
+  head    = intersection over union of the head silhouettes without the beak
+  beak    = intersection over union of the beaks
+  pattern, colour = as in score.py, over the overlap
+score per view = 30 head + 30 beak + 20 pattern + 20 colour (0-100); the total is the mean over the views.
+Writes out/face.json and out/face-<view>.png (reference | model | silhouettes: white both, red reference only, blue model only, beaks in pink | colour difference).
 usage: python3 face.py [--html ../../index.html] [--out out]"""
-import asyncio, argparse, io, json, subprocess
+import asyncio, argparse, json, math
 from pathlib import Path
-from PIL import Image
+import numpy as np
+from scipy import ndimage as ndi
+from scipy.signal import fftconvolve
+from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
 import score
 
 HERE = Path(__file__).resolve().parent
-REF = HERE.parents[1] / "ref"
-# view: camera direction from the head (x = bird's left, y = up, z = forward) and head crops (file in ref/, box) seen from about that direction
-CROPS = {
-    "front": ((0, 0.05, 1), [("video-30.png", (375, 625, 545, 795)), ("mona-front2.png", (95, 55, 305, 265))]),
-    "right": ((-1, 0.08, 0.05), [("right-side.png", (440, 60, 680, 300))]),
-    "right-front": ((-0.7, 0.1, 0.7), [("video-9.png", (375, 655, 595, 875))]),
-    "left-front": ((0.7, 0.35, 0.6), [("mona-keyboard.png", (130, 460, 410, 740))]),
-}
-PROMPT = """The attached image shows the head of a real pet Java sparrow (photos on the left; if there are two, both show the same bird from about the same direction)
-and a 3D model of the same bird rendered from about the same direction (the rightmost picture). The photos may be blurry or slightly distorted by the lens; the bird's pose may differ a little.
-Judge how closely the model's face matches this real bird, as someone who knows her would: the shape and size of the beak (length, depth at the base, curve of the top edge,
-the lower mandible, how it joins the face), the eyes (size, how far they sit in the head, the eye ring), the head shape, and the face pattern (black cap, white cheek and its edges).
-100 = indistinguishable in shape and proportions; 80 = clearly her with small differences; 60 = a Java sparrow but not quite her; 40 = noticeably wrong features; 20 = a different-looking or deformed face.
-Set gross to true if the model's face would look creepy or off-putting to a typical person. List the differences that matter most, most important first, in Japanese, each naming the feature and how it should change."""
-SCHEMA = {"type": "object", "additionalProperties": False, "required": ["score", "gross", "issues"],
-          "properties": {"score": {"type": "integer"}, "gross": {"type": "boolean"}, "issues": {"type": "array", "items": {"type": "string"}}}}
+VIEWS = ("front", "left", "right")
+# the neck and body in each reference (x, y as fractions of the frame), below the line from the throat along the bottom of the cheek to the nape: left out of every comparison
+NECK = {"front": [(0, 0.51), (1, 0.51), (1, 1), (0, 1)],
+        "left": [(0, 0.46), (0.28, 0.48), (0.35, 0.53), (0.52, 0.53), (0.64, 0.46), (0.73, 0.34), (1, 0.34), (1, 1), (0, 1)],
+        "right": [(1, 0.42), (0.66, 0.42), (0.55, 0.47), (0.40, 0.47), (0.28, 0.40), (0.22, 0.28), (0, 0.28), (0, 1), (1, 1)]}
+S = 480
 
-async def renders(html):
+async def render(html, out):
     async with async_playwright() as pw:
         b = await pw.chromium.launch(args=score.GL_ARGS)
-        pg = await b.new_page(viewport={"width": 600, "height": 600}); errs = []
-        pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.route("http://mona.local/index.html", lambda r: r.fulfill(body=html, content_type="text/html"))
-        await pg.route("http://mona.local/model/*", lambda r: r.fulfill(path=str(HERE.parents[1] / "model" / r.request.url.rsplit("/", 1)[1])))
-        await pg.goto("http://mona.local/index.html")
-        await pg.wait_for_function("()=>getComputedStyle(document.getElementById('msg')).display==='none'", timeout=60000)
-        await pg.uncheck("#idle"); await pg.wait_for_timeout(1500)
-        await pg.evaluate("()=>{ document.getElementById('hint').style.display='none'; window.__scene.children.forEach(o=>{ if(o.geometry&&o.geometry.type==='CylinderGeometry') o.visible=false; }); }")
-        ims = {}
-        for name, (d, _) in CROPS.items():
-            await pg.evaluate("""(d)=>{const T=window.__THREE, box=new T.Box3().setFromObject(window.__fn.headG), c=box.getCenter(new T.Vector3()), r=box.getSize(new T.Vector3()).length()/2;
-                const cam=window.__cam, v=new T.Vector3(...d).normalize(); window.__ctl.minDistance=0; cam.fov=30; cam.updateProjectionMatrix(); cam.up.set(0,1,0);
-                cam.position.copy(c).addScaledVector(v, r*1.15/Math.tan(15*Math.PI/180)/1.6); window.__ctl.target.copy(c); cam.lookAt(c); window.__ctl.update();}""", list(d))
-            await pg.wait_for_timeout(500)
-            ims[name] = Image.open(io.BytesIO(await pg.locator("#stage").screenshot())).convert("RGB")
+        pg = await score.open_page(b, html)
+        for name in VIEWS:
+            await score.set_view(pg, name)
+            await pg.evaluate("""()=>{const T=window.__THREE, c=window.__cam, box=new T.Box3().setFromObject(window.__fn.headG), t=box.getCenter(new T.Vector3()), r=box.getSize(new T.Vector3()).length()/2;
+                const d=c.position.clone().sub(window.__ctl.target).normalize(); c.fov=2*Math.atan(1.2*r/80)*180/Math.PI; c.updateProjectionMatrix();
+                c.position.copy(t).addScaledVector(d,80); window.__ctl.target.copy(t); c.lookAt(t); window.__ctl.update();}""")
+            await pg.wait_for_timeout(1200)
+            (out / f"face-model-{name}.png").write_bytes(await score.shoot(pg))
         await b.close()
-    if errs: raise SystemExit("page errors: " + "; ".join(errs))
-    return ims
+    if pg.errs: raise SystemExit("page errors: " + "; ".join(pg.errs))
 
-def sheet(name, render, S=480):
-    photos = [Image.open(REF / f).convert("RGB").crop(box).resize((S, S), Image.LANCZOS) for f, box in CROPS[name][1]]
-    tiles = photos + [render.resize((S, S), Image.LANCZOS)]
-    m = Image.new("RGB", (S * len(tiles), S), "white"); [m.paste(t, (i * S, 0)) for i, t in enumerate(tiles)]
-    return m
+def beak_mask(rgb, m):
+    lab_, n = ndi.label((score.classes(score.lab(rgb)) == 4) & m)
+    if n == 0: return np.zeros_like(m)
+    return ndi.binary_fill_holes(ndi.binary_closing(lab_ == np.argmax(ndi.sum(m, lab_, range(1, n + 1))) + 1, iterations=2))
+
+def warp(img, s, th, C, cval):
+    """img scaled by s and turned by th about its centre, on a C x C canvas centred on it."""
+    h, w = img.shape[:2]; c, sn = math.cos(th), math.sin(th)
+    M = np.array([[c, sn], [-sn, c]]) / s; off = np.array([h / 2, w / 2]) - M @ np.array([C / 2, C / 2])
+    f = lambda a: ndi.affine_transform(a.astype(float), M, off, output_shape=(C, C), order=1, cval=cval)
+    return f(img) if img.ndim == 2 else np.stack([f(img[..., k]) for k in range(3)], -1)
+
+def best_shift(G, W, Mc):
+    """The placement of the frame on the canvas Mc that maximises the intersection over union of G and Mc inside the window W."""
+    inter = fftconvolve(Mc, G[::-1, ::-1], mode="valid"); mw = fftconvolve(Mc, W[::-1, ::-1], mode="valid")
+    iou = inter / np.maximum(G.sum() + mw - inter, 1); i = np.unravel_index(np.argmax(iou), iou.shape)
+    return float(iou[i]), i
+
+def search(G, W, head, f, grid):
+    g, w = G[::f, ::f], W[::f, ::f]; best = None
+    for s, th in grid:
+        iou, sh = best_shift(g, w, (warp(head, s / f, th, 2 * g.shape[0], 0) > 0.5).astype(float))
+        if best is None or iou > best[0]: best = (iou, s, th, sh)
+    return best
+
+def align(G, W, head):
+    """Scale, rotation and shift that line the model's head up with the reference: a coarse search at a quarter of the resolution, then a fine one."""
+    _, s0, t0, _ = search(G, W, head, 4, [(0.3 * 1.04 ** i, math.radians(j)) for i in range(46) for j in range(-15, 16, 3)])
+    return search(G, W, head, 1, [(s0 * 1.01 ** i, t0 + math.radians(j)) for i in range(-4, 5) for j in range(-2, 3)])
+
+def compare(out):
+    report = {"views": {}}; r = round(S * 0.012); sig = S * 0.003
+    for name in VIEWS:
+        g = np.asarray(Image.open(HERE / "target" / f"face-{name}.png").convert("RGB").resize((S, S), Image.LANCZOS)).astype(float)
+        gm = score.ref_mask(g); gb = beak_mask(g, gm)
+        w = Image.new("L", (S, S), 0); ImageDraw.Draw(w).rectangle((S * 0.02, S * 0.02, S * 0.98, S * 0.98), fill=1); ImageDraw.Draw(w).polygon([(x * S, y * S) for x, y in NECK[name]], fill=0)
+        W = np.asarray(w, float); Wb = W > 0
+        m = np.asarray(Image.open(out / f"face-model-{name}.png").convert("RGBA")).astype(float); a = m[..., 3:] / 255
+        mrgb = m[..., :3] * a + 255 * (1 - a); mm = m[..., 3] > 128; mb = beak_mask(mrgb, mm)
+        _, s, th, (dy, dx) = align((gm & ~gb).astype(float) * W, W, (mm & ~mb).astype(float))
+        cut = lambda x: x[dy:dy + S, dx:dx + S]
+        ar = cut(warp(mrgb, s, th, 2 * S, 255)); am = cut(warp(mm.astype(float), s, th, 2 * S, 0)) > 0.5; ab = cut(warp(mb.astype(float), s, th, 2 * S, 0)) > 0.5
+        head = (gm & ~gb & am & ~ab & Wb).sum() / max(1, ((gm & ~gb | am & ~ab) & Wb).sum())
+        beak = (gb & ab).sum() / max(1, (gb | ab).sum())
+        gl = score.lab(np.stack([ndi.gaussian_filter(g[..., c], sig) for c in range(3)], -1)); ml = score.lab(np.stack([ndi.gaussian_filter(ar[..., c], sig) for c in range(3)], -1))
+        core = ndi.binary_erosion(gm & am & Wb, iterations=r); dist = lambda p, q: np.linalg.norm(p - q, axis=-1)
+        sd = lambda L: np.sqrt(np.maximum(0, ndi.uniform_filter(L[..., 0] ** 2, 2 * r + 1) - ndi.uniform_filter(L[..., 0], 2 * r + 1) ** 2))
+        de = (score.near(gl, ml, r, dist) + score.near(ml, gl, r, dist)) / 2 + np.abs(sd(gl) - sd(ml)); dE = float(de[core].mean()) if core.any() else 100.0
+        gc, mc = score.classes(gl), score.classes(ml); miss = lambda p, q: (p != q).astype(float)
+        agree = float(1 - ((score.near(gc, mc, r, miss) + score.near(mc, gc, r, miss)) / 2)[core].mean()) if core.any() else 0.0
+        sc = 30 * head + 30 * beak + 20 * agree + 20 * max(0.0, 1 - dE / 30)
+        report["views"][name] = {"score": round(float(sc), 1), "head_iou": round(float(head), 3), "beak_iou": round(float(beak), 3), "pattern_agree": round(agree, 3),
+                                 "colour_dE": round(dE, 1), "beak_area_ratio": round(float(ab.sum() / max(1, gb.sum())), 2)}
+        sil = np.zeros((S, S, 3), np.uint8); sil[gm & am] = 255; sil[gm & ~am] = [220, 40, 40]; sil[am & ~gm] = [40, 90, 230]
+        sil[gb & ab] = [250, 170, 190]; sil[gb & ~ab] = [200, 0, 90]; sil[ab & ~gb] = [120, 60, 220]; sil[~Wb] //= 3
+        heat = np.zeros((S, S, 3), np.uint8); hh = np.clip(de / 40, 0, 1); heat[..., 0] = (hh * 255 * core).astype(np.uint8); heat[..., 1] = ((1 - hh) * 160 * core).astype(np.uint8)
+        Image.fromarray(np.hstack([g.astype(np.uint8), np.clip(ar, 0, 255).astype(np.uint8), sil, heat])).save(out / f"face-{name}.png")
+    report["total"] = round(float(np.mean([v["score"] for v in report["views"].values()])), 1)
+    (out / "face.json").write_text(json.dumps(report, indent=1))
+    print(f"face {report['total']}")
+    for n, v in report["views"].items(): print(f"  {n:6s} {v['score']:5.1f}  head {v['head_iou']:.3f}  beak {v['beak_iou']:.3f} (area x{v['beak_area_ratio']})  pattern {v['pattern_agree']:.3f}  dE {v['colour_dE']:.1f}")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--html", default=str(HERE.parents[1] / "index.html")); ap.add_argument("--out", default=str(HERE / "out")); a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     html = score.prep(Path(a.html).read_text(encoding="utf-8")).replace("window.__fn={", "window.__THREE=THREE;window.__fn={headG,bird,", 1)
-    ims = asyncio.run(renders(html)); (out / "face-schema.json").write_text(json.dumps(SCHEMA)); res = {"views": {}}
-    for name, im in ims.items():
-        p = out / f"face-{name}.png"; sheet(name, im).save(p)
-        subprocess.run(["codex", "exec", "-s", "read-only", "--skip-git-repo-check", "--output-schema", str(out / "face-schema.json"),
-                        "-o", str(out / f"face-{name}.txt"), "-i", str(p), "-"], input=PROMPT, text=True, check=True, capture_output=True, cwd=out)
-        res["views"][name] = json.loads((out / f"face-{name}.txt").read_text())
-    res["score"] = round(sum(v["score"] for v in res["views"].values()) / len(res["views"]), 1)
-    res["gross"] = any(v["gross"] for v in res["views"].values())
-    (out / "face.json").write_text(json.dumps(res, ensure_ascii=False, indent=1))
-    print(f"face {res['score']}  gross {res['gross']}")
-    for n, v in res["views"].items(): print(f"  {n:12s} {v['score']:3d}  " + (v["issues"][0] if v["issues"] else ""))
+    asyncio.run(render(html, out)); compare(out)
