@@ -304,8 +304,9 @@ function facePaint(p,c){
   // The cheeks wrap around the sides, leaving the throat between them.
   const az=Math.atan2(ax,z-.74), centre=.370+.039*ss(.76,1.93,az)+.042*ss(1.46,2.38,az)+.006*Math.sin(4*az+6*x);
   const tufts=vnoise(az*8+3*x,y*58)-.5;
-  const cheek=Math.hypot((az-1.235)/(.86+.31*ss(1.55,2.31,az)),(y-centre)/(.087+.020*ss(1.53,.76,az)));
-  const feathers=(1-ss(.78,1.14,cheek+noise*.038+tufts*.122))
+  const cheek=Math.hypot((az-1.235)/(.86+.30*ss(1.55,2.31,az)),(y-centre)/(.087+.020*ss(1.53,.76,az)));
+  const cheekEdge=cheek+noise*.038+tufts*.122;
+  const feathers=(1-ss(.78,1.14,cheekEdge))
     *(1-.68*ss(.14,.075,ax)*ss(.382,.295,y)*ss(.87,1,z));
   const top=EY-.070+.040*ss(.92,.61,z)+noise*.024;
   const nape=.461+.33*ax+.051*noise;
@@ -315,6 +316,10 @@ function facePaint(p,c){
   const bib=ss(.207,.31,y)*ss(.66,.91,z);
   const face=BREAST.clone().lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
     .lerp(FACE_K,cap*(1-.57*chin)).lerp(FACE_W,feathers);
+  // Dark short feathers trace the lower edge of the white cheek.
+  const cheekHem=ss(.87,1.04,cheekEdge)*ss(1.32,1.09,cheekEdge)
+    *ss(centre+.018,centre-.044,y)*ss(.54,.89,az)*ss(2.64,2.26,az);
+  face.lerp(FACE_K,.22*cheekHem);
   // One broad pale tuft on the cap, with smaller flecks on the opposite brow.
   const fleck=vnoise(96*x+1.5*a,a*12)+.34*vnoise(171*x+3*a,a*34);
   const streak=(u,b)=>1-ss(b*.43,b,Math.abs(x-u)+.042*noise);
