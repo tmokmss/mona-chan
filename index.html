@@ -500,7 +500,7 @@ addShells(skinGeo,body,[16,16]);
   ];
   const rings=96, arch=40, jaw=26, seam=8, half=arch+seam+jaw, stride=2*half;
   const pos=[], colors=[], index=[];
-  const coral=col('#d74952'), jawPink=col('#d28b84'), horn=col('#f3d0bd');
+  const coral=col('#e1525b'), jawPink=col('#cf7871'), horn=col('#f5baa8'), ivory=col('#ffe2cc');
   const nostril=col('#ac625e');
   for(let i=0;i<=rings;i++){
     const u=i/rings*(sections.length-1), k=Math.min(sections.length-2,Math.floor(u)), t=u-k;
@@ -514,8 +514,8 @@ addShells(skinGeo,body,[16,16]);
     // Round the surfaces into that edge without a projecting lip.
     const edgeWidth=(upperWidth+.967*lowerWidth)/2;
     const seamDepth=Math.min(.0075,(top-line)*.22);
-    const frontHorn=.76*ss(.41,1,s);
-    const edgeHorn=.39*ss(-.17,.25,s);
+    const frontHorn=.66*ss(.39,1,s);
+    const edgeHorn=.31*ss(-.17,.27,s);
     const baseJaw=jawPink.clone().lerp(coral,.10*ss(.68,-.04,s));
     const jawHorn=.68*ss(.29,1.03,s);
     const upperEdge=coral.clone().lerp(horn,Math.min(.96,frontHorn+edgeHorn));
@@ -531,17 +531,18 @@ addShells(skinGeo,body,[16,16]);
         y=line+seamDepth+(top-line-seamDepth)*h**1.24;
         // The lighter horn follows the slope just above the cutting edge.
         const flank=1-ss(.05,.70,h);
-        const pale=frontHorn+edgeHorn*flank+.17*h**8*ss(.19,.88,s);
+        const pale=frontHorn+edgeHorn*flank;
+        const ridge=.48*h**8*ss(.17,.84,s)+.24*ss(.84,1,s);
         const r=Math.hypot((s-.011)/.045,(a-.93+.74*(s-.011))/.056);
         const pit=ss(1.0,.17,r), rim=Math.exp(-(((r-1)/.42)**2));
         x+=.0014*rim-.005*pit;
         y+=.0007*rim-.002*pit;
-        c=coral.clone().lerp(horn,Math.min(.96,pale)).lerp(nostril,.84*pit);
+        c=coral.clone().lerp(horn,Math.min(.96,pale)).lerp(ivory,ridge).lerp(nostril,.84*pit);
       } else if(v<arch+seam){
         const f=(v-arch)/seam;
-        x=edgeWidth;
+        x=edgeWidth-.00115*Math.sin(f*Math.PI);
         y=line+seamDepth*(1-2*f);
-        c=upperEdge.clone().lerp(lowerEdge,f).multiplyScalar(1-.034*Math.sin(f*Math.PI));
+        c=upperEdge.clone().lerp(lowerEdge,f).multiplyScalar(1-.082*Math.sin(f*Math.PI));
       } else {
         const f=(v-arch-seam)/jaw, a=f*Math.PI/2;
         // The chin is broad behind the tip. It flattens across the
