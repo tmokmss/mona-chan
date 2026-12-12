@@ -39,7 +39,7 @@ TORSO = [
 ]
 
 # Horizontal rings of the skull and neck. The widest point is below the
-# eyes. Leave a short throat under the cheeks and a round crown above.
+# eyes. Keep a short throat and a low crown that rounds into the nape.
 # y, half width, forehead, nape
 HEAD = [
     (.111, .113, .810, .505),
@@ -49,9 +49,9 @@ HEAD = [
     (.374, .247, 1.015, .419),
     (.449, .216, 1.011, .415),
     (.524, .210, .994, .451),
-    (.595, .183, .946, .506),
-    (.649, .128, .865, .596),
-    (.677, .048, .785, .679),
+    (.574, .180, .946, .506),
+    (.620, .127, .870, .585),
+    (.635, .048, .779, .671),
 ]
 
 # Folded wings in cross-section. The curved shell wraps from the mantle
