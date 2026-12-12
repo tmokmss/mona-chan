@@ -1,5 +1,5 @@
 """Scores how closely the model's face matches the face reference in target/ (face-front, face-left, face-right: the head drawn from the owner's photos).
-Renders the head up close from the same three axis views (far camera, narrow field, perch hidden, lit evenly from the viewer like score.py). Only the head counts: the neck and body
+Renders the head up close from the same three views (front seen from 30° below, as the front reference shows the lower bill; left and right on their axes; far camera, narrow field, perch hidden, lit evenly from the viewer like score.py). Only the head counts: the neck and body
 below the line from the throat to the nape (NECK, drawn on each reference) are left out, as the reference draws them as it likes. The render is lined up with the reference: the scale, rotation
 and shift that make the head silhouettes without the beak overlap best (intersection over union).
 The beak (the largest red-pink patch) is left out of the alignment, so a beak that is too long, too thin or set too high loses points instead of moving the head.
@@ -21,8 +21,10 @@ import score
 
 HERE = Path(__file__).resolve().parent
 VIEWS = ("front", "left", "right")
+# how far below the beak's level each view looks from (degrees)
+BELOW = {"front": 30, "left": 0, "right": 0}
 # the neck and body in each reference (x, y as fractions of the frame), below the line from the throat along the bottom of the cheek to the nape: left out of every comparison
-NECK = {"front": [(0, 0.46), (1, 0.46), (1, 1), (0, 1)],
+NECK = {"front": [(0, 0.58), (1, 0.58), (1, 1), (0, 1)],
         "left": [(0, 0.46), (0.28, 0.48), (0.35, 0.53), (0.52, 0.53), (0.64, 0.46), (0.73, 0.34), (1, 0.34), (1, 1), (0, 1)],
         "right": [(1, 0.42), (0.66, 0.42), (0.55, 0.47), (0.40, 0.47), (0.28, 0.40), (0.22, 0.28), (0, 0.28), (0, 1), (1, 1)]}
 S = 480
@@ -33,9 +35,9 @@ async def render(html, out):
         pg = await score.open_page(b, html)
         for name in VIEWS:
             await score.set_view(pg, name)
-            await pg.evaluate("""()=>{const T=window.__THREE, c=window.__cam, box=new T.Box3().setFromObject(window.__fn.headG), t=box.getCenter(new T.Vector3()), r=box.getSize(new T.Vector3()).length()/2;
-                const d=c.position.clone().sub(window.__ctl.target).normalize(); c.fov=2*Math.atan(1.2*r/80)*180/Math.PI; c.updateProjectionMatrix();
-                c.position.copy(t).addScaledVector(d,80); window.__ctl.target.copy(t); c.lookAt(t); window.__ctl.update();}""")
+            await pg.evaluate("""(below)=>{const T=window.__THREE, c=window.__cam, box=new T.Box3().setFromObject(window.__fn.headG), t=box.getCenter(new T.Vector3()), r=box.getSize(new T.Vector3()).length()/2;
+                const d=c.position.clone().sub(window.__ctl.target).normalize(), a=below*Math.PI/180; d.multiplyScalar(Math.cos(a)).addScaledVector(c.up,-Math.sin(a)).normalize(); c.fov=2*Math.atan(1.2*r/80)*180/Math.PI; c.updateProjectionMatrix();
+                c.position.copy(t).addScaledVector(d,80); window.__ctl.target.copy(t); c.lookAt(t); window.__ctl.update();}""", BELOW[name])
             await pg.wait_for_timeout(1200)
             (out / f"face-model-{name}.png").write_bytes(await score.shoot(pg))
         await b.close()
