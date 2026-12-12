@@ -6,3 +6,5 @@ tools/blender/body.glb
 tools/blender/raw.npy
 tools/blender/tex.png
 tools/blender/profiles.png
+tools/blender/body.json
+tools/blender/profiles.json
