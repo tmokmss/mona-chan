@@ -488,15 +488,15 @@ addShells(skinGeo,body,[16,16]);
   const {base,tip,height}=META.beak;
   const sections=[
     // forward fraction, ridge, cutting edge, lower ridge, upper and lower half-widths
-    [-.54, .44,-.020,-.424,.414,.484],
-    [-.29, .448,-.024,-.413,.435,.499],
-    [-.04, .421,-.036,-.416,.422,.456],
-    [ .19, .351,-.067,-.388,.370,.389],
-    [ .42, .186,-.124,-.347,.279,.260],
-    [ .65, .001,-.193,-.330,.173,.151],
-    [ .84,-.159,-.275,-.341,.082,.067],
-    [ .96,-.296,-.337,-.354,.021,.016],
-    [1.00,-.361,-.361,-.361,0,0]
+    [-.540, .440,-.083,-.653, .414, .523],
+    [-.290, .448,-.108,-.655, .435, .550],
+    [-.040, .421,-.124,-.630, .422, .495],
+    [ .190, .349,-.152,-.594, .370, .413],
+    [ .420, .176,-.221,-.568, .279, .277],
+    [ .650,-.032,-.313,-.548, .173, .162],
+    [ .840,-.247,-.405,-.520, .082, .073],
+    [ .960,-.405,-.467,-.502, .021, .018],
+    [ 1.000,-.492,-.492,-.492, 0, 0]
   ];
   const rings=96, arch=40, jaw=26, seam=8, half=arch+seam+jaw, stride=2*half;
   const pos=[], colors=[], index=[];
@@ -509,7 +509,7 @@ addShells(skinGeo,body,[16,16]);
       const e=(sections[Math.min(sections.length-1,k+2)][j]-q)/2;
       return q+(d+(3*(next-q)-2*d-e+(2*(q-next)+d+e)*t)*t)*t;
     });
-    const z=base[1]+s*(tip[1]-base[1])*1.154;
+    const z=base[1]-.015+s*(tip[1]-base[1])*1.088;
     // Both mandibles meet at the same width along the cutting edge.
     // Round the surfaces into that edge without a projecting lip.
     const edgeWidth=(upperWidth+.967*lowerWidth)/2;
@@ -556,8 +556,8 @@ addShells(skinGeo,body,[16,16]);
       const recess=.075*lower*ss(.39,-.37,s)*ss(.07,-.33,y);
       const atTip=ss(.44,1,s);
       const roofDrop=.061*ss(0,.48,y);
-      const tipLift=.070*ss(.25,1,s);
-      const billY=base[0]+height*(y-roofDrop+tipLift)-.012+.012*atTip;
+      const tipLift=.023*ss(.25,1,s);
+      const billY=base[0]+height*(y-roofDrop+tipLift)-.041+.012*atTip;
       pos.push((j>half?-1:1)*height*x,billY,z-recess-.009*atTip);
       c.multiplyScalar((1-.23*ss(.071,-.39,s))*(.989+.026*vnoise(s*10,v*.46)));
       colors.push(c.r,c.g,c.b);

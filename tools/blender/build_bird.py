@@ -158,6 +158,11 @@ def sculpt(me):
     x *= 1 - .081*flank - .017*trunk
     y += .029*belly + .017*mantle + .051*tail
     z += .009*breast + .014*tail
+    # Leave room for the low, rounded heel of the lower bill.
+    # Fade the recess into the throat before it reaches the cheek.
+    jaw_seat = (smooth(.80, .96, z) * smooth(.135, .245, y) *
+                smooth(.425, .315, y) * smooth(.225, .095, abs(x)))
+    z -= .049*jaw_seat
     vertices.foreach_set('co', points.ravel())
     me.update()
 
