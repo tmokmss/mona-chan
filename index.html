@@ -371,11 +371,11 @@ function wingPaint(p,n,c){
   // The pale feather on the right wing follows its neighbours
   // towards the rump, tapering at both ends.
   if(x<0&&z<.106&&z>-.45&&d>.104){
-    const t=(z+0.142)/0.183;
-    const delta=arc-0.246-0.663*(z+.19)+.014*(vnoise(arc*88,z*39)-.5);
-    const patch=ss(1.27,.39,t*t+(delta/0.049)**2);
+    const t=(z+.164)/.18;
+    const delta=arc-.246-.663*(z+.19)+.01*(vnoise(arc*88,z*39)-.5);
+    const patch=ss(1.21,.345,t*t+(delta/.052)**2);
     const vein=band(delta+.014,.006);
-    c.lerp(BREAST,.88*ss(.246,.59,c.r)).lerp(BELLY,(.93-.138*vein)*patch);
+    c.lerp(BREAST,.88*ss(.246,.59,c.r)).lerp(BELLY,(.955-.132*vein)*patch);
   }
   const vanes=Math.cos(2*Math.PI*fan);
   const accents=.059*vanes-.115*band(d-.055,.019);
@@ -384,7 +384,7 @@ function wingPaint(p,n,c){
   c.lerp(BREAST,.085*margin*shoulder);
   c.multiplyScalar(1+shoulder*(margin*(-.113+accents)-.259*band(fold,.041)+.122*band(fold+.066,.052)));
   const flight=side*ss(.25,-.075,z)*ss(-.58,-.47,z)*ss(.4,.81,Math.abs(n.x));
-  const tip=band(d+.008,.024);
+  const tip=band(d+.008,.018);
   c.lerp(BELLY,.25*flight*tip);
   c.multiplyScalar(1+flight*(-.19*band(d+.045,.017)-.29*band(d-.03,.013)));
 }
@@ -733,7 +733,7 @@ float cover=featherEnd(margin,z+.398-2.69*curve+grainEdge,.151);
 float seam=1.-smoothstep(.0005,.008+aa,abs(fract(vanePhase)-.5)*.11);
 float edge=1.-smoothstep(.002,.014+aa,abs(d-.043-.054*(z+.27)));
 float trim=smoothstep(-.64,-.48,z)*(1.-smoothstep(-.17,.155,z))*smoothstep(.053,.14,x);
-pigment=mix(pigment,vec3(.76,.69,.60),.39*trim*edge);
+pigment=mix(pigment,vec3(.76,.69,.60),.185*trim*edge);
 float fan=smoothstep(-.014,.034,d)*(1.-smoothstep(-.31,-.043,z))
   *(1.-smoothstep(.31,.54,arc));
 // Keep the white wing patch visible through the layered grey vanes.
@@ -783,7 +783,7 @@ pigment=mix(pigment,vec3(.78,.73,.67),.215*underwing);
 // Pale trailing edge below the last dark vane.
 float quillEdge=d-.039-.037*(z+.22)+.009*ridge;
 float pencil=1.-smoothstep(.001,.01+aa,abs(quillEdge));
-pigment=mix(pigment,vec3(.81,.748,.68),.16*trim*pencil);
+pigment=mix(pigment,vec3(.81,.748,.68),.09*trim*pencil);
 // The back edge of each vane catches light just above the narrow
 // shadow it casts on the next. Fade each line out under the mantle.
 float exposed=smoothstep(-.614,-.43,z)*(1.-smoothstep(-.15,.24,z))
@@ -792,14 +792,17 @@ float vaneLip=1.-smoothstep(.0,.009+aa,abs(fract(vanePhase+.077)-.5)*.10);
 pigment*=1.+exposed*.423*(.161*vaneLip-.24*seam+.045*vane+.37*ridge);
 float backEdge=1.-smoothstep(.002,.021+aa,abs(margin+.01));
 pigment*=1.-backEdge*smoothstep(-.61,-.409,z)*(1.-smoothstep(-.35,-.07,z))*.36;
-// Narrow cream shafts below the folded grey flights.
-float primaries=smoothstep(.09,.18,x)*smoothstep(-.595,-.44,z)*(1.-smoothstep(-.205,.134,z));
-float feather=d-.037*(z+.25)+.002*ridge;
-float edgeLine=cos(301.*feather);
-float strip=1.-smoothstep(.008,.035+aa,abs(feather+.007));
-pigment=mix(pigment,vec3(.835,.788,.72)*(1.+.194*edgeLine+.15*ridge),primaries*strip*.59*(1.-blade*fan));
-float shadowLine=1.-smoothstep(.003,.024+aa,abs(feather+.042));
-pigment*=1.-primaries*.33*shadowLine;
+// The dark flight feathers overlap a narrow fan of ivory tips.
+// Open the gap gradually at the end and taper the shadow towards the tail.
+float primaries=smoothstep(.09,.18,x)*smoothstep(-.61,-.477,z)*(1.-smoothstep(-.205,.134,z));
+float feather=d-.026*(z+.25)+.003*ridge;
+float overlap=smoothstep(-.022,.021,feather)*(1.-smoothstep(.033,.074,feather));
+pigment=mix(pigment,slate*(.96+.085*vane),.728*primaries*overlap);
+float edgeLine=cos(327.*feather+.51*ridge);
+float strip=1.-smoothstep(.005,.017+.012*(1.-smoothstep(-.56,-.222,z))+aa,abs(feather+.017));
+pigment=mix(pigment,vec3(.865,.818,.745)*(1.+.219*edgeLine+.16*ridge),primaries*strip*.725);
+float shadowLine=1.-smoothstep(.003,.024+aa,abs(feather+.043));
+pigment*=1.-primaries*.263*shadowLine;
 // Scattered light at the base of the tail picks out the cream flanks.
 float flankTip=smoothstep(-.62,-.32,z)*(1.-smoothstep(-.18,.06,z))
   *smoothstep(.074,.192,x)*(1.-smoothstep(-.103,-.028,d));
@@ -814,7 +817,7 @@ pigment*=1.+.112*shoulder*smoothstep(.025,.15,d);
 // middle of the dark fan. Stagger the ends with the feather grain.
 float quill=x*(1.-.59*(z+.62));
 float plume=texture2D(uGrain,vec2(quill*4.9,(z+.28*y)*3.2)).g-.5;
-float vent=z+0.742-12.45*x*x+.005*cos(155.*x)+.019*plume;
+float vent=z+.742-12.45*x*x+.006*cos(155.*x)+.023*plume;
 float covert=smoothstep(-.025,.021,vent)*(1.-smoothstep(-.53,-.265,z))
   *(1.-smoothstep(-.465,-.385,y-.42*(z+.68)));
 float pale=1.-smoothstep(.056,.137,x);
@@ -1551,10 +1554,12 @@ const tailDefs=[];
     const hip=ss(-.55,-.10,z)*ss(.83,.41,z);
     const down=ss(-.084,-.524,y)*hip;
     const thigh=Math.exp(-(((Math.abs(x)-.184)/.084)**2+((z-.094)/.154)**2));
-    p.x*=1-0.101*down;
-    p.y+=.029*down-.056*down*thigh;
-    p.y+=0.082*ss(.045,-0.791,z)+0.013*ss(-.41,-.721,z);
-    p.z+=0.028*ss(.01,-.645,z);
+    p.x*=1-.101*down-.026*ss(-.492,-.759,z);
+    p.y+=.041*down-.068*down*thigh;
+    p.y+=.091*ss(.045,-.85,z)+.016*ss(-.41,-.721,z);
+    // Soften the drop from the folded tips to the base of the fan.
+    p.y+=.021*ss(-.493,-.711,z)*ss(-1.087,-.706,z);
+    p.z+=.029*ss(.01,-.645,z);
     return p;
   }
   // Carry surface normals and the feather directions through the bend.
@@ -1584,7 +1589,13 @@ const tailDefs=[];
     posePlumage(f.root,f.n,f.t);
   }
   // The long black feathers stay straight and pivot at the lifted rump.
-  for(const f of tailDefs) perchPose(f.root);
+  for(const f of tailDefs){
+    // Span the bend with straight shafts. Keep each vane rooted.
+    const tip=perchPose(f.root.clone().addScaledVector(f.t,f.L));
+    perchPose(f.root);
+    f.t.copy(tip).sub(f.root).normalize();
+    f.n.addScaledVector(f.t,-f.n.dot(f.t)).normalize();
+  }
 }
 const layers=[
   new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,neck:headG}),
