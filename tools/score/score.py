@@ -2,8 +2,10 @@
 Renders the model from the same six axis views (far camera, narrow field: nearly orthographic, perch hidden, read from the canvas with its alpha),
 scales each render so its silhouette has the reference's area, centres each view, and compares:
   shape   = intersection over union of the silhouettes
-  pattern = share of overlapping pixels in the same colour class (black / dark grey / grey / white / red-pink)
-  colour  = 1 - mean CIELAB difference / 30 over the overlap, both images blurred to ignore feather-scale texture
+  pattern = share of overlapping pixels whose colour class (black / dark grey / grey / white / red-pink) the other image has within a small radius, both ways
+  colour  = 1 - mean CIELAB difference / 30 over the overlap, each pixel against the closest colour of the other image within that radius, both ways,
+            plus the difference in local lightness contrast (how much the colour varies within that radius)
+The radius forgives small misplacements of a pattern without blurring: a blurred or smeared render has in-between colours the reference has nowhere nearby, so it loses points.
 score per view = 40 shape + 30 pattern + 30 colour (0-100); the total is the mean over the views.
 Writes out/score.json and out/<view>.png (reference | model | silhouettes: white both, red reference only, blue model only | colour difference).
 usage: python3 score.py [--html ../../index.html] [--out out]"""
@@ -113,6 +115,15 @@ def scales(rm, mm, S=480):
     k = 0.8 * S / max(np.ptp(np.where(rm)[0]), np.ptp(np.where(rm)[1]))
     return k, k * math.sqrt(rm.sum() / mm.sum())
 
+def near(a, b, r, d):
+    """For each pixel of a, the smallest d(a, b shifted) over the shifts of b within radius r."""
+    bp = np.pad(b, [(r, r), (r, r)] + [(0, 0)] * (b.ndim - 2), mode="edge"); h, w = a.shape[:2]; best = None
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dx * dx + dy * dy > r * r: continue
+            v = d(a, bp[r + dy:r + dy + h, r + dx:r + dx + w]); best = v if best is None else np.minimum(best, v)
+    return best
+
 def compare(out):
     ref, mod = {}, {}
     for name in VIEWS:
@@ -125,11 +136,14 @@ def compare(out):
         kr, km = scales(ref[name][1], mod[name][1], S)
         rr, rm = place(*ref[name], kr, S); mr, mm = place(*mod[name], km, S)
         inter, union = rm & mm, rm | mm; iou = inter.sum() / union.sum()
-        sig = S * 0.012
+        sig, r = S * 0.003, round(S * 0.012)
         rl = lab(np.stack([ndi.gaussian_filter(rr[..., c], sig) for c in range(3)], -1)); ml = lab(np.stack([ndi.gaussian_filter(mr[..., c], sig) for c in range(3)], -1))
-        core = ndi.binary_erosion(inter, iterations=int(sig * 2))
-        de = np.linalg.norm(rl - ml, axis=-1); dE = float(de[core].mean()) if core.any() else 100.0
-        agree = float((classes(rl) == classes(ml))[core].mean()) if core.any() else 0.0
+        core = ndi.binary_erosion(inter, iterations=r)
+        dist = lambda a, b: np.linalg.norm(a - b, axis=-1)
+        sd = lambda L: np.sqrt(np.maximum(0, ndi.uniform_filter(L[..., 0] ** 2, 2 * r + 1) - ndi.uniform_filter(L[..., 0], 2 * r + 1) ** 2))
+        de = (near(rl, ml, r, dist) + near(ml, rl, r, dist)) / 2 + np.abs(sd(rl) - sd(ml)); dE = float(de[core].mean()) if core.any() else 100.0
+        rc, mc = classes(rl), classes(ml); miss = lambda a, b: (a != b).astype(float)
+        agree = float(1 - ((near(rc, mc, r, miss) + near(mc, rc, r, miss)) / 2)[core].mean()) if core.any() else 0.0
         score = 40 * iou + 30 * agree + 30 * max(0.0, 1 - dE / 30)
         report["views"][name] = {"score": round(score, 1), "shape_iou": round(float(iou), 3), "pattern_agree": round(agree, 3), "colour_dE": round(dE, 1)}
         sil = np.full((S, S, 3), 0, np.uint8); sil[inter] = 255; sil[rm & ~mm] = [220, 40, 40]; sil[mm & ~rm] = [40, 90, 230]
