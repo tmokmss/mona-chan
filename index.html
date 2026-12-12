@@ -296,7 +296,7 @@ function breastPaint(p,c){
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.27*ivory*flank);
 }
-const FACE_W=col('#f7f4ef'), FACE_K=col('#28272a'), CHIN=col('#d5cbbd');
+const FACE_W=col('#f7f4ef'), FACE_K=col('#28272a'), CHIN=col('#d5cbbd'), NECK_GREY=col('#737273');
 function facePaint(p,c){
   const {x,y,z}=p, ax=Math.abs(x), w=ss(.39,.52,z)*ss(.115,.18,y);
   if(!w) return c;
@@ -305,7 +305,11 @@ function facePaint(p,c){
   const az=Math.atan2(ax,z-.74), centre=.370+.039*ss(.76,1.93,az)+.042*ss(1.46,2.38,az)+.006*Math.sin(4*az+6*x);
   const tufts=vnoise(az*8+3*x,y*58)-.5;
   const cheek=Math.hypot((az-1.235)/(.86+.30*ss(1.55,2.31,az)),(y-centre)/(.087+.020*ss(1.53,.76,az)));
-  const cheekEdge=cheek+noise*.038+tufts*.122;
+  // The profile patch curves down toward the jaw and rounds
+  // off into the grey neck. Keep the wrap onto the front of the cheek.
+  const sideCheek=Math.hypot((z-.728)/.194,(y-.374-.023*ss(.79,.61,z))/.110);
+  const sideBlend=ss(.945,.801,z)*ss(.090,.199,ax);
+  const cheekEdge=THREE.MathUtils.lerp(cheek,sideCheek,sideBlend)+noise*.038+tufts*.122;
   const feathers=(1-ss(.78,1.14,cheekEdge))
     *(1-.68*ss(.14,.075,ax)*ss(.382,.295,y)*ss(.87,1,z));
   const top=EY-.070+.040*ss(.92,.61,z)+noise*.024;
@@ -314,12 +318,20 @@ function facePaint(p,c){
   const chin=ss(.271,.354,y+noise*.021)*ss(.438,.408,y)*ss(.847,.973,z);
   const chinDown=ss(.156,.038,ax)*ss(.790,.958,z)*ss(.224,.324,y+noise*.012)*ss(.423,.361,y);
   const bib=ss(.207,.31,y)*ss(.66,.91,z);
-  const face=BREAST.clone().lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
+  const neck=ss(.45,.65,z)*ss(.98,.82,z)*ss(.19,.40,y);
+  const face=BREAST.clone().lerp(NECK_GREY,.62*neck).lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
     .lerp(FACE_K,cap*(1-.57*chin)).lerp(FACE_W,feathers);
+  // Short dark loral feathers turn under the front of the eye.
+  const lowerLores=ss(.884,.944,z)*ss(.349,.416,y)*ss(.108,.186,ax)
+    *ss(.488,.454,y)*ss(.990,.961,z);
+  face.lerp(FACE_K,.60*lowerLores*(.58+.42*ss(.24,.76,tufts+.5)));
+  // A warmer shade follows the lower cheek into the throat.
+  const cheekShade=ss(centre+.028,centre-.097,y)*feathers;
+  face.lerp(CHIN,cheekShade*(.13+.16*vnoise(az*14+7*y,47*y-3*az)));
   // Dark short feathers trace the lower edge of the white cheek.
-  const cheekHem=ss(.87,1.04,cheekEdge)*ss(1.32,1.09,cheekEdge)
-    *ss(centre+.018,centre-.044,y)*ss(.54,.89,az)*ss(2.64,2.26,az);
-  face.lerp(FACE_K,.22*cheekHem);
+  const cheekHem=ss(.91,1.035,cheekEdge)*ss(1.25,1.10,cheekEdge)
+    *ss(centre+.035,centre-.042,y)*ss(.54,.89,az);
+  face.lerp(FACE_K,.37*cheekHem);
   // One broad pale tuft on the cap, with smaller flecks on the opposite brow.
   const fleck=vnoise(96*x+1.5*a,a*12)+.34*vnoise(171*x+3*a,a*34);
   const streak=(u,b)=>1-ss(b*.43,b,Math.abs(x-u)+.042*noise);
@@ -328,7 +340,7 @@ function facePaint(p,c){
   const speckles=brow*ss(.51,1.065,fleck)*(x<0?.79:.39);
   const lores=ss(.894,.970,z)*ss(.023,.093,ax)*ss(.188,.101,ax)*ss(.438,.483,y)*ss(.567,.50,y);
   face.lerp(FACE_W,Math.max(tuft*(.73+.26*ss(.24,.75,fleck)),speckles,.55*lores*ss(.72,1.04,fleck)));
-  face.lerp(FACE_W,.55*chinDown);
+  face.lerp(FACE_W,.68*chinDown);
   return c.clone().lerp(face,w);
 }
 
@@ -528,21 +540,22 @@ function section(table,u){
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
   // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
-  // Broaden the upper base and bow the lower keel toward the tip.
+  // Preserve the upper flare and deepen the lower jaw near the cheek.
+  // Taper the outside of the lower jaw steadily from the heel.
   const profile=[
-    [-.145,.082,-.053,-.130,.089,.0926],
-    [-.104,.111,-.048,-.137,.119,.1202],
-    [-.072,.124,-.044,-.144,.137,.1396],
-    [-.038,.124,-.041,-.148,.138,.1434],
-    [.0019,.108,-.038,-.150,.126,.1400],
-    [.041,.081,-.0449,-.149,.103,.1320],
-    [.078,.048,-.0556,-.146,.081,.1160],
-    [.1124,.0124,-.0713,-.140,.063,.0850],
-    [.1476,-.0285,-.088,-.132,.046,.0520],
-    [.1744,-.0685,-.0993,-.124,.030,.0270],
-    [.1955,-.099,-.109,-.119,.014,.01],
-    [.2035,-.1067,-.1121,-.1166,.008,.006],
-    [.2071,-.1107,-.1134,-.115,.004,.0036],
+    [-.145,.082,-.053,-.1324,.089,.0926],
+    [-.104,.111,-.048,-.1441,.119,.1202],
+    [-.072,.124,-.044,-.1594,.137,.1380],
+    [-.038,.124,-.041,-.1679,.138,.1415],
+    [.0019,.108,-.038,-.1691,.126,.1330],
+    [.041,.081,-.0449,-.1641,.103,.1230],
+    [.078,.048,-.0556,-.1556,.081,.1040],
+    [.1124,.0124,-.0713,-.1449,.063,.0790],
+    [.1476,-.0285,-.088,-.1343,.046,.0510],
+    [.1744,-.0685,-.0993,-.1249,.030,.0280],
+    [.1955,-.099,-.109,-.1193,.014,.0100],
+    [.2035,-.1067,-.1121,-.1166,.008,.0060],
+    [.2071,-.1107,-.1134,-.1150,.004,.0036],
     [.208,-.1136,-.1136,-.1136,0,0],
     [.208,-.1136,-.1136,-.1136,0,0],
     [.208,-.1136,-.1136,-.1136,0,0],
@@ -559,11 +572,11 @@ function section(table,u){
     [1.010,-.46,1,.12,0],[.925,-.77,1,0,0],
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
-  const coral=col('#dc4852'), rose=col('#dc8c84'), horn=col('#f3bfa4');
-  const bevel=col('#e8a99b'), crease=col('#c27b75');
+  const coral=col('#dc4852'), rose=col('#dc867e'), horn=col('#f3bfa4');
+  const bevel=col('#e8a99b'), crease=col('#ab5754');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.50,specularIntensity:.29,clearcoat:.049,clearcoatRoughness:.46,
+    vertexColors:true,roughness:.57,specularIntensity:.24,clearcoat:.039,clearcoatRoughness:.56,
     emissive:0x81484a,emissiveIntensity:.27
   });
   // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
@@ -583,32 +596,37 @@ varying vec3 vBillSurface;
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vBillSurface.z;');
   };
   const billGeometry=loft(100,144,(t,u)=>{
-    const [z,top,gape,bottom,wu,wl]=section(profile,t);
+    const [z,top,seam,bottom,wu,wl]=section(profile,t);
+    // Raise the closed cutting edge near the hinge to give the lower jaw more depth.
+    const gape=seam+.017*ss(-.121,-.028,z)*ss(.148,.047,z);
     const [w,h,lower,edge,recess]=section(cross,Math.abs(2*u-1));
     const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
     const ridge=ss(.45,.035,w)*ss(.046,.176,z)*(1-lower);
     const shoulder=1+.082*root*ss(.29,.71,h)*ss(.994,.76,h);
     // Ease the flare into the cheek over a wider arc at the back of the gape.
     const corner=ss(.083,-.041,z)*ss(.65,.96,w);
-    const jawBlend=THREE.MathUtils.lerp(ss(.14,-.19,h),ss(.19,-.65,h),corner);
+    const jawBlend=THREE.MathUtils.lerp(ss(.13,-.25,h),ss(.19,-.65,h),corner);
     const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
     const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
-    const x=(u<.5?1:-1)*w*width;
-    const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
+    // Draw in the round lower flank just in front of the cheek.
+    const flank=1-.073*jawBlend*ss(.086,-.042,z)*ss(.06,-.53,h)*ss(-1.02,-.70,h);
+    const heelFlare=.0030*jawBlend*ss(.076,-.028,z)*ss(-.12,-.57,h)*ss(-1.04,-.88,h);
+    const x=(u<.5?1:-1)*w*(width+heelFlare)*flank;
+    const bend=.005*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
     // Seat the lower heel beneath the chin, with a shallow V at the midline.
     const centre=THREE.MathUtils.clamp(1-(Math.hypot(x,.004)-.004)/.109,0,1);
     const chinSeat=centre*ss(.093,-.045,z)*ss(-0.41,-0.95,h);
     const tipLift=.015*ss(.016,.207,z);
-    const keelLift=.006*ss(-.03,.083,z)*ss(.174,.102,z)*ss(-.30,-.93,h);
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.031*chinSeat+tipLift+keelLift;
+    const keelLift=.005*ss(-.03,.083,z)*ss(.174,.102,z)*ss(-.30,-.93,h);
+    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.039*chinSeat+tipLift+keelLift;
     const lowerSide=ss(.062,-.060,z)*ss(-.03,-.35,h)*ss(-1,-.64,h)*ss(.49,.98,w);
     // The outer heel reaches back into the cheek beside the chin notch.
     const heel=ss(.073,-.042,z)*ss(-.06,-.43,h)*ss(-1,-.74,h)*ss(.52,.98,w);
-    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat-.010*heel-.009*lowerSide;
+    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat-.014*heel-.010*lowerSide;
     const p=new V3(x,y+.003*lowerSide,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.29*ridge*(1-ivory));
-    c.lerp(bevel,edge*.61*lip).lerp(crease,recess*.14*lip);
+    c.lerp(bevel,edge*.50*lip).lerp(crease,recess*.24*lip);
     const nostrilY=h-.632;
     billSurface.push((z-.017+.032*nostrilY)/.007,nostrilY/.082,.26*ss(-.76,-.99,h));
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
@@ -902,7 +920,7 @@ const eyeGeo=new THREE.SphereGeometry(EYE_RADIUS,48,32);
   for(let i=0;i<p.count;i++){
     const x=p.getX(i), y=p.getY(i), r=Math.hypot(x+.002,y-.001);
     const variation=.80+.20*Math.sin(Math.atan2(y,x)*44);
-    const c=pupil.clone().lerp(iris,ss(.033,.057,r)*variation);
+    const c=pupil.clone().lerp(iris,ss(.031,.052,r)*variation);
     colors.push(c.r,c.g,c.b);
   }
   eyeGeo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
@@ -945,7 +963,7 @@ sockets.forEach(socket=>{
   pivot.add(upper);
   upperLids.push(upper);
 
-  const d=new V3(Math.sign(across.z)*.18,.29,1).normalize();
+  const d=new V3(Math.sign(across.z)*.51,.205,1).normalize();
   const catchlight=new THREE.Mesh(new THREE.CircleGeometry(.0036,24),glintMat);
   catchlight.position.copy(d).multiplyScalar(R+.0003);
   catchlight.quaternion.setFromUnitVectors(new V3(0,0,1),d);
@@ -971,10 +989,17 @@ sockets.forEach(socket=>{
     const beadRadius=1.109+.013*Math.sin(5*a+.5);
     const bead=ss(1.05,.12,(1-scallop)*.79+((r-beadRadius)/.092)**2);
     const rimRadius=r+.030*grain*(scallop+.15);
-    const x=EYE_W*rimRadius*cos, y=EYE_H*rimRadius*sin*(1-.16*cos*cos);
+    // The inner edge of the lid covers more of the globe at the rear.
+    // Leave the forward corner open, where the eye is seen edge-on.
+    const rear=ss(.35,-.72,cos*Math.sign(across.z));
+    const inner=ss(1.22,.94,r);
+    const x=EYE_W*rimRadius*cos*(1-rear*(.034+.115*inner));
+    const y=EYE_H*rimRadius*sin*(1-.14*cos*cos)*(1-.088*inner);
     const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(rimRadius);
     const cornea=Math.sqrt(Math.max(.0001,R*R-x*x-y*y))-EYE_DEPTH;
-    const c=wet.clone().lerp(pink,blush*(.83-.17*sin));
+    const outerLid=ss(.97,1.084,r)*ss(1.58,1.32,r);
+    const frontCorner=ss(.03,.84,cos*Math.sign(across.z));
+    const c=wet.clone().lerp(pink,blush*(.83-.17*sin)*(1-.24*frontCorner*outerLid));
     if(feather>0) c.lerp(colNear(p.clone().addScaledVector(normal,z)),feather);
     c.multiplyScalar(1+.155*bead-.055*grain+.052*grain*(vnoise(29*cos+5*r,29*sin+5*r)-.5));
     // Nestle the beakward rim into the short feathers to expose a little more cornea.
