@@ -1516,6 +1516,52 @@ const tailDefs=[];
     tailDefs.push({root,t,n,L:.475-.058*g*g-.038*Math.exp(-((g/.32)**2)),w:.072,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
   }
 }
+
+// Settle the painted plumage into a perching posture after planting.
+// The distance field and wing markings stay in their neutral frame.
+// Lift the tail root with the folded primaries, narrowing the belly
+// a little behind the breast. Leave soft tufts over the leg joints.
+{
+  function perchPose(p){
+    const {x,y,z}=p;
+    const hip=ss(-.55,-.10,z)*ss(.83,.41,z);
+    const down=ss(-.084,-.524,y)*hip;
+    const thigh=Math.exp(-(((Math.abs(x)-.18)/.072)**2+((z-.086)/.133)**2));
+    p.x*=1-0.101*down;
+    p.y+=0.034*down-0.076*down*thigh;
+    p.y+=0.082*ss(.045,-0.791,z)+0.013*ss(-.41,-.721,z);
+    p.z+=0.028*ss(.01,-.645,z);
+    return p;
+  }
+  // Carry surface normals and the feather directions through the bend.
+  const u=new V3(), v=new V3(), w=new V3();
+  const J=new THREE.Matrix3(), normalTransform=new THREE.Matrix3();
+  function posePlumage(p,n,t){
+    const e=.0001;
+    u.copy(p); u.x+=e;
+    v.copy(p); v.y+=e;
+    w.copy(p); w.z+=e;
+    perchPose(p);
+    perchPose(u).sub(p); perchPose(v).sub(p); perchPose(w).sub(p);
+    // The common step cancels when the directions are normalised.
+    J.set(u.x,v.x,w.x,u.y,v.y,w.y,u.z,v.z,w.z);
+    n.applyNormalMatrix(normalTransform.copy(J).invert().transpose());
+    if(t) t.applyMatrix3(J).normalize();
+  }
+  const {position,normal}=skinGeo.attributes, p=new V3(), n=new V3();
+  for(let i=0;i<position.count;i++){
+    if(position.getZ(i)>.05&&position.getY(i)>-.084) continue;
+    posePlumage(p.fromBufferAttribute(position,i),n.fromBufferAttribute(normal,i));
+    position.setXYZ(i,p.x,p.y,p.z);
+    normal.setXYZ(i,n.x,n.y,n.z);
+    p.toArray(skin.P0,i*3); n.toArray(skin.N0,i*3);
+  }
+  for(const f of bodyDefs){
+    posePlumage(f.root,f.n,f.t);
+  }
+  // The long black feathers stay straight and pivot at the lifted rump.
+  for(const f of tailDefs) perchPose(f.root);
+}
 const layers=[
   new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,neck:headG}),
   new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
