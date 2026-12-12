@@ -268,7 +268,7 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
 const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+META.eyeR[1])/2, EZ=(META.eyeL[2]+META.eyeR[2])/2;   // the two side views disagree a little: use the mean of both eyes
 // The two sockets are mirror images. Recess each globe just inside the
 // feather line, leaving the lateral gaze independent of the eyelid angle.
-const eyesB=[-1,1].map(side=>new V3(side*(EX-.0345),EY-.0087,EZ+.019));
+const eyesB=[-1,1].map(side=>new V3(side*(EX-.029),EY-.012,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
 const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
 const ND=CH.clone().sub(NP).normalize();
@@ -284,11 +284,11 @@ function headW(p){
 }
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
 // A shallow oval cut on the slope between the temple and the brow.
-const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.066,.541).normalize());
-const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.0093, EYE_W=.0507, EYE_H=.0372;
+const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.061,.51).normalize());
+const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.0093, EYE_W=.055, EYE_H=.037;
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
-  across.applyAxisAngle(normal,origin.x>0?.157:-.157);
+  across.applyAxisAngle(normal,Math.sign(origin.x)*.24);
   const up=new V3().crossVectors(normal,across);
   return {
     normal,across,up,
@@ -475,11 +475,16 @@ const skin={};
       W[i]=THREE.MathUtils.lerp(W[i],1,ss(2.16,1.49,r));
       socket.recess(p,r);
     }
-    // Let the jaw enter the cheek below the eye. Keep the centre of
-    // the chin in place to form the shallow notch under the bill.
+    // Let the jaw enter the cheek below the eye.
     const heel=ss(.824,.942,p.z)*ss(.234,.305,p.y)*ss(.462,.331,p.y);
     const cheek=ss(.023,.151,Math.abs(p.x))*ss(.294,.364,p.y);
-    p.z-=heel*cheek*(.044+.04*ss(.454,.385,p.y));
+    const hinge=ss(.424,.356,p.y);
+    p.z-=heel*cheek*(.044+.04*ss(.454,.385,p.y)-.007*hinge);
+    // Recess the chin more to either side of the midline. The white
+    // feathers cut a shallow V into the heel of the lower mandible.
+    const chin=ss(.824,.935,p.z)*ss(.219,.293,p.y)*ss(.399,.326,p.y);
+    const dx=Math.abs(p.x);
+    p.z-=chin*(.015+.012*ss(-.013,.043,dx)-.01*ss(.114,.132,dx))*ss(.153,.091,dx);
     // A little negative space where the underside of the jaw meets the neck.
     p.z-=.010*ss(.73,.898,p.z)*ss(.023,.19,p.y)*ss(.34,.191,p.y);
     P.setXYZ(i,p.x,p.y,p.z);
@@ -674,7 +679,12 @@ float fluff=texture2D(uGrain,tuft*5.45).r;
 float lore=smoothstep(.82,.907,z)*smoothstep(.087,.134,x)
   *smoothstep(.374,.431,y)*(1.-smoothstep(.432,.511,y));
 float tips=smoothstep(.47,.80,fluff+.5*streak);
-pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips);
+// At the right brow a few short white streaks continue down
+// between the eye and the bill. The left forehead stays much whiter.
+float rightBrow=smoothstep(.018,.10,-p0.x)*smoothstep(.83,.904,z)
+  *smoothstep(.39,.445,y)*(1.-smoothstep(.512,.57,y));
+float plumes=smoothstep(.51,.681,fluff+.59*streak);
+pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips+.298*rightBrow*plumes);
 // Let the cheek's pale down overlap the tapered lower corners of the mask.
 float cheekEdge=y+.064*streak-.15*(x-.15);
 float cheekTip=smoothstep(.794,.889,z)*smoothstep(.09,.147,x)
@@ -742,6 +752,7 @@ vec3 ash=vec3(.146,.147,.153)*(1.+.77*fleck);
 float shade=1.-smoothstep(.0,.026,abs(jaw+.008));
 vec3 neck=mix(ash*(1.-.38*shade),vec3(.821,.782,.714),whiteChin);
 pigment=mix(pigment,neck,throat*middle);
+light+=vec3(.122,.118,.113)*chin*whiteChin;
 // Leave the dark border only at the bottom of the cheek.
 float underEar=throat*(1.-middle)*(1.-smoothstep(.216,.245,y+.044*streak));
 pigment=mix(pigment,ash,.82*underEar);
@@ -856,24 +867,23 @@ function section(table,u){
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
   // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
-  // The arched upper bill overhangs a broad, round-ended lower plate.
   const profile=[
     [-.144,.058,-.048,-.097,.065,.075],
-    [-.104,.089,-.042,-.123,.087,.115],
-    [-.075,.103,-.043,-.142,.113,.141],
-    [-.041,.113,-.043,-.15,.128,.141],
-    [-.008,.106,-.038,-.153,.128,.134],
-    [ .030,.089,-.042,-.144,.115,.118],
-    [ .064,.064,-.05,-.134,.091,.095],
-    [ .108,.026,-.064,-.124,.066,.067],
-    [ .150,-.017,-.081,-.120,.043,.043],
-    [ .184,-.062,-.095,-.115,.021,.020],
-    [ .203,-.09,-.103,-.111,.0086,.0074],
-    [ .211,-.103,-.108,-.111,.004,.003],
-    [ .214,-.108,-.11,-.112,.0016,.0013],
-    [ .215,-.111,-.111,-.111,0,0],
-    [ .215,-.111,-.111,-.111,0,0],
-    [ .215,-.111,-.111,-.111,0,0]
+    [-.104,.089,-.042,-.12,.087,.115],
+    [-.075,.103,-.043,-.135,.113,.141],
+    [-.041,.113,-.043,-.148,.128,.1415],
+    [-.008,.106,-.038,-.153,.129,.1343],
+    [ .030,.089,-.042,-.144,.114,.117],
+    [ .064,.061,-.051,-.134,.077,.092],
+    [ .108,.023,-.063,-.122,.057,.065],
+    [ .153,-.019,-.077,-.112,.039,.042],
+    [ .187,-.055,-.085,-.103,.022,.022],
+    [ .206,-.076,-.089,-.097,.012,.011],
+    [ .217,-.087,-.091,-.095,.006,.0055],
+    [ .221,-.092,-.093,-.094,.0026,.0024],
+    [ .222,-.094,-.094,-.094,0,0],
+    [ .222,-.094,-.094,-.094,0,0],
+    [ .222,-.094,-.094,-.094,0,0]
   ];
   // Ridge to keel. The pale cutting edge rolls down into a fine seam.
   // Relative half width, height above/below gape, lower blend, bevel, recess.
@@ -933,11 +943,11 @@ uniform sampler2D hornGrain;
     const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-root*(.053+.034*waist+.006*jaw));
     // Turn the buried edge of the upper mandible in before the
     // hollow of the eye socket. The lower heel remains full width.
-    const inset=ss(-.017,-.065,z)*ss(-.275,.171,h);
+    const inset=ss(-.016,-.06,z)*ss(-.275,.171,h);
     const x=(u<.5?1:-1)*w*width*(1-.43*inset);
     const mid=ss(.046,.125,z)*ss(.20,.14,z);
     // Rise gently at the gape and turn the cutting edge down at the tip.
-    const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-.0084*ss(.173,.222,z);
+    const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-.009*ss(.13,.224,z);
     // Raise the centre of the heel towards the chin and draw the sides
     // back beneath the cheek feathers. Both blend out before the tip.
     const centre=Math.max(0,1-Math.hypot(x,.004)/.125);
@@ -949,9 +959,12 @@ uniform sampler2D hornGrain;
     // A low ridge along the upper mandible, rounded into the
     // forehead at the root and tapering away before the point.
     const culmen=ss(.015,.102,z)*ss(.21,.162,z)*ss(.31,0,w);
-    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0203*notch;
-    const zz=z-.0065*ss(.053,.205,z)-root*w*w*(.023+.026*jaw)
-      -.005*jaw*ss(.046,.140,z)*ss(.214,.15,z);
+    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0186*notch;
+    // Sweep the sides of the upper jaw back from the tapered plate.
+    // Leave the central ridge and the full width of the heel in place.
+    const zz=z-root*w*w*(.023+.026*jaw)
+      -.001*jaw*ss(.046,.140,z)*ss(.222,.15,z)
+      -.013*ss(.014,.057,z)*ss(.15,.056,z)*ss(-.07,.45,h)*w*w;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     // The translucent keratin lightens towards the tip and cutting edge.
     const ivory=ss(.06,.24,z), ridge=ss(.387,0,w)*(1-lower);
@@ -965,10 +978,11 @@ uniform sampler2D hornGrain;
     const pearl=.435+.169*(vnoise(4*w,16*t)-.5);
     c.lerp(bevel,pearl*edge).lerp(crease,.568*recess*ss(.204,.155,z));
     c.lerp(rose,.29*lower*ss(-.23,-.96,h));
-    const nostrilY=h-.667;
-    // The thin lower plate transmits light through to its underside.
+    // Light passes through both jaws where they thin to a shared point.
+    c.lerp(horn,.43*ss(.161,.222,z));
     const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
-    billSurface.push((z-.016+.065*nostrilY)/.00532,nostrilY/.069,bounce,lower);
+    const nostrilY=h-.667;
+    billSurface.push((z-.021+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
     const seat=ss(-.02,.024,sdf(p));
     const grain=.053*(vnoise(133*u+z*2,t*7)-.5)+.052*(vnoise(u*53,t*39)-.5);
     // The thinner horn near the top of the lower jaw lets more light through.
@@ -1287,26 +1301,26 @@ const eyeMat=new THREE.ShaderMaterial({
       float r=length(p);
       float iris=smoothstep(.184,.272,r)*(1.-smoothstep(.341,.408,r));
       float fibre=.958+.042*sin(atan(p.y,p.x)*51.+r*13.);
-      vec3 c=vec3(.004,.004,.006)+vec3(.026,.014,.009)*iris*fibre*(.69-p.y);
-      vec2 q=p-vec2(.142*view.x,.127*view.y);
+      vec3 c=vec3(.004,.0035,.005)+vec3(.034,.018,.012)*iris*fibre*(.69-p.y);
+      vec2 q=p-vec2(.163*view.x,.138*view.y);
       // A broad window high on the cornea and a soft reflection at
       // its edge. Keep the pupil clear below the highlight.
       vec2 window=(q-vec2(-.033,.168))*vec2(4.33,9.4);
-      c+=vec3(.021,.026,.03)*exp(-dot(window,window));
-      vec2 glint=q-vec2(-.008,.143);
-      float spot=length(glint*vec2(1.048,1.071));
+      c+=vec3(.016,.021,.026)*exp(-dot(window,window));
+      vec2 glint=q-vec2(-.035,.134);
+      float spot=length(glint*vec2(1.026,1.093));
       float aa=max(.014,.72*fwidth(spot));
-      c+=vec3(1.05,1.14,1.21)*(1.-smoothstep(.031-aa,.031+aa,spot));
-      c+=vec3(.054)*exp(-485.*spot*spot);
+      c+=vec3(.86,.945,1.015)*(1.-smoothstep(.029-aa,.029+aa,spot));
+      c+=vec3(.041)*exp(-620.*spot*spot);
       // Soft edges of the window warp toward the sides of the eye.
-      vec2 pane=q-vec2(.143,.025);
+      vec2 pane=q-vec2(.167,.038);
       pane.x+=.92*pane.y*pane.y;
       pane*=vec2(1.33,.48);
-      c+=vec3(.029,.036,.042)*exp(-dot(pane,pane)*768.);
-      vec2 side=q+vec2(.168,-.04);
+      c+=vec3(.016,.021,.026)*exp(-dot(pane,pane)*768.);
+      vec2 side=q+vec2(.208,-.052);
       side.x-=1.24*side.y*side.y;
       side*=vec2(1.74,.73);
-      c+=vec3(.093,.1,.121)*exp(-dot(side,side)*543.);
+      c+=vec3(.064,.071,.082)*exp(-dot(side,side)*543.);
       vec2 bounce=q+vec2(.016,.112);
       c+=vec3(.009,.008,.007)*exp(-153.*dot(bounce,bounce));
       gl_FragColor=vec4(c,1.);
@@ -1350,7 +1364,7 @@ sockets.forEach(socket=>{
   // Shape the inner edge against the cornea and tuck the outer edge
   // under the surrounding dark feathers. A row of small, connected
   // beads follows the rim without narrowing the front of the aperture.
-  const shadow=col('#96615f'), pink=col('#da918c');
+  const shadow=col('#96615f'), pink=col('#d78f8b');
   const rim=[
     // radius, elevation, pink, feather blend
     [.805,-.005,0,0],[.805,-.004,0,0],
@@ -1364,13 +1378,13 @@ sockets.forEach(socket=>{
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
     // Space the beads by arc length around the oval. Let the width
     // and fullness vary slowly between the upper and lower lids.
-    const phase=33*(a-.072*Math.sin(2*a))+.52*Math.sin(5*a)+.27*Math.sin(11*a);
+    const phase=33*(a-.072*Math.sin(2*a))+.77*Math.sin(5*a)+.35*Math.sin(11*a)+.43*Math.sin(3*a+.53);
     const swell=.019*Math.sin(5*a-.8)+.013*Math.cos(9*a)+.008*Math.cos(3*a);
     // Round tops with shallow valleys. The pink between beads stays continuous.
     const bead=Math.max(0,1-((r-1.05)/.104)**2-.525*(1-Math.cos(phase)));
-    const height=.00102+.00019*Math.cos(13*a)+.00014*Math.sin(6*a);
+    const height=.00079+.00018*Math.cos(13*a)+.00017*Math.sin(6*a);
     const relief=ss(.88,1.16,r)*ss(1.35,1.19,r);
-    const radius=r+(.013*Math.cos(phase)+swell-.022*cos*cos)*relief;
+    const radius=r+(.010*Math.cos(phase)+swell-.022*cos*cos)*relief;
     const x=EYE_W*radius*cos, y=EYE_H*radius*sin;
     const p=socket.point(x,y);
     // Continue at nearly constant depth outside the cornea. Following
@@ -1382,7 +1396,7 @@ sockets.forEach(socket=>{
     // Shade the ends of the beaded rim where they meet the feathers.
     const c=shadow.clone().lerp(pink,blush*(.926-.062*sin+.042*Math.cos(3*a+.9)-.037*cos*cos));
     // The iris is in shade just inside the rim, where lid meets cornea.
-    c.multiplyScalar((.87+.141*bead+.04*Math.sin(15*a)) * ss(.833,.941,r));
+    c.multiplyScalar((.884+.109*bead+.043*Math.sin(15*a)) * ss(.833,.941,r));
     // Let a few pale cheek barbs reach up under the lower lid.
     const down=ss(.13,-.59,sin)*(.41+.59*temple);
     const fringe=vnoise(cos*26,sin*28);
