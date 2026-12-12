@@ -238,7 +238,7 @@ const eyeDirs=eyesB.map(e=>{
 });
 // The painted skin, feather mask and lid share the same slanted oval.
 const EYE_RADIUS=.100, EYE_DEPTH=EYE_RADIUS-.0095, EYE_W=.060, EYE_H=.043;
-const socketRecess=r=>.045*ss(1.51,.76,r);
+const socketRecess=(r,fore=0)=>.045*ss(1.51,.76,r)+.006*fore*ss(1.51,1.06,r);
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
   across.applyAxisAngle(normal,origin.x>0?.15:-.15);
@@ -418,7 +418,8 @@ const eyeMargin=col('#b47a72');
     const radii=sockets.map(s=>s.radius(p)), r=Math.min(...radii);
     if(r<1.51){
       const socket=sockets[radii.indexOf(r)];
-      p.addScaledVector(socket.normal,-socketRecess(r));
+      const frontal=ss(.008,.049,p.z-socket.point(0,0).z);
+      p.addScaledVector(socket.normal,-socketRecess(r,frontal));
       P.setXYZ(i,p.x,p.y,p.z);
     }
     sm[i]=ss(.66,1.07,r);
@@ -988,25 +989,33 @@ sockets.forEach(socket=>{
     const grain=ss(.98,1.09,r)*ss(1.29,1.16,r);
     const beadRadius=1.109+.013*Math.sin(5*a+.5);
     const bead=ss(1.05,.12,(1-scallop)*.79+((r-beadRadius)/.092)**2);
-    const rimRadius=r+.030*grain*(scallop+.15);
+    const frontCorner=ss(.03,.84,cos*Math.sign(across.z));
+    const beadRelief=1-.40*frontCorner;
+    const rimRadius=r+.030*grain*(scallop+.15)*beadRelief;
     // The inner edge of the lid covers more of the globe at the rear.
     // Leave the forward corner open, where the eye is seen edge-on.
     const rear=ss(.35,-.72,cos*Math.sign(across.z));
     const inner=ss(1.22,.94,r);
-    const x=EYE_W*rimRadius*cos*(1-rear*(.034+.115*inner));
-    const y=EYE_H*rimRadius*sin*(1-.14*cos*cos)*(1-.088*inner);
-    const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(rimRadius);
+    // The front corner follows the curve of the globe into the temple.
+    const cornerArc=ss(-.03,.79,cos*Math.sign(across.z));
+    const forward=.009*cornerArc*(.76+.57*ss(.04,.85,sin))*ss(.69,.94,r)*ss(1.62,1.25,r);
+    const width=EYE_W*rimRadius*(1-rear*(.034+.176*inner))+forward;
+    const x=width*cos;
+    const y=EYE_H*rimRadius*sin*(1-.14*cos*cos)*(1-.131*inner);
+    const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(rimRadius,frontCorner);
     const cornea=Math.sqrt(Math.max(.0001,R*R-x*x-y*y))-EYE_DEPTH;
     const outerLid=ss(.97,1.084,r)*ss(1.58,1.32,r);
-    const frontCorner=ss(.03,.84,cos*Math.sign(across.z));
-    const c=wet.clone().lerp(pink,blush*(.83-.17*sin)*(1-.24*frontCorner*outerLid));
+    const c=wet.clone().lerp(pink,blush*(.83-.17*sin)*(1-.13*frontCorner*outerLid));
     if(feather>0) c.lerp(colNear(p.clone().addScaledVector(normal,z)),feather);
-    c.multiplyScalar(1+.155*bead-.055*grain+.052*grain*(vnoise(29*cos+5*r,29*sin+5*r)-.5));
+    c.multiplyScalar(1+.155*bead*beadRelief-.055*grain+.052*grain*(vnoise(29*cos+5*r,29*sin+5*r)-.5));
     // Nestle the beakward rim into the short feathers to expose a little more cornea.
     const fore=ss(.002,.030,x*across.z+y*up.z);
-    const edge=THREE.MathUtils.lerp(cornea,z+.001,ss(.91,1.43,r))+h+.0020*bead
-      -.0014*fore*grain;
-    const rimHeight=THREE.MathUtils.lerp(edge,Math.max(edge,skin+.0017),ss(.92,1.07,r)*ss(1.52,1.26,r));
+    const edge=THREE.MathUtils.lerp(cornea,z+.001,ss(.91,1.43,r))+h+.0020*bead*beadRelief
+      -.012*fore*ss(.87,1.04,r)*ss(1.57,1.24,r);
+    // Keep the lid on top of the cornea around the open edge.
+    const cover=ss(.86,.948,r);
+    const lip=THREE.MathUtils.lerp(edge,Math.max(edge,cornea+.0009),cover);
+    const rimHeight=THREE.MathUtils.lerp(lip,Math.max(lip,skin+.0017),ss(.92,1.07,r)*ss(1.52,1.26,r));
     return [p.addScaledVector(normal,rimHeight).sub(NP),c];
   },ringMat,headG);
 });
