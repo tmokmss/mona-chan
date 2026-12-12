@@ -525,11 +525,11 @@ function section(table,u){
   // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
   // Broaden the upper base and bow the lower keel toward the tip.
   const profile=[
-    [-.145,.082,-.053,-.130,.089,.091],
-    [-.104,.111,-.048,-.137,.119,.1137],
-    [-.072,.124,-.044,-.144,.137,.1326],
-    [-.038,.124,-.041,-.148,.138,.1368],
-    [.0019,.108,-.038,-.150,.126,.1230],
+    [-.145,.082,-.053,-.130,.089,.0926],
+    [-.104,.111,-.048,-.137,.119,.1202],
+    [-.072,.124,-.044,-.144,.137,.1396],
+    [-.038,.124,-.041,-.148,.138,.1434],
+    [.0019,.108,-.038,-.150,.126,.1253],
     [.041,.081,-.0449,-.149,.103,.0953],
     [.078,.048,-.0556,-.146,.081,.0698],
     [.1124,.0124,-.0713,-.140,.063,.050],
@@ -593,11 +593,13 @@ varying vec3 vBillSurface;
     // Seat the lower heel beneath the chin, with a shallow V at the midline.
     const centre=THREE.MathUtils.clamp(1-(Math.hypot(x,.004)-.004)/.109,0,1);
     const chinSeat=centre*ss(.093,-.045,z)*ss(-0.41,-0.95,h);
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.037*chinSeat;
+    const tipLift=.015*ss(.016,.207,z);
+    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.037*chinSeat+tipLift;
+    const lowerSide=ss(.062,-.060,z)*ss(-.03,-.35,h)*ss(-1,-.64,h)*ss(.49,.98,w);
     // The outer heel reaches back into the cheek beside the chin notch.
     const heel=ss(.073,-.042,z)*ss(-.06,-.43,h)*ss(-1,-.74,h)*ss(.52,.98,w);
-    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat-.010*heel;
-    const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
+    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat-.010*heel-.009*lowerSide;
+    const p=new V3(x,y+.003*lowerSide,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.29*ridge*(1-ivory));
     c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.14*lip);
