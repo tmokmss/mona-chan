@@ -311,6 +311,7 @@ function facePaint(p,c){
   const nape=.461+.33*ax+.051*noise;
   const cap=ss(top-.027,top+.016,y)*ss(nape-.06,nape+.05,z);
   const chin=ss(.271,.354,y+noise*.021)*ss(.438,.408,y)*ss(.847,.973,z);
+  const chinDown=ss(.148,.038,ax)*ss(.790,.958,z)*ss(.231,.327,y)*ss(.423,.361,y);
   const bib=ss(.207,.31,y)*ss(.66,.91,z);
   const face=BREAST.clone().lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
     .lerp(FACE_K,cap*(1-.57*chin)).lerp(FACE_W,feathers);
@@ -322,6 +323,7 @@ function facePaint(p,c){
   const speckles=brow*ss(.51,1.065,fleck)*(x<0?.79:.39);
   const lores=ss(.894,.970,z)*ss(.023,.093,ax)*ss(.188,.101,ax)*ss(.438,.483,y)*ss(.567,.50,y);
   face.lerp(FACE_W,Math.max(tuft*(.73+.26*ss(.24,.75,fleck)),speckles,.55*lores*ss(.72,1.04,fleck)));
+  face.lerp(FACE_W,0.42*chinDown);
   return c.clone().lerp(face,w);
 }
 
@@ -550,27 +552,28 @@ function section(table,u){
     [1.010,-.46,1,.12,0],[.925,-.77,1,0,0],
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
-  const coral=col('#dc4852'), rose=col('#cf7570'), horn=col('#f3bfa4');
+  const coral=col('#dc4852'), rose=col('#d88680'), horn=col('#f3bfa4');
   const bevel=col('#e8a99b'), crease=col('#c27b75');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,roughness:.45,specularIntensity:.33,clearcoat:.06,clearcoatRoughness:.46,
     emissive:0x81484a,emissiveIntensity:.27
   });
-  // Place the nostril in the same surface coordinates on either side.
-  const nostrilUV=[];
+  // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
+  const billSurface=[];
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader=`attribute vec2 nostrilUV;
-varying vec2 vNostrilUV;
+    shader.vertexShader=`attribute vec3 billSurface;
+varying vec3 vBillSurface;
 `+shader.vertexShader.replace('#include <color_vertex>',
-      '#include <color_vertex>\n  vNostrilUV = nostrilUV;');
-    shader.fragmentShader=`varying vec2 vNostrilUV;
+      '#include <color_vertex>\n  vBillSurface = billSurface;');
+    shader.fragmentShader=`varying vec3 vBillSurface;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-  float oval = dot(vNostrilUV, vNostrilUV);
+  float oval = dot(vBillSurface.xy, vBillSurface.xy);
   float opening = 1.0 - smoothstep(0.49, 1.12, oval);
-  vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vNostrilUV.y));
+  vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vBillSurface.y));
   diffuseColor.rgb = mix(diffuseColor.rgb, recess, opening * .84);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vBillSurface.z;');
   };
   const billGeometry=loft(100,144,(t,u)=>{
     const [z,top,gape,bottom,wu,wl]=section(profile,t);
@@ -583,29 +586,26 @@ varying vec2 vNostrilUV;
     const jawBlend=THREE.MathUtils.lerp(ss(.14,-.19,h),ss(.19,-.65,h),corner);
     const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
     const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
-    const plate=ss(.123,-.054,z)*ss(-.30,-.92,h);
-    const lowerSide=ss(.126,-.038,z)*ss(.015,-.59,h);
-    const x=(u<.5?1:-1)*w*width*(1-.30*plate-0.100*lowerSide);
+    const x=(u<.5?1:-1)*w*width;
     const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
-    // Keep the underside shallow and let its rear corners rise into the throat.
-    const shoulderSpan=THREE.MathUtils.clamp((Math.hypot(x,.004)-.004)/.093,0,1);
-    const setback=.045*plate*(1-shoulderSpan);
-    const heelRise=THREE.MathUtils.lerp(-.004,.054,shoulderSpan)*plate;
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+heelRise;
-    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-setback;
+    // Seat the lower heel beneath the chin, with a shallow V at the midline.
+    const centre=THREE.MathUtils.clamp(1-(Math.hypot(x,.004)-.004)/.100,0,1);
+    const chinSeat=centre*ss(.093,-.045,z)*ss(-0.41,-0.95,h);
+    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.037*chinSeat;
+    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
-    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*0.14*lip);
+    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.16*lip);
     const nostrilY=h-.632;
-    nostrilUV.push((z-.017+.032*nostrilY)/.007,nostrilY/.082);
+    billSurface.push((z-.017+.032*nostrilY)/.007,nostrilY/.082,.16*ss(-.54,-.97,h));
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
     const seat=ss(.001,.034,sdf(p)+fringe);
     const grain=.052*(vnoise(u*89+z*2.4,t*4)-.5)+.024*(vnoise(u*37,t*17)-.5);
     c.multiplyScalar(.87+.13*seat+grain);
     return [p.sub(NP),c];
   },mat,headG);
-  billGeometry.setAttribute('nostrilUV',new THREE.Float32BufferAttribute(nostrilUV,2));
+  billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,3));
 }
 
 /* Slender tarsi and anisodactyl feet. The cut across the top of the wood
