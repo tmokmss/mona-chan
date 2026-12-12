@@ -190,8 +190,22 @@ const inflate=(()=>{
 function bellyLift(y,z){
   return .052*ss(-.115,-.58,y)*ss(-.54,.012,z)*ss(.92,.602,z);
 }
+// Ease from the rump into a thinner, straighter fan. The three
+// functions describe each section in the same frame as the skin.
+function fanWidth(z){ return 1-.098*ss(-.468,-.695,z)+.24*ss(-.71,-1.124,z); }
+function fanDepth(z){ return 1-.11*ss(-.515,-.85,z); }
+function fanHeight(y,z){
+  const t=z+.68;
+  const spine=-.359+.367*t-.263*t*t;
+  const axis=-.441+.454*t;
+  return (y-spine)*fanDepth(z)+THREE.MathUtils.lerp(spine,axis,ss(-.435,-.803,z));
+}
 const sdf=p=>{
   const q=inflate.inv(p);
+  if(q.z<-.435){
+    q.x/=fanWidth(q.z);
+    q.y=(q.y-fanHeight(0,q.z))/fanDepth(q.z);
+  }
   if(bellyLift(q.y,q.z)>0){
     const y=q.y;
     for(let i=0;i<5;i++) q.y=y-bellyLift(q.y,q.z);
@@ -219,6 +233,15 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
       n.z-=dz*n.y;
       n.normalize();
       q.y+=rise;
+    }
+    if(q.z<-.435){
+      // Transport the normal through the taper without splitting UV seams.
+      const {x,y,z}=q, e=.001;
+      n.x/=fanWidth(z);
+      n.y/=fanDepth(z);
+      n.z-=(n.x*x*(fanWidth(z+e)-fanWidth(z-e))+n.y*(fanHeight(y,z+e)-fanHeight(y,z-e)))/(2*e);
+      n.normalize();
+      q.set(x*fanWidth(z),fanHeight(y,z),z);
     }
     position.setXYZ(i,q.x,q.y,q.z);
     normal.setXYZ(i,n.x,n.y,n.z);
@@ -626,6 +649,19 @@ float underwing=smoothstep(.14,.32,x)*(1.-smoothstep(-.09,.32,z))
 pigment=mix(pigment,vec3(.78,.73,.67),.215*underwing);
 float shoulder=folded*(1.-smoothstep(.01,.26,z))*smoothstep(.09,.31,x);
 pigment*=1.+.106*shoulder*smoothstep(.025,.15,d);
+// The last rows of soft white undertail coverts narrow down the
+// middle of the dark fan. Stagger the ends with the feather grain.
+float quill=x*(1.-.59*(z+.62));
+float plume=texture2D(uGrain,vec2(quill*4.9,(z+.28*y)*3.2)).g-.5;
+float vent=z+.795-12.45*x*x+.005*cos(155.*x)+.019*plume;
+float covert=smoothstep(-.025,.021,vent)*(1.-smoothstep(-.53,-.265,z))
+  *(1.-smoothstep(-.465,-.385,y-.42*(z+.68)));
+float pale=1.-smoothstep(.056,.137,x);
+pigment=mix(pigment,vec3(.955,.897,.817)*(1.+.59*plume),covert*(.38+.596*pale));
+// A thin highlight and the adjacent shadow follow each long shaft.
+float tail=smoothstep(.518,.686,-z);
+float rachis=cos(255.*x/(1.-.23*(z+.82))+.4*ridge);
+pigment*=1.+tail*(.083*rachis-.061*(2.*rachis*rachis-1.));
 float bib=chest*(1.-smoothstep(.17,.28,p0.y));
 vec2 fans=vec2(breast.x+.006*sin(21.*p0.y+17.*p0.x),breast.y-.48*p0.x*p0.x);
 float barb=texture2D(uGrain,fans*vec2(1.62,2.36)).g-.5;
@@ -1245,22 +1281,26 @@ const bodyDefs=[], headDefs=[];
   }
 }
 const contourTex=featherTexture(false);
-/* tail: a clean fan of long black rectrices over the mesh's tail, so the tail reads as one slim tapered wedge instead of a fuzzy tuft; nearly parallel sides and a shallow notch at the tip (two rounded lobes) as in the reference */
+/* tail: long black rectrices with a shallow notch between two rounded lobes */
 const tailDefs=[];
 {
-  const NT=12, dir=new V3(0,-.517,-.856).normalize(), up=new V3(0,.856,-.517).normalize();
-  for(let j=0;j<NT;j++){
-    const f=(j+0.5)/NT*2-1, o=[...Array(NT).keys()].sort((a,b)=>Math.abs(b-(NT-1)/2)-Math.abs(a-(NT-1)/2))[j];   // outer feathers first, so the central pair lies on top
-    const g=(o+0.5)/NT*2-1, root=new V3(g*.061,-.225,-.65); root.addScaledVector(sdfN(root),-sdf(root)+0.005-0.006*Math.abs(g));
-    const t=dir.clone().applyAxisAngle(up,-g*0.061).normalize(), n=up.clone().addScaledVector(t,-up.dot(t)).normalize();
-    const c=new THREE.Color('#38373b').multiplyScalar(0.95+0.1*rnd()), c2=new THREE.Color('#363539');
-    tailDefs.push({root,t,n,L:.566-.047*g*g-.055*Math.exp(-((g/.32)**2)),w:0.075,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
+  const NT=12, dir=new V3(0,-.423,-.906).normalize(), up=new V3(0,-dir.z,dir.y);
+  // Lay the outside feathers first, so the central pair lies on top.
+  const order=Array.from({length:NT},(_,i)=>i).sort((a,b)=>Math.abs(b-(NT-1)/2)-Math.abs(a-(NT-1)/2));
+  for(const o of order){
+    // Set the hinges inside the shaft of the tail, with a slight
+    // transverse arch. The outer vanes finish just short of the centre.
+    const g=(o+.5)/NT*2-1;
+    const root=new V3(g*.061,fanHeight(-.359,-.68)-.009-.007*g*g,-.68);
+    const t=dir.clone().applyAxisAngle(up,-g*.078).normalize(), n=up.clone().addScaledVector(t,-up.dot(t)).normalize();
+    const c=new THREE.Color('#302f33').multiplyScalar(.87+.26*rnd()), c2=new THREE.Color('#2b2a2d');
+    tailDefs.push({root,t,n,L:.475-.058*g*g-.038*Math.exp(-((g/.32)**2)),w:.072,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
   }
 }
 const layers=[
   new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,neck:headG}),
   new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
-  new FeatherLayer(body,tailDefs,featherTexture(true),{bend:0.08,cup:0.05,wind:30,edge:0}),
+  new FeatherLayer(body,tailDefs,featherTexture(true),{bend:.03,cup:.045,wind:30,edge:0}),
 ];
 
 /* ---------- wind streaks ---------- */
