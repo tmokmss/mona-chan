@@ -22,7 +22,7 @@ import score
 HERE = Path(__file__).resolve().parent
 VIEWS = ("front", "left", "right")
 # the neck and body in each reference (x, y as fractions of the frame), below the line from the throat along the bottom of the cheek to the nape: left out of every comparison
-NECK = {"front": [(0, 0.51), (1, 0.51), (1, 1), (0, 1)],
+NECK = {"front": [(0, 0.53), (1, 0.53), (1, 1), (0, 1)],
         "left": [(0, 0.46), (0.28, 0.48), (0.35, 0.53), (0.52, 0.53), (0.64, 0.46), (0.73, 0.34), (1, 0.34), (1, 1), (0, 1)],
         "right": [(1, 0.42), (0.66, 0.42), (0.55, 0.47), (0.40, 0.47), (0.28, 0.40), (0.22, 0.28), (0, 0.28), (0, 1), (1, 1)]}
 S = 480
