@@ -390,7 +390,7 @@ const AO_K=0.55;
 function aoAt(p,n){ let o=0; const q=new V3(); for(let i=1;i<=5;i++){ const h=0.05*i; q.copy(p).addScaledVector(n,h); o+=(h-Math.max(0,sdf(q)))/Math.pow(2,i); } return 1-AO_K*Math.min(1,Math.max(0,o*4)); }
 const skinGeo=skinSrc.geometry.clone();
 const skin={};
-const eyeMargin=col('#bd807b');
+const eyeMargin=col('#b47a72');
 {
   const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=new Float32Array(P.count), sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3();
   const nn=new V3();
@@ -417,8 +417,8 @@ const eyeMargin=col('#bd807b');
     const wing=ss(.46,.04,p.z)*ss(-.62,-.33,p.z)*ss(-.25,-.14,p.y);
     c.multiplyScalar((1+.068*wing*ss(.40,.81,nn.y)-.100*wing*ss(.48,.92,Math.abs(nn.x)))*aoAt(p,nn));
     // The bare skin where the eyelid meets the short down.
-    const lidEdge=ss(.94,1.045,r)*ss(1.22,1.109,r);
-    c.lerp(eyeMargin,.58*lidEdge);
+    const lidEdge=ss(.97,1.048,r)*ss(1.17,1.099,r);
+    c.lerp(eyeMargin,.39*lidEdge);
     tintCoat(p,c);
     cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
   }
@@ -505,6 +505,7 @@ function loft(rows,sides,sample,material,parent){
   g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   g.computeVertexNormals();
   parent.add(new THREE.Mesh(g,material));
+  return g;
 }
 
 // Interpolate a table of control sections with a uniform cubic B-spline.
@@ -549,14 +550,29 @@ function section(table,u){
     [1.010,-.46,1,.12,0],[.925,-.77,1,0,0],
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
-  const coral=col('#dc4852'), rose=col('#d07b7b'), horn=col('#f3bfa4');
-  const bevel=col('#e8a99b'), crease=col('#c27b75'), nostril=col('#ad6258');
+  const coral=col('#dc4852'), rose=col('#cf7570'), horn=col('#f3bfa4');
+  const bevel=col('#e8a99b'), crease=col('#c27b75');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,roughness:.45,specularIntensity:.33,clearcoat:.06,clearcoatRoughness:.46,
     emissive:0x81484a,emissiveIntensity:.27
   });
-  loft(82,128,(t,u)=>{
+  // Place the nostril in the same surface coordinates on either side.
+  const nostrilUV=[];
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader=`attribute vec2 nostrilUV;
+varying vec2 vNostrilUV;
+`+shader.vertexShader.replace('#include <color_vertex>',
+      '#include <color_vertex>\n  vNostrilUV = nostrilUV;');
+    shader.fragmentShader=`varying vec2 vNostrilUV;
+`+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  float oval = dot(vNostrilUV, vNostrilUV);
+  float opening = 1.0 - smoothstep(0.49, 1.12, oval);
+  vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vNostrilUV.y));
+  diffuseColor.rgb = mix(diffuseColor.rgb, recess, opening * .84);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);');
+  };
+  const billGeometry=loft(100,144,(t,u)=>{
     const [z,top,gape,bottom,wu,wl]=section(profile,t);
     const [w,h,lower,edge,recess]=section(cross,Math.abs(2*u-1));
     const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
@@ -567,23 +583,29 @@ function section(table,u){
     const jawBlend=THREE.MathUtils.lerp(ss(.14,-.19,h),ss(.19,-.65,h),corner);
     const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
     const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
-    const x=(u<.5?1:-1)*w*width;
+    const plate=ss(.123,-.054,z)*ss(-.30,-.92,h);
+    const lowerSide=ss(.126,-.038,z)*ss(.015,-.59,h);
+    const x=(u<.5?1:-1)*w*width*(1-.30*plate-0.100*lowerSide);
     const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)));
-    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend);
+    // Keep the underside shallow and let its rear corners rise into the throat.
+    const shoulderSpan=THREE.MathUtils.clamp((Math.hypot(x,.004)-.004)/.093,0,1);
+    const setback=.045*plate*(1-shoulderSpan);
+    const heelRise=THREE.MathUtils.lerp(-.004,.054,shoulderSpan)*plate;
+    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+heelRise;
+    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-setback;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
-    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.22*lip);
-    const pit=Math.exp(-(((z-.016)/.010)**2+((h-.622)/.071)**2));
-    c.lerp(nostril,.39*pit*(1-lower));
-    p.x*=1-.039*pit*(1-lower);
+    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*0.14*lip);
+    const nostrilY=h-.632;
+    nostrilUV.push((z-.017+.032*nostrilY)/.007,nostrilY/.082);
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
     const seat=ss(.001,.034,sdf(p)+fringe);
     const grain=.052*(vnoise(u*89+z*2.4,t*4)-.5)+.024*(vnoise(u*37,t*17)-.5);
     c.multiplyScalar(.87+.13*seat+grain);
     return [p.sub(NP),c];
   },mat,headG);
+  billGeometry.setAttribute('nostrilUV',new THREE.Float32BufferAttribute(nostrilUV,2));
 }
 
 /* Slender tarsi and anisodactyl feet. The cut across the top of the wood
@@ -917,25 +939,29 @@ sockets.forEach(socket=>{
   catchlight.quaternion.setFromUnitVectors(new V3(0,0,1),d);
   pivot.add(catchlight);
 
-  const wet=col('#94635e'), pink=col('#bf827e');
+  const wet=col('#98645a'), pink=col('#cc887e');
   // Start the annulus inside the globe, arch over its rim and taper
   // below the down at the outside so it has no free-standing edge.
   const rim=[
     [.879,-.002,0,0],[.879,-.002,0,0],
-    [.944,.0008,.34,0],[1.012,.0017,.88,0],[1.100,.0019,1,.22],
-    [1.19,.0003,.66,.53],[1.30,-.002,.34,.86],[1.50,-.007,.09,1],
+    [.944,.0008,.39,0],[1.015,.0018,.92,0],[1.094,.0020,1,.03],
+    [1.148,.0008,.90,.16],[1.224,-.0014,.28,.91],[1.50,-.007,0,1],
     [1.63,-.009,0,1],[1.63,-.009,0,1]
   ];
-  loft(22,80,(t,u)=>{
+  loft(28,208,(t,u)=>{
     const [r,h,blush,feather]=section(rim,t);
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
-    const x=EYE_W*r*cos, y=EYE_H*r*sin*(1-.24*cos*cos);
-    const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(r);
+    // Fine uneven lobes along the pink edge continue into the feather line.
+    const beads=.60*Math.cos(43*a+.8*sin)+.23*Math.sin(59*a+1.3*cos)+.17*Math.cos(31*a-.6*cos);
+    const grain=ss(.94,1.05,r)*ss(1.23,1.13,r);
+    const rimRadius=r+.017*grain*beads;
+    const x=EYE_W*rimRadius*cos, y=EYE_H*rimRadius*sin*(1-.24*cos*cos);
+    const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(rimRadius);
     const cornea=Math.sqrt(Math.max(.0001,R*R-x*x-y*y))-EYE_DEPTH;
     const c=wet.clone().lerp(pink,blush*(.83-.17*sin));
     if(feather>0) c.lerp(colNear(p.clone().addScaledVector(normal,z)),feather);
-    c.multiplyScalar(1+.045*Math.cos(a*23)*blush);
-    const edge=THREE.MathUtils.lerp(cornea,z+.001,ss(.91,1.43,r))+h;
+    c.multiplyScalar(1+grain*(.056*beads+.11*(vnoise(25*cos+8*r,25*sin+8*r)-.5)));
+    const edge=THREE.MathUtils.lerp(cornea,z+.001,ss(.91,1.43,r))+h+.0009*grain*beads;
     const rimHeight=THREE.MathUtils.lerp(edge,Math.max(edge,skin+.0017),ss(.92,1.07,r)*ss(1.52,1.26,r));
     return [p.addScaledVector(normal,rimHeight).sub(NP),c];
   },ringMat,headG);
