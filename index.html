@@ -284,11 +284,11 @@ function headW(p){
 }
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
 // A shallow oval cut on the slope between the temple and the brow.
-const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.061,.427).normalize());
+const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.061,.486).normalize());
 const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.0093, EYE_W=.055, EYE_H=.038;
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
-  across.applyAxisAngle(normal,Math.sign(origin.x)*.255);
+  across.applyAxisAngle(normal,Math.sign(origin.x)*.243);
   const up=new V3().crossVectors(normal,across);
   return {
     normal,across,up,
@@ -1036,10 +1036,7 @@ uniform sampler2D hornGrain;
     c.lerp(horn,.43*ss(.161,.222,z));
     // Diffuse transmitted light across the front of the plate.
     const plateLight=ss(.127,.018,Math.abs(x))*ss(.176,.101,z)*ss(-.168,-.081,y);
-    // The lower jaw is thinnest across its front rim. Keep a single
-    // pale blush there, falling off as the sides turn back.
-    const thin=ss(.128,.032,Math.abs(x))*ss(.124,.072,z)*ss(-.161,-.112,y);
-    c.lerp(horn,lower*(.135*plateLight+0.21*thin));
+    c.lerp(horn,.135*lower*plateLight);
     const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
     const nostrilY=h-.667;
     billSurface.push((z-.027+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
