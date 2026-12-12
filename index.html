@@ -888,22 +888,22 @@ const colNear=(()=>{
 /* The globe is a sphere. Only the cornea inside the lid is exposed,
    with a narrow, rounded pink edge that joins the skin of the face. */
 const eyeMat=new THREE.MeshPhysicalMaterial({
-  vertexColors:true,roughness:.42,specularIntensity:.42,clearcoat:.065,clearcoatRoughness:.37
+  vertexColors:true,roughness:.32,specularIntensity:.30,clearcoat:.047,clearcoatRoughness:.25
 });
 const eyeGeo=new THREE.SphereGeometry(EYE_RADIUS,48,32);
 {
-  const pupil=col('#231816'), iris=col('#5c3b31'), p=eyeGeo.attributes.position, colors=[];
+  const pupil=col('#100e10'), iris=col('#352522'), p=eyeGeo.attributes.position, colors=[];
   for(let i=0;i<p.count;i++){
     const x=p.getX(i), y=p.getY(i), r=Math.hypot(x+.002,y-.001);
     const variation=.80+.20*Math.sin(Math.atan2(y,x)*44);
-    const c=pupil.clone().lerp(iris,ss(.020,.037,r)*variation);
+    const c=pupil.clone().lerp(iris,ss(.033,.057,r)*variation);
     colors.push(c.r,c.g,c.b);
   }
   eyeGeo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
 }
 const lidMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.84});
 const ringMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
-const glintMat=new THREE.MeshBasicMaterial({color:0xfff8ef,toneMapped:false});
+const glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
 const lids=[], upperLids=[];
 const upperLidMat=lidMat.clone();
 upperLidMat.color.set(0xc9b4b8);
@@ -939,8 +939,8 @@ sockets.forEach(socket=>{
   pivot.add(upper);
   upperLids.push(upper);
 
-  const d=new V3(-.23,.31,1).normalize();
-  const catchlight=new THREE.Mesh(new THREE.CircleGeometry(.0034,16),glintMat);
+  const d=new V3(Math.sign(across.z)*.18,.29,1).normalize();
+  const catchlight=new THREE.Mesh(new THREE.CircleGeometry(.0036,24),glintMat);
   catchlight.position.copy(d).multiplyScalar(R+.0003);
   catchlight.quaternion.setFromUnitVectors(new V3(0,0,1),d);
   pivot.add(catchlight);
