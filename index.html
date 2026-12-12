@@ -873,8 +873,8 @@ function section(table,u){
     [-.075,.103,-.043,-.135,.113,.141],
     [-.041,.113,-.043,-.148,.128,.1415],
     [-.008,.106,-.038,-.153,.129,.1343],
-    [ .030,.089,-.042,-.144,.111,.117],
-    [ .064,.061,-.051,-.134,.08,.092],
+    [ .030,.089,-.042,-.144,.114,.117],
+    [ .064,.061,-.051,-.134,.077,.092],
     [ .108,.023,-.063,-.122,.057,.065],
     [ .153,-.019,-.077,-.112,.039,.042],
     [ .187,-.055,-.085,-.103,.022,.022],
@@ -897,7 +897,7 @@ function section(table,u){
     [.941,-.73,1,0,0],[.81,-.856,1,0,0],[.604,-.947,1,0,0],
     [.34,-.989,1,0,0],[0,-1.006,1,0,0],[-.34,-.989,1,0,0]
   ];
-  const coral=col('#d43e48'), rose=col('#da6a69'), horn=col('#ffdcce');
+  const coral=col('#d1464d'), rose=col('#dc7676'), horn=col('#ffdcce');
   const bevel=col('#ffbfa6'), crease=col('#9c5442');
   const scale=META.beak.height/.278;
   const mat=new THREE.MeshPhysicalMaterial({
@@ -943,8 +943,8 @@ uniform sampler2D hornGrain;
     const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-root*(.053+.034*waist+.006*jaw));
     // Turn the buried edge of the upper mandible in before the
     // hollow of the eye socket. The lower heel remains full width.
-    const inset=ss(-.012,-.059,z)*ss(-.275,.171,h);
-    const x=(u<.5?1:-1)*w*width*(1-.47*inset);
+    const inset=ss(-.016,-.06,z)*ss(-.275,.171,h);
+    const x=(u<.5?1:-1)*w*width*(1-.43*inset);
     const mid=ss(.046,.125,z)*ss(.20,.14,z);
     // Rise gently at the gape and turn the cutting edge down at the tip.
     const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-.009*ss(.13,.224,z);
@@ -964,33 +964,31 @@ uniform sampler2D hornGrain;
     // Leave the central ridge and the full width of the heel in place.
     const zz=z-root*w*w*(.023+.026*jaw)
       -.001*jaw*ss(.046,.140,z)*ss(.222,.15,z)
-      -.017*ss(-.026,.011,z)*ss(.15,.045,z)*ss(-.07,.45,h)*w*w;
+      -.013*ss(.014,.057,z)*ss(.15,.056,z)*ss(-.07,.45,h)*w*w;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     // The translucent keratin lightens towards the tip and cutting edge.
     const ivory=ss(.06,.24,z), ridge=ss(.387,0,w)*(1-lower);
     const c=coral.clone().lerp(rose,lower);
-    c.lerp(horn,ivory*(.561-.465*lower));
+    c.lerp(horn,ivory*(.747-.663*lower));
     // The central ridge catches a narrow highlight as the horn
     // rises out of the forehead and rolls over the tip.
     c.lerp(horn,ridge*(.039+.062*ss(.016,.151,z)));
     // The pale cutting edge catches light along the seam. Its
     // underside fades into the pink of the lower plate.
-    const pearl=.55+.21*(vnoise(4*w,16*t)-.5);
-    c.lerp(bevel,pearl*edge).lerp(crease,.684*recess*ss(.218,.176,z));
-    // The plate thins towards the point. Light also filters through
-    // the middle of the underside between its darker cutting edges.
-    const plate=lower*ss(-.23,-.96,h);
-    c.lerp(rose,.29*plate);
-    c.lerp(horn,plate*(.108*ss(.82,0,w)+.152*ss(.177,.227,z)));
+    const pearl=.435+.169*(vnoise(4*w,16*t)-.5);
+    c.lerp(bevel,pearl*edge).lerp(crease,.568*recess*ss(.204,.155,z));
+    c.lerp(rose,.29*lower*ss(-.23,-.96,h));
+    // Light passes through both jaws where they thin to a shared point.
+    c.lerp(horn,.43*ss(.161,.222,z));
+    const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
     const nostrilY=h-.667;
-    const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.045*ivory);
-    billSurface.push((z-.029+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
+    billSurface.push((z-.021+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
     const seat=ss(-.02,.024,sdf(p));
     const grain=.053*(vnoise(133*u+z*2,t*7)-.5)+.052*(vnoise(u*53,t*39)-.5);
     // The thinner horn near the top of the lower jaw lets more light through.
-    c.lerp(horn,.14*lower*ss(-.9,-.22,h)*ss(-.04,.055,z));
-    const warmth=.044*lower*(ss(-.47,-1,h)+w*w);
-    c.multiplyScalar(1-(.40-.12*plate)*(1-seat)+grain-warmth);
+    c.lerp(horn,.109*lower*ss(-.9,-.22,h)*ss(-.04,.055,z));
+    const warmth=lower*(.076*ss(-.47,-1,h)+.058*w*w);
+    c.multiplyScalar(.60+.40*seat+grain-warmth);
     return [p.sub(NP),c];
   },mat,headG);
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
