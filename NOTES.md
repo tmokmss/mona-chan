@@ -47,6 +47,12 @@ Scores are pixels / vision / appeal → combined, from tools/score/evaluate.py. 
 - crest · refit the cheeks and forehead streak to the dome, move the eyes forward, slim the bill, and retain the roost leg fit. 75.5 / 66.8, 73.5, 71.2, 69.7 / 76, 77, 74, 74 → 73.0, 75.3, 73.8, 73.3 (mean 73.85), all gross false. Keep for the rounder profile, distinct cheeks and clear view of the overlapping wing tips.
 - cedar · narrower brow, deeper torso and adjusted wing lip. 75.5 / 66.3, 67.7, 73.5, 69 / 74, 74, 73, 70 → 72.3, 72.7, 74.2, 71.9 (mean 72.78), all gross false. Reject in favour of crest's fuller brow.
 - final · confirm crest after code cleanup and a fresh bake. 75.5 / 70.2, 68.2, 72.8, 72.7 / 68, 76, 74, 64 → 71.7, 73.5, 74.2, 71.2 (mean 72.65), all gross false. Kept. The two batches together average 73.25 over eight runs, 4.85 above control.
+- sweep · lift the fan, broaden the tail and raise the mantle. 74.9 / 69.8, 69, 68.8, 71.7 / 71, 72, 61, 74 → 72.2, 72.3, 68.9, 73.7 (mean 71.78), all gross false. Reject. Both side silhouettes improved, but the tail almost disappeared from the front.
+- pinion · round out the last folded primaries, curve their cream tips and tuck the tail roots further back. 74.8 / 70.2, 69.8, 66.7, 64.8 / 76, 69, 70, 68 → 73.8, 71.6, 70.9, 69.8 (mean 71.53), all gross false. Reject the dark arc at the tail root.
+- quartz · narrow the overlap above the tail and lower the pale rims. 75.2 / 69.3, 68.2, 67, 69.8 / 73, 70, 77, 70 → 72.8, 71.5, 73.3, 72.0 (mean 72.40), all gross false. Reject. Closer from behind, but less faithful from above.
+- Wind preview · full puff with wind blowing from tail to bill exposed a black stripe along the mantle from low rear angles. Reproduced with fixed wind and an eight-camera test.
+- veil · attenuate the outward lighting on the reverse of each feather. 75.5 / 69.8, 68.5, 66.3, 71.3 / 63, 71, 72, 72 → 70.0, 72.0, 71.7, 73.2 (mean 71.73), all gross false. Stripe gone, but the raised edges are too light.
+- haze · blend light through the backs of the raised feathers. 75.5 / 71, 67.2, 67.2, 68.8, 69, 72.8, 67.8, 68.2 / 69, 61, 75, 57, 68, 66, 64, 59 → 72.2, 68.7, 72.9, 67.9, 71.3, 71.8, 69.7, 68.4 (mean 70.36), all gross false. Keep the smoother wind response. Revisit the round cheek patches after one judge flagged a mask-like appearance.
 
 ## Rebuilding the sculpt
 

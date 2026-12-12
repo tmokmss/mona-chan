@@ -342,8 +342,11 @@ vec3 c=vC*light*mix(0.93,1.0,uLayer)*(1.0+0.305*close*(shafts-0.5))+rimGlow(n,no
 const FVS=`attribute vec3 icol2;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
 void main(){mat4 m=modelMatrix*instanceMatrix;vec4 wp=m*vec4(position,1.0);vN=normalize(mat3(m)*normal);vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const FFS=LIGHT_GLSL+`uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
-void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));if(t.a*mix(1.0,smoothstep(0.08,0.3,fv),uEdge)<0.5)discard;if(dot(n,vV)<0.0)n=-n;   // cards seen edge-on are thin dark slivers: drop them
+void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));if(t.a*mix(1.0,smoothstep(0.08,0.3,fv),uEdge)<0.5)discard;
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
+// The folded wings expose the backs of the raised vanes. Let the
+// light through the thin feather so the mantle stays the same colour.
+if(dot(n,vV)<0.0) light=mix(light,softLight(-n,normalize(vV),uKey,uRim,uFill),0.26);
 gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(0.35,0.6,fv),1.0);   // no rim on cards seen near edge-on: it sparkled like dust
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
