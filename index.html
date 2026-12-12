@@ -105,9 +105,9 @@ renderer.setClearColor(0x000000, 0);
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-camera.position.set(3.9, 1.1, 5.9);
+camera.position.set(3.15, .93, 4.78);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0, 0.15);
+controls.target.set(0, -.075, .15);
 controls.enableDamping = true; controls.minDistance = 2.4; controls.maxDistance = 12;
 const ro = new ResizeObserver(() => { const w=stage.clientWidth, h=stage.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); });
 ro.observe(stage);
@@ -169,7 +169,7 @@ const sdf0=p=>{   // trilinear in the grid; outside it, the distance to the grid
 const sdfN=p=>{ const e=0.01, g=new V3(); for(const [k,ax] of [['x',0],['y',1],['z',2]]){ const q1=p.clone(), q2=p.clone(); q1.setComponent(ax,q1.getComponent(ax)+e); q2.setComponent(ax,q2.getComponent(ax)-e); g[k]=sdf(q1)-sdf(q2); } return g.normalize(); };
 /* The sculpt sets the head shape. Taper the last little bit of growth
    across the nape, mapping mesh, landmarks and distance field together. */
-const EYE_FWD=.031, EYE_DROP=.013, HEAD_GROW=.035;
+const HEAD_GROW=.035;
 const inflate=(()=>{
   const ey=(META.eyeL[1]+META.eyeR[1])/2, ez=(META.eyeL[2]+META.eyeR[2])/2, C=new V3(0,ey-0.02,ez-0.09), N=C.clone().add(new V3(0,-0.24,-0.22)), D=C.clone().sub(N).normalize();
   const t=p=>(p.clone().sub(N).dot(D)+0.02)/0.22, f=p=>1+HEAD_GROW*ss(0,1,t(p));
@@ -201,14 +201,9 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
   }
 }
 const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+META.eyeR[1])/2, EZ=(META.eyeL[2]+META.eyeR[2])/2;   // the two side views disagree a little: use the mean of both eyes
-// Fit both orbits to the curved face, bird's right first as in LEG.
-const eyesB=[new V3(-EX,EY,EZ),new V3(EX,EY,EZ)].map(e=>{
-  e.z+=EYE_FWD;
-  e.y-=EYE_DROP;
-  e.addScaledVector(sdfN(e),-sdf(e));
-  e.x-=Math.sign(e.x)*.016;
-  return e;
-});
+// The two sockets are mirror images. Recess each globe just inside the
+// feather line, leaving the lateral gaze independent of the eyelid angle.
+const eyesB=[-1,1].map(side=>new V3(side*(EX-.031),EY-.016,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
 const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
 const ND=CH.clone().sub(NP).normalize();
@@ -223,25 +218,12 @@ function headW(p){
   return (t-k/2)/(1-k);
 }
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
-// Seat each eye ring in the tangent plane of its socket. The rounded
-// forehead slopes more steeply at the brow than at the cheeks.
-const eyeDirs=eyesB.map(e=>{
-  const {position,normal}=skinSrc.geometry.attributes;
-  const axis=new V3(), p=new V3();
-  for(let i=0;i<position.count;i++){
-    const d=p.fromBufferAttribute(position,i).distanceTo(e);
-    if(d<0.07) axis.addScaledVector(p.fromBufferAttribute(normal,i),1-d/0.07);
-  }
-  // Blend the temple slope with a sideways axis.
-  const lateral=new V3(Math.sign(e.x),.065,0).normalize();
-  return axis.normalize().lerp(lateral,.32).normalize();
-});
-// The painted skin, feather mask and lid share the same slanted oval.
-const EYE_RADIUS=.100, EYE_DEPTH=EYE_RADIUS-.0095, EYE_W=.060, EYE_H=.043;
-const socketRecess=r=>.045*ss(1.51,.76,r);
+// A shallow oval cut on the slope between the temple and the brow.
+const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.083,.572).normalize());
+const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.010, EYE_W=.047, EYE_H=.0368;
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
-  across.applyAxisAngle(normal,origin.x>0?.15:-.15);
+  across.applyAxisAngle(normal,origin.x>0?.116:-.116);
   const up=new V3().crossVectors(normal,across);
   return {
     normal,across,up,
@@ -250,14 +232,12 @@ const sockets=eyesB.map((origin,k)=>{
       return d.dot(normal)<-.11?Infinity:Math.hypot(d.dot(across)/EYE_W,d.dot(up)/EYE_H);
     },
     point(x,y,z=0){ return origin.clone().addScaledVector(across,x).addScaledVector(up,y).addScaledVector(normal,z); },
-    surface(p){
-      let lo=-.09, hi=.045;
-      for(let i=0;i<12;i++){
-        const h=(lo+hi)*.5;
-        if(sdf(p.clone().addScaledVector(normal,h))>0) hi=h;
-        else lo=h;
-      }
-      return (lo+hi)*.5;
+    // A common seat for the lid and surrounding skin. Keep the transition
+    // smooth on the steeper cheek so it never pokes through the pink rim.
+    recess(p,r){
+      const depth=p.clone().sub(origin).dot(normal);
+      const seat=THREE.MathUtils.lerp(-.036,-.004,ss(.87,1.48,r));
+      p.addScaledVector(normal,(seat-depth)*ss(2.16,1.36,r));
     }
   };
 });
@@ -288,7 +268,7 @@ function breastPaint(p,c){
   const collar=Math.exp(-(((flow-.083+.098*(tufts-.5))/.056)**2));
   const tipsBelow=Math.exp(-(((flow-.012+.055*(tips-.5))/.037)**2))*ss(.122,-.174,x);
   const bib=Math.exp(-(((flow+.075)/.058)**2));
-  const mixing=ss(.22,.81,z)*(.115+.42*collar+.20*tipsBelow+.23*tufts+.10*tips);
+  const mixing=ss(.22,.81,z)*(.115+.39*collar+.20*tipsBelow+.23*tufts+.10*tips);
   const grey=BREAST.clone().lerp(BAR,mixing).multiplyScalar(1-.27*bib+.17*(tips-.5)+.12*(fine-.5));
   const pigment=ss(.20,.65,z)*ss(.51,.26,y);
   const ivory=ss(hem+.048,hem-.118,y)*ss(-.32,.16,z)*(1-.59*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
@@ -296,51 +276,66 @@ function breastPaint(p,c){
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.27*ivory*flank);
 }
-const FACE_W=col('#f7f4ef'), FACE_K=col('#28272a'), CHIN=col('#d5cbbd'), NECK_GREY=col('#737273');
+// Follow the fold into the cream primaries. The vanes converge
+// along the same arc as the relief on the sculpted wing.
+function wingPaint(p,n,c){
+  const {x,y,z}=p;
+  const side=ss(.112,.31,Math.abs(x))*ss(.14,.70,Math.abs(n.x));
+  if(!side||z<-.58||z>.55) return;
+  const d=y+.177-.341*z-.104*z*z;
+  const fold=.345-.75*(y-.05)**2+.48*(y-.06)-z;
+  const feather=ss(-.04,.054,d)*ss(.316,.13,y-.34*z)*ss(-.587,-.352,z);
+  const margin=ss(-.11,.076,fold);
+  const band=(a,b)=>Math.exp(-((a/b)**2));
+  const shoulder=side*feather*ss(.52,.32,z)*ss(-.27,.15,z);
+  const arc=Math.abs(x)+.65*(.265+.8*z-y);
+  const along=z+.47;
+  const fan=(arc-.39*along)/(.086+.056*along);
+  const vanes=Math.cos(2*Math.PI*fan);
+  const accents=.098*vanes-.17*band(d-.055,.014);
+  c.multiplyScalar(1+shoulder*(margin*(-.023+accents)-.22*band(fold,.027)+.147*band(fold+.055,.035)));
+}
+const FACE_W=col('#f6f4ef'), FACE_K=col('#252429'), CHIN=col('#dad0c5'), NECK_GREY=col('#7b7a7a');
 function facePaint(p,c){
   const {x,y,z}=p, ax=Math.abs(x), w=ss(.39,.52,z)*ss(.115,.18,y);
   if(!w) return c;
   const a=Math.atan2(y-CH.y,z-CH.z), noise=vnoise(51*x+8,5.6*a)-.5;
-  // The cheeks wrap around the sides, leaving the throat between them.
-  const az=Math.atan2(ax,z-.74), centre=.370+.039*ss(.76,1.93,az)+.042*ss(1.46,2.38,az)+.006*Math.sin(4*az+6*x);
-  const tufts=vnoise(az*8+3*x,y*58)-.5;
-  const cheek=Math.hypot((az-1.235)/(.86+.30*ss(1.55,2.31,az)),(y-centre)/(.087+.020*ss(1.53,.76,az)));
-  // The profile patch curves down toward the jaw and rounds
-  // off into the grey neck. Keep the wrap onto the front of the cheek.
-  const sideCheek=Math.hypot((z-.728)/.194,(y-.374-.023*ss(.79,.61,z))/.110);
-  const sideBlend=ss(.945,.801,z)*ss(.090,.199,ax);
-  const cheekEdge=THREE.MathUtils.lerp(cheek,sideCheek,sideBlend)+noise*.038+tufts*.122;
-  const feathers=(1-ss(.78,1.14,cheekEdge))
-    *(1-.68*ss(.14,.075,ax)*ss(.382,.295,y)*ss(.87,1,z));
-  const top=EY-.070+.040*ss(.92,.61,z)+noise*.024;
-  const nape=.461+.33*ax+.051*noise;
-  const cap=ss(top-.027,top+.016,y)*ss(nape-.06,nape+.05,z);
-  const chin=ss(.271,.354,y+noise*.021)*ss(.438,.408,y)*ss(.847,.973,z);
-  const chinDown=ss(.156,.038,ax)*ss(.790,.958,z)*ss(.224,.324,y+noise*.012)*ss(.423,.361,y);
-  const bib=ss(.207,.31,y)*ss(.66,.91,z);
-  const neck=ss(.45,.65,z)*ss(.98,.82,z)*ss(.19,.40,y);
-  const face=BREAST.clone().lerp(NECK_GREY,.62*neck).lerp(FACE_K,.66*bib*(1-chin)).lerp(CHIN,chin)
-    .lerp(FACE_K,cap*(1-.57*chin)).lerp(FACE_W,feathers);
-  // Short dark loral feathers turn under the front of the eye.
-  const lowerLores=ss(.884,.944,z)*ss(.349,.416,y)*ss(.108,.186,ax)
-    *ss(.488,.454,y)*ss(.990,.961,z);
-  face.lerp(FACE_K,.60*lowerLores*(.58+.42*ss(.24,.76,tufts+.5)));
-  // A warmer shade follows the lower cheek into the throat.
-  const cheekShade=ss(centre+.028,centre-.097,y)*feathers;
-  face.lerp(CHIN,cheekShade*(.13+.16*vnoise(az*14+7*y,47*y-3*az)));
-  // Dark short feathers trace the lower edge of the white cheek.
-  const cheekHem=ss(.91,1.035,cheekEdge)*ss(1.25,1.10,cheekEdge)
-    *ss(centre+.035,centre-.042,y)*ss(.54,.89,az);
-  face.lerp(FACE_K,.37*cheekHem);
-  // One broad pale tuft on the cap, with smaller flecks on the opposite brow.
-  const fleck=vnoise(96*x+1.5*a,a*12)+.34*vnoise(171*x+3*a,a*34);
-  const streak=(u,b)=>1-ss(b*.43,b,Math.abs(x-u)+.042*noise);
-  const tuft=streak(.080-.013*a,.082)*ss(.29,.52,a+.25*noise)*ss(1.68,.70,a+.35*noise);
-  const brow=ss(.20,.40,a)*ss(1.02,.54,a+.10*noise)*ss(.168,.034,ax);
-  const speckles=brow*ss(.51,1.065,fleck)*(x<0?.79:.39);
-  const lores=ss(.894,.970,z)*ss(.023,.093,ax)*ss(.188,.101,ax)*ss(.438,.483,y)*ss(.567,.50,y);
-  face.lerp(FACE_W,Math.max(tuft*(.73+.26*ss(.24,.75,fleck)),speckles,.55*lores*ss(.72,1.04,fleck)));
-  face.lerp(FACE_W,.68*chinDown);
+  // The cheek bends round the jaw, rising up behind the eye. Use
+  // distance along the temple here so the back of the patch stays round.
+  const az=Math.atan2(ax,z-.74);
+  const tufts=vnoise(az*9+2*x,y*32)-.5;
+  const centre=.367+.034*ss(.794,.602,z);
+  const side=Math.hypot((z-.747)/.193,(y-centre)/.110);
+  const front=Math.hypot((az-1.065)/.66,(y-.361)/.106);
+  const edge=THREE.MathUtils.lerp(front,side,ss(.935,.819,z))+.03*noise+.065*tufts;
+  const feathers=ss(1.094,.856,edge);
+  const top=EY-.092+.043*ss(.93,.66,z)+noise*.017;
+  const nape=.46+.33*ax+.033*noise;
+  const cap=ss(top-.023,top+.011,y)*ss(nape-.056,nape+.049,z);
+  const chin=ss(.213,.302,y+tufts*.012)*ss(.402,.333,y)*ss(.878,.973,z);
+  const bib=ss(.155,.24,y)*ss(.60,.912,z);
+  const neck=ss(.39,.57,z)*ss(.955,.733,z)*ss(.19,.40,y);
+  const face=BREAST.clone().lerp(NECK_GREY,.67*neck).lerp(FACE_K,.59*bib)
+    .lerp(CHIN,chin).lerp(FACE_K,cap);
+  const shade=ss(centre+.025,centre-.09,y);
+  const line=ss(.95,1.04,edge)*ss(1.23,1.09,edge)*shade*ss(.40,.83,az);
+  face.lerp(FACE_K,.57*line).lerp(FACE_W,feathers).lerp(CHIN,shade*feathers*(.33+.2*tufts));
+  // Dark lores frame the white cheek and separate it from the bill.
+  const lores=ss(.864,.924,z)*ss(.348,.418,y+tufts*.038)*ss(.093,.127,ax)*ss(.526,.472,y);
+  face.lerp(FACE_K,lores*.995);
+
+  // Swept-back white streaks and the larger patch on Mona's left brow.
+  const grain=x+.013*a+.009*Math.sin(3*a-7*x);
+  const fleck=vnoise(78*grain,a*4.5);
+  const stripe=(u,b)=>ss(b,b*.50,Math.abs(grain-u)+.016*noise);
+  const tuft=stripe(.086,.074)*ss(.156,.406,a+.20*noise)*ss(1.53,.65,a+.28*noise);
+  const brow=ss(.11,.36,a)*ss(1.03,.489,a+.26*noise);
+  const streaks=.37*stripe(-.083,.025)+.62*stripe(-.023,.018)+.28*stripe(-.047,.015);
+  face.lerp(FACE_W,Math.max(tuft*(.78+.22*fleck),brow*streaks*(.22+.68*fleck)));
+  // A few swept-back filaments break the solid cap over the temples.
+  const arc=z+.09*x;
+  const browEdge=ss(.517,.559,y)*ss(.605,.57,y)*ss(.13,.18,ax);
+  face.lerp(FACE_W,.15*browEdge*ss(.36,.95,vnoise(arc*14,118*y)));
   return c.clone().lerp(face,w);
 }
 
@@ -409,19 +404,23 @@ const AO_K=0.55;
 function aoAt(p,n){ let o=0; const q=new V3(); for(let i=1;i<=5;i++){ const h=0.05*i; q.copy(p).addScaledVector(n,h); o+=(h-Math.max(0,sdf(q)))/Math.pow(2,i); } return 1-AO_K*Math.min(1,Math.max(0,o*4)); }
 const skinGeo=skinSrc.geometry.clone();
 const skin={};
-const eyeMargin=col('#b47a72');
 {
   const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=new Float32Array(P.count), sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3();
   const nn=new V3();
   for(let i=0;i<P.count;i++){
     p.fromBufferAttribute(P,i); W[i]=headW(p);
     const radii=sockets.map(s=>s.radius(p)), r=Math.min(...radii);
-    if(r<1.51){
+    if(r<2.16){
       const socket=sockets[radii.indexOf(r)];
-      p.addScaledVector(socket.normal,-socketRecess(r));
-      P.setXYZ(i,p.x,p.y,p.z);
+      W[i]=THREE.MathUtils.lerp(W[i],1,ss(2.16,1.45,r));
+      socket.recess(p,r);
     }
-    sm[i]=ss(.66,1.07,r);
+    // Let the jaw enter the cheek below the eye. Keep the centre of
+    // the chin in place to form the shallow notch under the bill.
+    const heel=ss(.824,.942,p.z)*ss(.234,.305,p.y)*ss(.47,.334,p.y);
+    p.z-=.029*heel*ss(.022,.16,Math.abs(p.x))*ss(.273,.352,p.y);
+    P.setXYZ(i,p.x,p.y,p.z);
+    sm[i]=ss(1.24,1.61,r);
     bk[i]=ss(.13,.24,p.distanceTo(BILL_ROOT))*(1-.66*ss(.14,.42,p.y))*(1-.84*ss(-.32,-.71,p.z))*ss(.91,1.57,r);
     nn.fromBufferAttribute(skinGeo.attributes.normal,i);
     const c=facePaint(p,breastPaint(p,texAt(U.getX(i),U.getY(i))));
@@ -437,12 +436,14 @@ const eyeMargin=col('#b47a72');
     c.lerp(BELLY,.78*white);
     const wing=ss(.46,.04,p.z)*ss(-.62,-.33,p.z)*ss(-.25,-.14,p.y);
     c.multiplyScalar((1+.068*wing*ss(.40,.81,nn.y)-.100*wing*ss(.48,.92,Math.abs(nn.x)))*aoAt(p,nn));
-    // The bare skin where the eyelid meets the short down.
-    const lidEdge=ss(.97,1.048,r)*ss(1.17,1.099,r);
-    c.lerp(eyeMargin,.39*lidEdge);
+    c.lerp(FACE_K,ss(1.88,1.39,r)*.98);
     tintCoat(p,c);
+    wingPaint(p,nn,c);
     cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
   }
+  // Store the coordinates before neck skinning so the fine grain turns
+  // with the bird and stays attached when the shells inflate.
+  skinGeo.setAttribute('rest',skinSrc.geometry.attributes.position);
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
@@ -468,24 +469,79 @@ const skinMat=new THREE.MeshStandardMaterial({vertexColors:true,color:0xd9d9d9,r
 const skinMesh=new THREE.Mesh(skinGeo,skinMat); skinMesh.frustumCulled=false;
 body.add(skinMesh);
 
+/* Fine, tapered strokes in the direction of feather growth. The tile
+   repeats on the bird, with a separate seed from the moving feathers. */
+function plumageGrain(){
+  const tile=document.createElement('canvas'), S=512;
+  tile.width=tile.height=S;
+  const g=tile.getContext('2d');
+  g.fillStyle='#808080'; g.fillRect(0,0,S,S);
+  for(let i=0;i<8400;i++){
+    const x=hash(8*i)*S, y=hash(8*i+1)*S;
+    const broad=i<1150, length=(30+hash(8*i+2)*69)*(broad?1.5:1);
+    const width=(.43+hash(8*i+3)*1.13)*(broad?3:1);
+    const bend=(hash(8*i+4)-.5)*length*.19;
+    g.fillStyle=hash(8*i+5)<.5?'white':'black';
+    g.globalAlpha=(broad?.17:.42)*(.45+.55*hash(8*i+6));
+    for(const dx of [-S,0,S]) for(const dy of [0,-S]){
+      const a=x+dx, b=y+dy;
+      if(a<-18||a>S+18||b+length<0) continue;
+      g.beginPath(); g.moveTo(a,b);
+      g.quadraticCurveTo(a-width,b+length*.5,a+bend,b+length);
+      g.quadraticCurveTo(a+width,b+length*.5,a,b); g.fill();
+    }
+  }
+  const t=new THREE.CanvasTexture(tile);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping; t.anisotropy=4;
+  return t;
+}
+
 /* down shells */
-const shellU={uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
 return 0.58*mix(vec3(0.30,0.25,0.21),vec3(1.0,0.95,0.89),hemi)+0.78*wk*wk*vec3(1.0,0.9,0.8)+0.45*max(dot(n,r),0.0)+0.25*max(dot(n,f),0.0);}
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
-const SVS=`uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
-void main(){vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const SFS=LIGHT_GLSL+`uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+const SVS=`attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+void main(){vRest=rest;vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+const SFS=LIGHT_GLSL+`varying vec3 vRest; uniform sampler2D uGrain; uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){float h=mix(0.5,texture2D(uTex,vUv*uRep).r,0.16);float th=uLayer*0.85+0.05;float a=smoothstep(th-0.25,th+0.25,h)*(1.0-0.45*uLayer);vec3 n=normalize(vN);a*=mix(1.0,smoothstep(0.12,0.45,abs(dot(n,normalize(vV)))),smoothstep(0.3,0.6,uLayer));if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill); // same lights as the feather cards, so down and feathers match
-// Both UV charts run from crown to tail. Stretch the soft down pattern
-// along that grain, filtering the fine strokes as they fall below a pixel.
-vec2 grain=vUv*vec2(19.0,2.8);
-float close=1.0-smoothstep(0.014,0.046,length(fwidth(grain)));
-float shafts=texture2D(uTex,grain+0.008*h).r;
-vec3 c=vC*light*mix(0.93,1.0,uLayer)*(1.0+0.305*close*(shafts-0.5))+rimGlow(n,normalize(vV));gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
+// Change the direction of the fine down gradually. It runs from the
+// bill to the nape on the crown and fans down across the breast.
+vec3 p0=vRest;
+float face=smoothstep(.40,.62,p0.z)*smoothstep(.12,.36,p0.y);
+float crown=smoothstep(.44,.556,p0.y);
+float cheek=smoothstep(.116,.22,abs(p0.x))*face*(1.-crown);
+vec2 breast=vec2(p0.x*(1.+.31*p0.y)+.006*sin(15.*p0.y+9.*p0.x),p0.y+.23*p0.z);
+vec2 mantle=vec2(p0.x+.13*p0.y,p0.z+.54*p0.y);
+vec2 side=vec2(p0.y-.28*p0.z+.035*sin(11.*p0.z),p0.z);
+vec2 cap=vec2(p0.x*(1.+.76*(p0.z-.77)),p0.z-.58*p0.y);
+// Over the folded wing the flow follows the long vanes instead of
+// wrapping around the flank. Along the belly it sweeps towards the tail.
+float chest=smoothstep(.34,.70,p0.z)*smoothstep(-.40,-.11,p0.y);
+float flank=smoothstep(.13,.33,abs(p0.x));
+vec2 wing=vec2(p0.y-.54*p0.z+.013*sin(5.*p0.z),p0.z);
+
+float grain=mix(texture2D(uGrain,mantle*2.16).r,texture2D(uGrain,wing*2.48).r,flank);
+grain=mix(grain,texture2D(uGrain,breast*2.77).r,chest);
+grain=mix(grain,texture2D(uGrain,side*3.35).r,cheek);
+grain=mix(grain,texture2D(uGrain,cap*3.68).r,crown*face);
+float streak=grain-.5;
+// In the cap, split the tips of the white streaks into fine barbs.
+float tuft=face*smoothstep(.49,.572,p0.y);
+float lightness=smoothstep(.009,.67,vC.r);
+float tips=smoothstep(.14,.91,lightness+.89*streak);
+vec3 pigment=mix(vC, mix(vec3(.014,.015,.017),vec3(.89,.86,.82),tips),.50*tuft);
+// Short white feathers at the lores either side of the bridge.
+float bridge=smoothstep(.91,.953,p0.z)*smoothstep(.072,.125,abs(p0.x))
+  *smoothstep(.416,.49,p0.y)*(1.-smoothstep(.50,.557,p0.y));
+float flick=texture2D(uGrain,vec2(p0.x-.14*p0.y,p0.y)*3.65).r;
+pigment+=vec3(.255)*bridge*smoothstep(.53,.94,flick);
+vec3 coat=pigment*(1.+streak*mix(.70,1.48,face));
+vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
+gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
@@ -540,54 +596,60 @@ function section(table,u){
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
   // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
-  // Preserve the upper flare and deepen the lower jaw near the cheek.
-  // Taper the outside of the lower jaw steadily from the heel.
+  // The arched upper bill overhangs a broad, round-ended lower plate.
   const profile=[
-    [-.145,.082,-.053,-.1324,.089,.0926],
-    [-.104,.111,-.048,-.1441,.119,.1202],
-    [-.072,.124,-.044,-.1594,.137,.1380],
-    [-.038,.124,-.041,-.1679,.138,.1415],
-    [.0019,.108,-.038,-.1691,.126,.1330],
-    [.041,.081,-.0449,-.1641,.103,.1230],
-    [.078,.048,-.0556,-.1556,.081,.1040],
-    [.1124,.0124,-.0713,-.1449,.063,.0790],
-    [.1476,-.0285,-.088,-.1343,.046,.0510],
-    [.1744,-.0685,-.0993,-.1249,.030,.0280],
-    [.1955,-.099,-.109,-.1193,.014,.0100],
-    [.2035,-.1067,-.1121,-.1166,.008,.0060],
-    [.2071,-.1107,-.1134,-.1150,.004,.0036],
-    [.208,-.1136,-.1136,-.1136,0,0],
-    [.208,-.1136,-.1136,-.1136,0,0],
-    [.208,-.1136,-.1136,-.1136,0,0],
+    [-.144,.058,-.048,-.097,.065,.075],
+    [-.104,.089,-.042,-.123,.087,.115],
+    [-.075,.106,-.038,-.142,.111,.135],
+    [-.041,.117,-.047,-.154,.130,.143],
+    [-.008,.109,-.040,-.156,.132,.136],
+    [ .030,.091,-.046,-.155,.115,.122],
+    [ .064,.066,-.054,-.148,.095,.101],
+    [ .108,.024,-.066,-.140,.069,.075],
+    [ .150,-.023,-.081,-.129,.048,.050],
+    [ .184,-.065,-.095,-.120,.027,.025],
+    [ .203,-.092,-.103,-.114,.013,.011],
+    [ .211,-.102,-.106,-.110,.007,.005],
+    [ .214,-.105,-.107,-.108,.003,.002],
+    [ .215,-.107,-.107,-.107,0,0],
+    [ .215,-.107,-.107,-.107,0,0],
+    [ .215,-.107,-.107,-.107,0,0]
   ];
-  // Half a cross section, from ridge to keel. The two narrow bands at the
-  // edge give it a pale bevel and a small recess in one contiguous surface.
+  // Ridge to keel. The pale cutting edge rolls down into a fine seam.
   // Relative half width, height above/below gape, lower blend, bevel, recess.
   const cross=[
-    [-.31,.962,0,0,0],[0,1.025,0,0,0],[.31,.962,0,0,0],
-    [.645,.734,0,0,0],[.882,.466,0,0,0],[.994,.209,0,.06,0],
-    [1.009,.092,0,.42,0],[.992,.048,0,.97,0],
-    [.993,.006,.26,.81,.38],[.992,-.027,.76,.57,.61],
-    [1.001,-.079,.99,.67,.12],[1.011,-.185,1,.51,0],
-    [1.010,-.46,1,.12,0],[.925,-.77,1,0,0],
-    [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
+    [-.32,.968,0,0,0],[0,1.016,0,0,0],[.32,.968,0,0,0],
+    [.63,.822,0,0,0],[.84,.60,0,0,0],[.966,.34,0,.02,0],
+    [1.006,.137,0,.19,0],[1.012,.061,0,.64,0],
+    [1.007,.024,0,1,.13],[.994,.004,.18,.55,.88],
+    [.988,-.02,.84,.21,1],[.994,-.06,1,.46,.21],
+    [1.001,-.20,1,.24,0],[1.012,-.54,1,.04,0],
+    [.978,-.79,1,0,0],[.906,-.922,1,0,0],[.68,-.980,1,0,0],
+    [.34,-1,1,0,0],[0,-1,1,0,0],[-.34,-1,1,0,0]
   ];
-  const coral=col('#dc4852'), rose=col('#dc867e'), horn=col('#f3bfa4');
-  const bevel=col('#e8a99b'), crease=col('#ab5754');
+  const coral=col('#db414c'), rose=col('#dd7e79'), horn=col('#ffc8aa');
+  const bevel=col('#ffc6b2'), crease=col('#793e35');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.57,specularIntensity:.24,clearcoat:.039,clearcoatRoughness:.56,
-    emissive:0x81484a,emissiveIntensity:.27
+    vertexColors:true,roughness:.46,specularIntensity:.36,clearcoat:.07,clearcoatRoughness:.44,
+    emissive:0x903d42,emissiveIntensity:.12
   });
   // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
   const billSurface=[];
   mat.onBeforeCompile=shader=>{
+    shader.uniforms.hornGrain={value:downTex};
     shader.vertexShader=`attribute vec3 billSurface;
+varying vec2 vHorn;
 varying vec3 vBillSurface;
 `+shader.vertexShader.replace('#include <color_vertex>',
-      '#include <color_vertex>\n  vBillSurface = billSurface;');
+      '#include <color_vertex>\n  vBillSurface = billSurface; vHorn = vec2(position.x + .46*position.y, position.z-.7*position.y);');
     shader.fragmentShader=`varying vec3 vBillSurface;
+varying vec2 vHorn;
+uniform sampler2D hornGrain;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  float grain = texture2D(hornGrain, vHorn*8.).r;
+  float fine = 1. - smoothstep(.004, .013, length(fwidth(vHorn)));
+  diffuseColor.rgb *= 1. + .087*fine*(grain-.5);
   float oval = dot(vBillSurface.xy, vBillSurface.xy);
   float opening = 1.0 - smoothstep(0.49, 1.12, oval);
   vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vBillSurface.y));
@@ -595,44 +657,37 @@ varying vec3 vBillSurface;
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vBillSurface.z;');
   };
-  const billGeometry=loft(100,144,(t,u)=>{
-    const [z,top,seam,bottom,wu,wl]=section(profile,t);
-    // Raise the closed cutting edge near the hinge to give the lower jaw more depth.
-    const gape=seam+.017*ss(-.121,-.028,z)*ss(.148,.047,z);
+  const billGeometry=loft(108,160,(t,u)=>{
+    const [z,top,gape,bottom,wu,wl]=section(profile,t);
     const [w,h,lower,edge,recess]=section(cross,Math.abs(2*u-1));
-    const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
-    const ridge=ss(.45,.035,w)*ss(.046,.176,z)*(1-lower);
-    const shoulder=1+.082*root*ss(.29,.71,h)*ss(.994,.76,h);
-    // Ease the flare into the cheek over a wider arc at the back of the gape.
-    const corner=ss(.083,-.041,z)*ss(.65,.96,w);
-    const jawBlend=THREE.MathUtils.lerp(ss(.13,-.25,h),ss(.19,-.65,h),corner);
-    const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
-    const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
-    // Draw in the round lower flank just in front of the cheek.
-    const flank=1-.073*jawBlend*ss(.086,-.042,z)*ss(.06,-.53,h)*ss(-1.02,-.70,h);
-    const heelFlare=.0030*jawBlend*ss(.076,-.028,z)*ss(-.12,-.57,h)*ss(-1.04,-.88,h);
-    const x=(u<.5?1:-1)*w*(width+heelFlare)*flank;
-    const bend=.005*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
-    // Seat the lower heel beneath the chin, with a shallow V at the midline.
-    const centre=THREE.MathUtils.clamp(1-(Math.hypot(x,.004)-.004)/.109,0,1);
-    const chinSeat=centre*ss(.093,-.045,z)*ss(-0.41,-0.95,h);
-    const tipLift=.015*ss(.016,.207,z);
-    const keelLift=.005*ss(-.03,.083,z)*ss(.174,.102,z)*ss(-.30,-.93,h);
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.039*chinSeat+tipLift+keelLift;
-    const lowerSide=ss(.062,-.060,z)*ss(-.03,-.35,h)*ss(-1,-.64,h)*ss(.49,.98,w);
-    // The outer heel reaches back into the cheek beside the chin notch.
-    const heel=ss(.073,-.042,z)*ss(-.06,-.43,h)*ss(-1,-.74,h)*ss(.52,.98,w);
-    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat-.014*heel-.010*lowerSide;
-    const p=new V3(x,y+.003*lowerSide,zz).multiplyScalar(scale).add(BILL_ROOT);
-    const lip=ss(-.069,.075,z)*(1-.49*ivory);
-    const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.29*ridge*(1-ivory));
-    c.lerp(bevel,edge*.50*lip).lerp(crease,recess*.24*lip);
-    const nostrilY=h-.632;
-    billSurface.push((z-.017+.032*nostrilY)/.007,nostrilY/.082,.26*ss(-.76,-.99,h));
-    const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
-    const seat=ss(.001,.034,sdf(p)+fringe);
-    const grain=.052*(vnoise(u*89+z*2.4,t*4)-.5)+.024*(vnoise(u*37,t*17)-.5);
-    c.multiplyScalar(.87+.13*seat+grain);
+    const root=ss(.092,-.039,z);
+    const jaw=ss(.19,-.53,h);
+    const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-.046*root);
+    const x=(u<.5?1:-1)*w*width;
+    const mid=ss(.046,.125,z)*ss(.20,.14,z);
+    const bend=.003*w*w*mid*ss(.8,0,Math.abs(h));
+    // Raise the centre of the heel towards the chin and draw the sides
+    // back beneath the cheek feathers. Both blend out before the tip.
+    const centre=Math.max(0,1-Math.hypot(x,.004)/.125);
+    const notch=ss(.067,-.022,z)*ss(-.65,-.985,h)*centre;
+    // Soften the bottom corners into an elliptic section towards the
+    // tip, where the upper ridge turns over the end of the lower plate.
+    const keel=THREE.MathUtils.lerp(h,-Math.sqrt(Math.max(0,1-w*w)),
+      ss(-.2,-1,h)*ss(.028,.154,z)*.30);
+    const y=gape+(h>=0?h*(top-gape):keel*(gape-bottom))+bend+.034*notch;
+    const zz=z+.014*ss(.01,.212,z)-root*w*w*(.028+.021*jaw)
+      -.006*jaw*ss(.055,.153,z)*ss(.215,.174,z);
+    const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
+    // The translucent keratin lightens towards the tip and cutting edge.
+    const ivory=ss(.075,.219,z), ridge=ss(.52,0,w)*(1-lower);
+    const c=coral.clone().lerp(rose,lower);
+    c.lerp(horn,ivory*(.83-.59*lower)+.12*ridge*(1-ivory));
+    c.lerp(bevel,.55*edge).lerp(crease,.36*recess*ss(.215,.166,z));
+    const nostrilY=h-.66;
+    billSurface.push((z-.020+.059*nostrilY)/.0059,nostrilY/.077,.39*ss(-.22,-.9,h)+.052*lower);
+    const seat=ss(-.016,.040,sdf(p));
+    const grain=.098*(vnoise(u*93+z*2.4,t*5)-.5)+.038*(vnoise(u*49,t*38)-.5);
+    c.multiplyScalar(.78+.22*seat+grain);
     return [p.sub(NP),c];
   },mat,headG);
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,3));
@@ -909,25 +964,42 @@ const colNear=(()=>{
     return b<0?new THREE.Color(0.5,0.5,0.5):new THREE.Color(D.getX(b),D.getY(b),D.getZ(b)); };
 })();
 
-/* The globe is a sphere. Only the cornea inside the lid is exposed,
-   with a narrow, rounded pink edge that joins the skin of the face. */
-const eyeMat=new THREE.MeshPhysicalMaterial({
-  vertexColors:true,roughness:.32,specularIntensity:.30,clearcoat:.047,clearcoatRoughness:.25
+/* The cornea reflects a soft window and its bright upper corner. Work
+   in the socket frame so the glint moves across the dome as the head
+   turns, and the lids pass over the reflection when Mona blinks. */
+const eyeGeo=new THREE.SphereGeometry(EYE_RADIUS,72,48);
+const eyeMat=new THREE.ShaderMaterial({
+  vertexShader:`
+    varying vec3 vNormalEye, vViewer;
+    void main(){
+      vNormalEye=normal;
+      vViewer=-modelViewMatrix[3].xyz*mat3(modelViewMatrix);
+      gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    }`,
+  fragmentShader:`
+    varying vec3 vNormalEye, vViewer;
+    void main(){
+      vec3 n=normalize(vNormalEye), view=normalize(vViewer);
+      vec2 p=n.xy;
+      float r=length(p);
+      float iris=smoothstep(.205,.29,r)*(1.-smoothstep(.337,.404,r));
+      float fibre=.85+.15*sin(atan(p.y,p.x)*63.+r*10.);
+      vec3 c=vec3(.006,.005,.008)+vec3(.038,.019,.014)*iris*fibre*(.66-p.y);
+      vec2 q=p-vec2(.16*view.x,.10*view.y);
+      vec2 window=(q-vec2(-.049,.145))*vec2(3.95,8.);
+      c+=vec3(.041,.046,.054)*exp(-dot(window,window));
+      float spot=length(q-vec2(-.057,.113));
+      float aa=max(.009,.65*fwidth(spot));
+      c+=vec3(1.46,1.52,1.63)*(1.-smoothstep(.045-aa,.045+aa,spot));
+      vec2 bounce=(q-vec2(.155,.029))*vec2(1.,.52);
+      c+=vec3(.14,.12,.108)*exp(-dot(bounce,bounce)*710.);
+      gl_FragColor=vec4(c,1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
 });
-const eyeGeo=new THREE.SphereGeometry(EYE_RADIUS,48,32);
-{
-  const pupil=col('#100e10'), iris=col('#352522'), p=eyeGeo.attributes.position, colors=[];
-  for(let i=0;i<p.count;i++){
-    const x=p.getX(i), y=p.getY(i), r=Math.hypot(x+.002,y-.001);
-    const variation=.80+.20*Math.sin(Math.atan2(y,x)*44);
-    const c=pupil.clone().lerp(iris,ss(.031,.052,r)*variation);
-    colors.push(c.r,c.g,c.b);
-  }
-  eyeGeo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-}
 const lidMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.84});
 const ringMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
-const glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
 const lids=[], upperLids=[];
 const upperLidMat=lidMat.clone();
 upperLidMat.color.set(0xc9b4b8);
@@ -940,10 +1012,6 @@ sockets.forEach(socket=>{
 
   const R=EYE_RADIUS;
   const globe=new THREE.Mesh(eyeGeo,eyeMat);
-  // The iris points to the side while the eyelids follow the temple.
-  const gaze=new V3(Math.sign(normal.x),normal.y,.08).normalize();
-  const localGaze=new V3(gaze.dot(across),gaze.dot(up),gaze.dot(normal));
-  globe.quaternion.setFromUnitVectors(new V3(0,0,1),localGaze);
   pivot.add(globe);
   const lidGeo=new THREE.SphereGeometry(R+.0009,40,20,0,2*Math.PI,0,Math.PI/2).rotateX(Math.PI/2);
   const lidColors=[], rimShadow=col('#3a2226'), lidSkin=col('#99666a');
@@ -963,51 +1031,38 @@ sockets.forEach(socket=>{
   pivot.add(upper);
   upperLids.push(upper);
 
-  const d=new V3(Math.sign(across.z)*.51,.205,1).normalize();
-  const catchlight=new THREE.Mesh(new THREE.CircleGeometry(.0036,24),glintMat);
-  catchlight.position.copy(d).multiplyScalar(R+.0003);
-  catchlight.quaternion.setFromUnitVectors(new V3(0,0,1),d);
-  pivot.add(catchlight);
-
-  const wet=col('#95615a'), pink=col('#cc8a82');
-  // Start the annulus inside the globe, arch over its rim and taper
-  // below the down at the outside so it has no free-standing edge.
+  // Shape the inner edge against the cornea and tuck the outer edge
+  // under the surrounding dark feathers. A row of small, connected
+  // beads follows the rim without narrowing the front of the aperture.
+  const shadow=col('#7f4643'), pink=col('#cd817c');
   const rim=[
-    [.879,-.002,0,0],[.879,-.002,0,0],
-    [.936,-.0003,.44,0],[.997,.0008,.90,0],[1.074,.0014,1,0],
-    [1.140,.0010,1,.03],[1.197,-.0007,.81,.20],[1.267,-.0029,.36,.78],
-    [1.37,-.0052,.07,.99],[1.50,-.007,0,1],
-    [1.63,-.009,0,1],[1.63,-.009,0,1]
+    // radius, elevation, pink, feather blend
+    [.88,-.005,0,0],[.88,-.004,0,0],
+    [.94,-.0002,.23,0],[.99,.0012,.84,0],
+    [1.095,.002,1,0],[1.19,.0018,.98,0],[1.27,.0007,.75,.02],
+    [1.34,-.001,.27,.41],[1.46,-.002,0,.93],
+    [1.53,-.014,0,1],[1.56,-.024,0,1],[1.56,-.024,0,1]
   ];
-  loft(40,256,(t,u)=>{
+  loft(36,240,(t,u)=>{
     const [r,h,blush,feather]=section(rim,t);
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
-    // Rounded papillae grow out of a continuous rim and taper into the feather line.
-    const phase=29*a+.49*Math.sin(3*a)+.28*Math.sin(7*a+.4);
-    const scallop=Math.cos(phase);
-    const grain=ss(.98,1.09,r)*ss(1.29,1.16,r);
-    const beadRadius=1.109+.013*Math.sin(5*a+.5);
-    const bead=ss(1.05,.12,(1-scallop)*.79+((r-beadRadius)/.092)**2);
-    const rimRadius=r+.030*grain*(scallop+.15);
-    // The inner edge of the lid covers more of the globe at the rear.
-    // Leave the forward corner open, where the eye is seen edge-on.
-    const rear=ss(.35,-.72,cos*Math.sign(across.z));
-    const inner=ss(1.22,.94,r);
-    const x=EYE_W*rimRadius*cos*(1-rear*(.034+.115*inner));
-    const y=EYE_H*rimRadius*sin*(1-.14*cos*cos)*(1-.088*inner);
-    const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(rimRadius);
-    const cornea=Math.sqrt(Math.max(.0001,R*R-x*x-y*y))-EYE_DEPTH;
-    const outerLid=ss(.97,1.084,r)*ss(1.58,1.32,r);
-    const frontCorner=ss(.03,.84,cos*Math.sign(across.z));
-    const c=wet.clone().lerp(pink,blush*(.83-.17*sin)*(1-.24*frontCorner*outerLid));
-    if(feather>0) c.lerp(colNear(p.clone().addScaledVector(normal,z)),feather);
-    c.multiplyScalar(1+.155*bead-.055*grain+.052*grain*(vnoise(29*cos+5*r,29*sin+5*r)-.5));
-    // Nestle the beakward rim into the short feathers to expose a little more cornea.
-    const fore=ss(.002,.030,x*across.z+y*up.z);
-    const edge=THREE.MathUtils.lerp(cornea,z+.001,ss(.91,1.43,r))+h+.0020*bead
-      -.0014*fore*grain;
-    const rimHeight=THREE.MathUtils.lerp(edge,Math.max(edge,skin+.0017),ss(.92,1.07,r)*ss(1.52,1.26,r));
-    return [p.addScaledVector(normal,rimHeight).sub(NP),c];
+    const phase=26*a+.41*Math.sin(3*a)+.25*Math.sin(7*a+.4);
+    const bead=Math.max(0,1-((r-1.12)/.165)**2-.48*(1-Math.cos(phase)));
+    const radius=r+.008*Math.cos(phase)*ss(.9,1.2,r)*ss(1.4,1.23,r);
+    const x=EYE_W*radius*cos, y=EYE_H*radius*sin;
+    const p=socket.point(x,y);
+    // Continue at nearly constant depth outside the cornea. Following
+    // its full curvature here would hide the inner rim in a frontal view.
+    const cornea=Math.sqrt(R*R-(x*x+y*y)/Math.max(1,r*r))-EYE_DEPTH;
+    const edge=cornea
+      -.0067*ss(.92,1.32,r)*ss(1.83,1.42,r)*cos*cos;
+    const c=shadow.clone().lerp(pink,blush*(.85-.12*sin));
+    c.multiplyScalar(1+.14*bead);
+    c.lerp(FACE_K,feather);
+    // Keep the rim above both rotating lids even at the widest section.
+    const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
+    const surface=Math.max(edge+h,lid-.008*ss(1.07,.90,r));
+    return [p.addScaledVector(normal,surface+.00129*bead*bead).sub(NP),c];
   },ringMat,headG);
 });
 
@@ -1028,7 +1083,7 @@ const bodyDefs=[], headDefs=[];
     const w=1-u-v, p=bary(P,t,u,v,w,new V3()), n=bary(Nn,t,u,v,w,new V3()).normalize();
     if(p.z>EZ+0.05&&Math.abs(p.x)<0.2&&p.y<EY+0.1) continue;   // keep the bill hinge clear
     const eyeDistance=Math.min(...sockets.map(s=>s.radius(p)));
-    if(eyeDistance<1.29) continue;
+    if(eyeDistance<1.73) continue;
     const head=headW(p)>=0.95;
     // Reserve the last draws for the finer head down. The tail beyond
     // the folded primaries has its own layer of long moving feathers.
@@ -1040,7 +1095,14 @@ const bodyDefs=[], headDefs=[];
     const neck=ss(0.09,0.25,p.y)*ss(0.25,0.48,p.z);
     const r=rnd(), L=(head?.041+.040*ss(1.33,2.35,eyeDistance):0.16*(1-0.55*neck)*(1-0.29*ss(0.2,-0.25,p.z))*Math.min(1,0.4+p.distanceTo(tailTip)))*(0.88+0.24*r);
     const root=p.clone().addScaledVector(tt,-L*0.55); root.addScaledVector(sdfN(root),-sdf(root));
-    if(head&&sockets.some(s=>{ for(let f=0;f<=1;f+=0.25) if(s.radius(root.clone().addScaledVector(tt,L*f))<1.25+.27*f) return true; return false; })) continue;   // keep cards clear of the lid
+    // The down is continuous around each socket. Allow for the full
+    // width of the moving vanes when keeping them clear of the rim.
+    if(eyeDistance<4&&sockets.some(s=>{
+      for(let f=0;f<=1;f+=.25){
+        if(s.radius(root.clone().addScaledVector(tt,L*f))<1.52+L*.31/EYE_H) return true;
+      }
+      return false;
+    })) continue;
     const sh=0.95+0.1*rnd(), color=colNear(root.clone().lerp(p,0.7)).multiplyScalar(sh), color2=colNear(root.clone().addScaledVector(tt,L*0.95)).multiplyScalar(sh);   // the card shades from the colour under its root to the colour under its tip
     if(head){
       const eyeK=ss(0.86,0.72,Math.max(...eyeDirs.map(e=>p.clone().sub(CH).normalize().dot(e))));
