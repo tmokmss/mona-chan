@@ -917,7 +917,7 @@ const eyeGeo=new THREE.SphereGeometry(EYE_RADIUS,48,32);
   for(let i=0;i<p.count;i++){
     const x=p.getX(i), y=p.getY(i), r=Math.hypot(x+.002,y-.001);
     const variation=.80+.20*Math.sin(Math.atan2(y,x)*44);
-    const c=pupil.clone().lerp(iris,ss(.033,.057,r)*variation);
+    const c=pupil.clone().lerp(iris,ss(.031,.052,r)*variation);
     colors.push(c.r,c.g,c.b);
   }
   eyeGeo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
@@ -960,7 +960,7 @@ sockets.forEach(socket=>{
   pivot.add(upper);
   upperLids.push(upper);
 
-  const d=new V3(Math.sign(across.z)*.18,.29,1).normalize();
+  const d=new V3(Math.sign(across.z)*.51,.205,1).normalize();
   const catchlight=new THREE.Mesh(new THREE.CircleGeometry(.0036,24),glintMat);
   catchlight.position.copy(d).multiplyScalar(R+.0003);
   catchlight.quaternion.setFromUnitVectors(new V3(0,0,1),d);
@@ -986,10 +986,17 @@ sockets.forEach(socket=>{
     const beadRadius=1.109+.013*Math.sin(5*a+.5);
     const bead=ss(1.05,.12,(1-scallop)*.79+((r-beadRadius)/.092)**2);
     const rimRadius=r+.030*grain*(scallop+.15);
-    const x=EYE_W*rimRadius*cos, y=EYE_H*rimRadius*sin*(1-.16*cos*cos);
+    // The inner edge of the lid covers more of the globe at the rear.
+    // Leave the forward corner open, where the eye is seen edge-on.
+    const rear=ss(.35,-.72,cos*Math.sign(across.z));
+    const inner=ss(1.22,.94,r);
+    const x=EYE_W*rimRadius*cos*(1-rear*(.034+.115*inner));
+    const y=EYE_H*rimRadius*sin*(1-.14*cos*cos)*(1-.088*inner);
     const p=socket.point(x,y), z=socket.surface(p), skin=z-socketRecess(rimRadius);
     const cornea=Math.sqrt(Math.max(.0001,R*R-x*x-y*y))-EYE_DEPTH;
-    const c=wet.clone().lerp(pink,blush*(.83-.17*sin));
+    const outerLid=ss(.97,1.084,r)*ss(1.58,1.32,r);
+    const frontCorner=ss(.03,.84,cos*Math.sign(across.z));
+    const c=wet.clone().lerp(pink,blush*(.83-.17*sin)*(1-.24*frontCorner*outerLid));
     if(feather>0) c.lerp(colNear(p.clone().addScaledVector(normal,z)),feather);
     c.multiplyScalar(1+.155*bead-.055*grain+.052*grain*(vnoise(29*cos+5*r,29*sin+5*r)-.5));
     // Nestle the beakward rim into the short feathers to expose a little more cornea.
