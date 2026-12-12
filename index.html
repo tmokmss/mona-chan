@@ -873,13 +873,13 @@ function section(table,u){
     [-.075,.103,-.043,-.135,.113,.141],
     [-.041,.113,-.043,-.148,.128,.1415],
     [-.008,.106,-.038,-.153,.129,.1343],
-    [ .030,.089,-.042,-.144,.114,.117],
-    [ .064,.061,-.051,-.134,.077,.092],
-    [ .108,.023,-.063,-.122,.057,.065],
-    [ .153,-.019,-.077,-.112,.039,.042],
-    [ .187,-.055,-.085,-.103,.022,.022],
-    [ .206,-.076,-.089,-.097,.012,.011],
-    [ .217,-.087,-.091,-.095,.006,.0055],
+    [ .030,.0906,-.042,-.144,.114,.117],
+    [ .064,.0649,-.051,-.134,.077,.092],
+    [ .108,.0285,-.063,-.122,.057,.065],
+    [ .153,-.0135,-.077,-.112,.039,.042],
+    [ .187,-.0512,-.085,-.103,.022,.022],
+    [ .206,-.0743,-.089,-.097,.012,.011],
+    [ .217,-.0864,-.091,-.095,.006,.0055],
     [ .221,-.092,-.093,-.094,.0026,.0024],
     [ .222,-.094,-.094,-.094,0,0],
     [ .222,-.094,-.094,-.094,0,0],
@@ -919,7 +919,7 @@ uniform sampler2D hornGrain;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
   float grain = texture2D(hornGrain, vHorn*12.).r;
   float fine = 1. - smoothstep(.004, .018, length(fwidth(vHorn)));
-  diffuseColor.rgb *= 1. + .191*fine*(grain-.5);
+  diffuseColor.rgb *= 1. + .138*fine*(grain-.5);
   float oval = dot(vBillSurface.xy, vBillSurface.xy);
   float opening = 1.0 - smoothstep(0.49, 1.12, oval);
   vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vBillSurface.y));
@@ -987,7 +987,9 @@ uniform sampler2D hornGrain;
     const grain=.053*(vnoise(133*u+z*2,t*7)-.5)+.052*(vnoise(u*53,t*39)-.5);
     // The thinner horn near the top of the lower jaw lets more light through.
     c.lerp(horn,.109*lower*ss(-.9,-.22,h)*ss(-.04,.055,z));
-    const warmth=lower*(.076*ss(-.47,-1,h)+.058*w*w);
+    // Shade the back corners where the lower jaw rounds into the cheek.
+    const heel=ss(.114,-.015,z)*ss(-.25,-.81,h);
+    const warmth=lower*(.076*ss(-.47,-1,h)+(.058+.128*heel)*w*w);
     c.multiplyScalar(.60+.40*seat+grain-warmth);
     return [p.sub(NP),c];
   },mat,headG);
