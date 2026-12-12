@@ -550,7 +550,7 @@ function section(table,u){
     [1.010,-.46,1,.12,0],[.925,-.77,1,0,0],
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
-  const coral=col('#dc4852'), rose=col('#d07b7b'), horn=col('#f3bfa4');
+  const coral=col('#dc4852'), rose=col('#cf7570'), horn=col('#f3bfa4');
   const bevel=col('#e8a99b'), crease=col('#c27b75');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
@@ -584,7 +584,8 @@ varying vec2 vNostrilUV;
     const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
     const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
     const plate=ss(.123,-.054,z)*ss(-.30,-.92,h);
-    const x=(u<.5?1:-1)*w*width*(1-.30*plate);
+    const lowerSide=ss(.126,-.038,z)*ss(.015,-.59,h);
+    const x=(u<.5?1:-1)*w*width*(1-.30*plate-0.100*lowerSide);
     const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
     // Keep the underside shallow and let its rear corners rise into the throat.
     const shoulderSpan=THREE.MathUtils.clamp((Math.hypot(x,.004)-.004)/.093,0,1);
@@ -595,7 +596,7 @@ varying vec2 vNostrilUV;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
-    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.22*lip);
+    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*0.14*lip);
     const nostrilY=h-.632;
     nostrilUV.push((z-.017+.032*nostrilY)/.007,nostrilY/.082);
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
