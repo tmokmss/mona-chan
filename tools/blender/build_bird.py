@@ -50,8 +50,8 @@ HEAD = [
     (.449, .216, 1.011, .415),
     (.524, .210, .994, .451),
     (.595, .183, .946, .506),
-    (.647, .117, .860, .606),
-    (.676, .041, .784, .690),
+    (.649, .128, .865, .596),
+    (.677, .048, .785, .679),
 ]
 
 # Folded wings in cross-section. The curved shell wraps from the mantle
@@ -126,19 +126,27 @@ def wing(side):
 
 
 def sculpt(me):
-    # Raise two low, overlapping planes on each wing. Fade both into
+    # Raise the overlapping feather rows on each wing. Fade them into
     # the mantle at the shoulders, keeping a rolled edge near the tips.
     vertices = me.vertices
     points = np.empty((len(vertices), 3), dtype=np.float32)
     normals = np.empty_like(points)
     vertices.foreach_get('co', points.ravel())
     vertices.foreach_get('normal', normals.ravel())
-    weight, flights, coverts, vanes = wing_layers(points)
-    relief = smooth(-.018, .024, flights) + smooth(-.017, .027, coverts)
+    weight, flights, coverts, upper, vanes = wing_layers(points)
+    relief = smooth(-.018, .024, flights) + .93*smooth(-.017, .027, coverts) + .43*smooth(-.014, .019, upper)
     # Carry the ridges around the outer face where they roll down
     # the flank. Stop before the tucked-away undersides.
     weight *= smooth(-.06, .49, normals[:, 1] + .46*np.abs(normals[:, 0]))
-    points += normals * (weight*(.0096*relief + .0019*vanes))[:, None]
+    points += normals * (weight*(.0080*relief + .0013*vanes))[:, None]
+    # Fill the lower flanks and level the tail behind the wings.
+    x, y, z = points.T
+    flank = smooth(-.46, -.33, y)*smooth(-.09, -.21, y)*smooth(-.37, .12, z)*smooth(.72, .47, z)
+    x *= 1+.062*flank
+    y += .066*smooth(-.525, -1.128, z)
+    # Leave room for the heel of the lower jaw beneath the cheek feathers.
+    chin = smooth(.81, .963, z) * smooth(.218, .298, y) * smooth(.458, .353, y)
+    z -= .022 * chin * smooth(.228, .102, np.abs(x))
     # Twin round tips under the separate moving rectrices.
     x, y, z = points.T
     tip = smooth(-.984, -1.117, z)
