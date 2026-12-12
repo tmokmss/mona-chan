@@ -53,6 +53,8 @@ Scores are pixels / vision / appeal → combined, from tools/score/evaluate.py. 
 - Wind preview · full puff with wind blowing from tail to bill exposed a black stripe along the mantle from low rear angles. Reproduced with fixed wind and an eight-camera test.
 - veil · attenuate the outward lighting on the reverse of each feather. 75.5 / 69.8, 68.5, 66.3, 71.3 / 63, 71, 72, 72 → 70.0, 72.0, 71.7, 73.2 (mean 71.73), all gross false. Stripe gone, but the raised edges are too light.
 - haze · blend light through the backs of the raised feathers. 75.5 / 71, 67.2, 67.2, 68.8, 69, 72.8, 67.8, 68.2 / 69, 61, 75, 57, 68, 66, 64, 59 → 72.2, 68.7, 72.9, 67.9, 71.3, 71.8, 69.7, 68.4 (mean 70.36), all gross false. Keep the smoother wind response. Revisit the round cheek patches after one judge flagged a mask-like appearance.
+- fawn · soften the cheek edges and lift them behind the eyes, narrow the bill, reduce the glints and keep the haze lighting. 75.8 / 70.2, 71, 68, 69 / 65, 73, 68, 74 → 70.9, 73.5, 71.1, 73.2 (mean 72.18), all gross false. Final pick. The earlier crest scored better in stills, but fawn clears the dark stripe in wind and the close-up reviews no longer flagged the cheek pattern as a mask.
+- nutmeg · lift the cheeks higher, make the lower mandible wider and move the eye rings slightly back. 75.8 / 71.7, 67.8, 71.7, 73.5 / 66, 74, 67, 65 → 71.6, 72.9, 71.9, 71.9 (mean 72.08), all gross false. Reject. The wider bill dominates the face and one close-up review flagged the dark stripes on the brow.
 
 ## Rebuilding the sculpt
 
@@ -66,3 +68,4 @@ Run `blender -b -P tools/blender/build_bird.py` followed by `python3 tools/blend
 - One watertight body with 44,684 welded vertices and 89,364 triangles. Two UV islands with no flipped triangles, 12 px outer padding and 24.6 px between islands at 2048 px.
 - The browser skin had matching normals across UV seams and no self-intersections in 100 head and shake poses.
 - Puff, wind direction and strength, shake, hop, pet and head tilt ran without page errors. One slow simulated stroke registered a hit without a ruffle. Both the instrumented stroke and a repeat of the original gesture raised the feathers.
+- The same mesh completed 80 shake and hop cycles before the lighting fix, 24 with the new lighting and 12 with the final face. All 116 landings returned to perch height. No page errors or invalid transforms. The final eight-angle full-puff wind check showed no dark stripe.

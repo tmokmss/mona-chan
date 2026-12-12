@@ -264,18 +264,19 @@ function facePaint(p,c){
   if(!w) return c;
   const a=Math.atan2(y-CH.y,z-CH.z), noise=vnoise(51*x+8,5.6*a)-0.5;
   // The cheeks wrap around the sides, leaving the throat between them.
-  const az=Math.atan2(ax,z-0.74), centre=0.335+0.060*ss(0.96,2.11,az);
-  const tufts=vnoise(az*7,y*56)-0.5;
-  const cheek=Math.hypot((az-1.31)/1.063,(y-centre)/(0.108+0.011*ss(1.43,0.72,az)));
-  const feathers=1-ss(0.85,1.078,cheek+noise*0.051+tufts*0.047);
-  const top=EY-0.079+0.044*ss(0.92,0.61,z)+noise*0.024;
+  const az=Math.atan2(ax,z-0.74), centre=0.348+0.052*ss(0.91,2.15,az)+0.008*Math.sin(4*az+6*x);
+  const tufts=vnoise(az*8+3*x,y*58)-0.5;
+  // The white patch sweeps up towards the ear behind the eye.
+  const cheek=Math.hypot((az-1.365)/1.025,(y-centre)/(0.101+0.016*ss(1.53,0.76,az)));
+  const feathers=1-ss(0.76,1.125,cheek+noise*0.065+tufts*0.110);
+  const top=EY-0.070+0.040*ss(0.92,0.61,z)+noise*0.024;
   const nape=0.461+0.33*ax+0.051*noise;
   const cap=ss(top-0.027,top+0.016,y)*ss(nape-0.06,nape+0.05,z);
   const chin=ss(0.23,0.32,y)*ss(0.82,0.96,z);
   const face=BREAST.clone().lerp(CHIN,chin).lerp(FACE_K,cap).lerp(FACE_W,feathers);
   const streak=(u,b)=>1-ss(b*0.38,b,Math.abs(x-u)+0.030*noise);
-  const white=Math.max(streak(0.076-0.018*a,0.078),0.54*streak(-0.066,0.033),0.57*streak(-0.117,0.032),0.36*streak(0.155,0.018));
-  face.lerp(FACE_W,white*ss(0.09,0.38,a+noise*0.27)*ss(x<0?1.05:1.77,0.65,a+0.28*noise)*ss(EY-0.018,EY+0.081,y));
+  const white=Math.max(streak(0.084-0.014*a,0.085),0.42*streak(-0.049,0.026),0.43*streak(-0.101,0.026),0.31*streak(-0.145,0.018));
+  face.lerp(FACE_W,white*ss(0.09,0.38,a+noise*0.27)*ss(x<0?0.94:1.61,0.55,a+0.28*noise)*ss(EY-0.018,EY+0.081,y));
   return c.clone().lerp(face,w);
 }
 /* soft ambient occlusion baked into the colours from the distance field: creases (under the cheeks, between head and body, under the belly) darken a little and give the shape form */
@@ -360,15 +361,15 @@ addShells(skinGeo,body,[16,16]);
 const BEAK=META.beak;                          // base and tip as (y, z) and the height at the base, measured in the side views
 {                                              // thick conical finch beak: domed upper mandible, flatter lower one
   const BL=0.6, NT=40, NA=64, pos=[], cols=[], idx=[];
-  const base=col('#ed4b58'), tipC=col('#ffbeaa'), low=col('#f1a49c'), line=col('#ad4743');
+  const base=col('#e74a5e'), tipC=col('#fbceb3'), low=col('#f1a49c'), line=col('#ad4743');
   for(let i=0;i<=NT;i++){
-    const t=i/NT, k=Math.pow(1-Math.pow(t,1.5),0.75)*(1-0.35*t), hw=0.283*k*(1-0.14*t), hu=0.26*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.283*Math.pow(1-Math.pow(t,1.11),0.81)*(1-0.24*t), yc=-0.061*t*t-0.048*Math.sin(Math.PI*t);
+    const t=i/NT, k=Math.pow(1-Math.pow(t,1.5),0.75)*(1-0.35*t), hw=0.279*k*(1-0.149*t), hu=0.257*Math.pow(1-Math.pow(t,1.6),0.65)*(1-0.3*t), hl=0.294*Math.pow(1-Math.pow(t,1.11),0.81)*(1-0.24*t), yc=-0.076*t*t-0.053*Math.sin(Math.PI*t);
     for(let j=0;j<=NA;j++){
       const a=j/NA*Math.PI*2, cx=Math.cos(a), sy=Math.sin(a), up=j<=NA/2;
-      const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.9)*(1-(up?0.17:0.20)*Math.pow(Math.abs(sy),up?1:0.8)), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.98:0.82);
+      const x=hw*Math.sign(cx)*Math.pow(Math.abs(cx),0.9)*(1-(up?0.20:0.10)*Math.pow(Math.abs(sy),up?1:0.8)), y=yc+(up?hu:hl)*Math.sign(sy)*Math.pow(Math.abs(sy),up?0.98:0.74);
       pos.push(x,y,t*BL-0.038*cx*cx*(1-t)**3);
-      const c=base.clone().lerp(tipC,ss(0.57,1,t)); if(!up) c.lerp(low,0.68);
-      c.lerp(line,0.43*Math.exp(-((sy/0.12)**2))*ss(0.02,0.1,t)*ss(0.2,0.4,Math.abs(cx))); cols.push(c.r,c.g,c.b);
+      const c=base.clone().lerp(tipC,ss(0.47,1,t)); if(!up) c.lerp(low,0.68);
+      c.lerp(line,0.32*Math.exp(-((sy/0.10)**2))*ss(0.02,0.1,t)*ss(0.2,0.4,Math.abs(cx))); cols.push(c.r,c.g,c.b);
     }
   }
   for(let i=0;i<NT;i++) for(let j=0;j<NA;j++){ const a=i*(NA+1)+j, b=a+NA+1; idx.push(a,b,a+1,a+1,b,b+1); }
@@ -379,8 +380,8 @@ const BEAK=META.beak;                          // base and tip as (y, z) and the
   const b0=new V3(0,BEAK.base[0],BEAK.base[1]), dir=new V3(0,BEAK.tip[0],BEAK.tip[1]).sub(b0), k=BEAK.height/0.6;
   beak.position.copy(b0).addScaledVector(dir.clone().normalize(),-0.04).sub(NP); beak.scale.set(k,k,(dir.length()+0.04)/BL); beak.rotation.x=-Math.atan2(dir.y,dir.z); headG.add(beak);
 }
-const ES=0.654;                                 // eye size (stylized: a big glossy eye)
-const eyeMat=new THREE.MeshPhysicalMaterial({color:'#2a1c1c',roughness:0.36,clearcoat:0.22,clearcoatRoughness:0.23}), ringMat=new THREE.MeshPhysicalMaterial({color:'#bc827e',roughness:0.71,clearcoat:0.12,clearcoatRoughness:0.4});
+const ES=0.648;                                 // eye size (stylized: a big glossy eye)
+const eyeMat=new THREE.MeshPhysicalMaterial({color:'#2a1c1c',roughness:0.42,clearcoat:0.14,clearcoatRoughness:0.23}), ringMat=new THREE.MeshPhysicalMaterial({color:'#bc827e',roughness:0.71,clearcoat:0.12,clearcoatRoughness:0.4});
 const glintMat=new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false});
 /* eyelids: a hemisphere just outside the eyeball, parked behind it; a blink swings it up from below over the front, like a bird's lower lid */
 const lidMat=new THREE.MeshStandardMaterial({color:'#574546',roughness:0.91}), lidGeo=new THREE.SphereGeometry(0.079*ES,24,12,0,Math.PI*2,0,Math.PI/2).rotateX(Math.PI/2), lids=[];
@@ -391,11 +392,11 @@ eyeDirs.forEach((e,k)=>{
   lid.rotation.x=Math.PI; piv.add(lid); headG.add(piv); lids.push(lid);
   const ball=new THREE.Mesh(new THREE.SphereGeometry(R,32,20),eyeMat); ball.position.copy(eyePos[k]); headG.add(ball);
   /* two catchlights (up-front, toward the key light) make the eye read as wet and alive */
-  for(const [dx,dy,r] of [[0.40,0.46,0.144],[-0.3,-0.38,0.044]]){
+  for(const [dx,dy,r] of [[0.40,0.46,0.128],[-0.3,-0.38,0.044]]){
     const d=e.clone().addScaledVector(new V3(0,0,1),dx*0.9).addScaledVector(new V3(0,1,0),dy).normalize();
     const g=new THREE.Mesh(new THREE.CircleGeometry(R*r,20),glintMat); g.position.copy(eyePos[k]).addScaledVector(d,R*1.005); g.quaternion.setFromUnitVectors(new V3(0,0,1),d); headG.add(g);
   }
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(R*0.982,R*0.080,16,48),ringMat);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(R*0.982,R*0.077,16,48),ringMat);
   ring.position.copy(eyePos[k]).addScaledVector(e,R*0.528); ring.scale.z=0.6; ring.quaternion.setFromUnitVectors(new V3(0,0,1),e); headG.add(ring);
 });
 
