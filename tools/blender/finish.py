@@ -121,7 +121,10 @@ class FacePaint:
         return ndi.map_coordinates(self.sources[name], [v, u], order=1, mode="nearest")
 
     def __call__(self, pts, colour):
-        weight = smooth(.391, .506, pts[:, 2])*smooth(.135, .225, pts[:, 1])
+        # The six-view cheek ends further back than the close-ups.
+        # Pass through the grey of the mantle to avoid a second edge.
+        x, y, z = pts.T
+        weight = smooth(.392, .489, z)*smooth(.135, .225, y)
         keep = weight > 0
         if not keep.any():
             return colour
@@ -159,7 +162,18 @@ class FacePaint:
         # the same cool black, grey and warm ivory as the rest of the coat.
         tone = np.interp(value, [0, 28, 92, 133, 213, 240, 255],
                          [28, 35, 79, 121, 236, 247, 248])
+        # The drawings already shade the overhang of the cheeks. Lift
+        # the shadow before the page relights it, retaining fine tips.
+        jaw = smooth(.414, .329, y)*smooth(.105, .195, abs(x))
+        tone += .49*jaw*np.maximum(119-tone, 0)
+        # Pale chin down sits in the shadow of the lower jaw.
+        chin = smooth(.386, .302, y)*smooth(.207, .262, y)*smooth(.824, .938, z)
+        tone -= 24*chin*smooth(115, 211, tone)
         pigment = tone[:, None] + [1, 0, 3] + smooth(130, 215, value)[:, None]*[2, 0, -8]
+        # Taper the cap into the nape above the rear tips of the cheeks.
+        nape = .485 + .046*smooth(.400, .515, y) + .013*smooth(.07, .18, abs(x))
+        mantle = np.array([118, 119, 123])
+        pigment = mantle + (pigment-mantle)*smooth(nape-.044, nape+.036, z)[:, None]
         colour[keep] += (pigment-colour[keep])*weight[keep, None]
         return colour
 
