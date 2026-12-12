@@ -306,8 +306,8 @@ const sockets=eyesB.map((origin,k)=>{
       // Bring the cheek up to the edge of the beads along the curve of the lid.
       const d2=delta.lengthSq()-depth*depth;
       const lid=Math.sqrt(Math.max(0,(EYE_RADIUS+.0026)**2-d2))-EYE_DEPTH;
-      const seat=THREE.MathUtils.lerp(-.031,Math.max(-.004,lid),ss(.89,1.234,r));
-      p.addScaledVector(normal,(seat-.005*front-depth)*ss(2.16,1.38+.18*front,r));
+      const seat=THREE.MathUtils.lerp(-.031,Math.max(-.004,lid),ss(.815,1.211,r));
+      p.addScaledVector(normal,(seat-.0016*front-depth)*ss(2.16,1.38+.18*front,r));
     }
   };
 });
@@ -474,8 +474,8 @@ const skin={};
     // A little negative space where the underside of the jaw meets the neck.
     p.z-=.010*ss(.73,.898,p.z)*ss(.023,.19,p.y)*ss(.34,.191,p.y);
     P.setXYZ(i,p.x,p.y,p.z);
-    sm[i]=ss(1.066,1.256,r);
-    bk[i]=ss(.13,.24,p.distanceTo(BILL_ROOT))*(1-.66*ss(.14,.42,p.y))*(1-.84*ss(-.32,-.71,p.z))*ss(1.135,1.52,r);
+    sm[i]=ss(1.055,1.225,r);
+    bk[i]=ss(.13,.24,p.distanceTo(BILL_ROOT))*(1-.66*ss(.14,.42,p.y))*(1-.84*ss(-.32,-.71,p.z))*ss(1.13,1.48,r);
     nn.fromBufferAttribute(skinGeo.attributes.normal,i);
     // Keep the baked head on the skin and moving feather cards.
     const base=texAt(U.getX(i),U.getY(i));
@@ -1269,25 +1269,29 @@ const eyeMat=new THREE.ShaderMaterial({
       vec2 p=n.xy;
       float r=length(p);
       float iris=smoothstep(.184,.272,r)*(1.-smoothstep(.341,.408,r));
-      float fibre=.963+.037*sin(atan(p.y,p.x)*63.+r*10.);
+      float fibre=.958+.042*sin(atan(p.y,p.x)*51.+r*13.);
       vec3 c=vec3(.004,.004,.006)+vec3(.026,.014,.009)*iris*fibre*(.69-p.y);
       vec2 q=p-vec2(.142*view.x,.127*view.y);
       // A broad window high on the cornea and a soft reflection at
       // its edge. Keep the pupil clear below the highlight.
       vec2 window=(q-vec2(-.033,.168))*vec2(4.33,9.4);
       c+=vec3(.021,.026,.03)*exp(-dot(window,window));
-      vec2 glint=q-vec2(-.014,.149);
+      vec2 glint=q-vec2(-.008,.143);
       float spot=length(glint*vec2(1.048,1.071));
       float aa=max(.014,.72*fwidth(spot));
       c+=vec3(1.05,1.14,1.21)*(1.-smoothstep(.031-aa,.031+aa,spot));
       c+=vec3(.054)*exp(-485.*spot*spot);
-      vec2 pane=(q-vec2(.144,.041))*vec2(1.1,.51);
-      c+=vec3(.032,.036,.04)*exp(-dot(pane,pane)*875.);
-      // Dim room light reflected along the far edge of the globe.
-      vec2 side=(q+vec2(.17,-.053))*vec2(1.41,.63);
-      c+=vec3(.085,.087,.095)*exp(-dot(side,side)*626.);
-      vec2 bounce=q+vec2(.029,.118);
-      c+=vec3(.004,.003,.002)*exp(-112.*dot(bounce,bounce));
+      // Soft edges of the window warp toward the sides of the eye.
+      vec2 pane=q-vec2(.143,.025);
+      pane.x+=.92*pane.y*pane.y;
+      pane*=vec2(1.33,.48);
+      c+=vec3(.029,.036,.042)*exp(-dot(pane,pane)*768.);
+      vec2 side=q+vec2(.168,-.04);
+      side.x-=1.24*side.y*side.y;
+      side*=vec2(1.74,.73);
+      c+=vec3(.093,.1,.121)*exp(-dot(side,side)*543.);
+      vec2 bounce=q+vec2(.016,.112);
+      c+=vec3(.009,.008,.007)*exp(-153.*dot(bounce,bounce));
       gl_FragColor=vec4(c,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -1363,9 +1367,9 @@ sockets.forEach(socket=>{
     // The iris is in shade just inside the rim, where lid meets cornea.
     c.multiplyScalar((.87+.141*bead+.04*Math.sin(15*a)) * ss(.833,.941,r));
     // Let a few pale cheek barbs reach up under the lower lid.
-    const down=ss(.12,-.69,sin)*(.44+.56*temple);
-    const fringe=vnoise(cos*54,sin*54);
-    c.lerp(FACE_K,feather).lerp(BELLY,down*ss(1.13,1.46,r+.19*(fringe-.5))*(.083+.238*fringe));
+    const down=ss(.13,-.59,sin)*(.41+.59*temple);
+    const fringe=vnoise(cos*26,sin*28);
+    c.lerp(FACE_K,feather).lerp(BELLY,down*ss(1.15,1.468,r+.149*(fringe-.5))*(.085+.142*fringe));
     // Keep the rim above both rotating lids even at the widest section.
     const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
     const surface=Math.max(edge+h-.0015*ss(.902,.846,r),lid-.009*ss(.953,.84,r));
