@@ -969,12 +969,12 @@ uniform sampler2D hornGrain;
   float lip = smoothstep(.68,1.26,oval)*(1.-smoothstep(1.26,3.1,oval));
   diffuseColor.rgb *= 1.+.48*lip*vBillSurface.y;
   diffuseColor.rgb = mix(diffuseColor.rgb, recess, opening * .81);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor + .17*fine*(grain-.5), .88, opening);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor + .17*fine*(grain-.5) + .22*vBillSurface.w, .88, opening);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vBillSurface.z;')
       .replace('#include <opaque_fragment>',`
   // Soften reflections on the curved lower jaw. A little light
   // through the cutting edge keeps the sides from looking inflated.
-  outgoingLight = mix(outgoingLight, diffuseColor.rgb, .41*vBillSurface.w);
+  outgoingLight = mix(outgoingLight, diffuseColor.rgb, .60*vBillSurface.w);
   float facing = clamp(dot(normal, geometryViewDir), 0., 1.);
   float edge = 1. - smoothstep(.04, .61, facing);
   outgoingLight *= 1. - .095*edge*vBillSurface.w;
@@ -1007,7 +1007,12 @@ uniform sampler2D hornGrain;
     // A low ridge along the upper mandible, rounded into the
     // forehead at the root and tapering away before the point.
     const culmen=ss(.015,.102,z)*ss(.21,.162,z)*ss(.31,0,w);
-    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0186*notch;
+    // Round the exposed plate across its full width ahead of the
+    // chin feathers. The taper and the cutting edge stay in place.
+    const plate=ss(-.47,-.98,h)*ss(-.021,.038,z)*ss(.153,.021,z);
+    const corners=ss(-.31,-.86,h)*ss(-.067,.003,z)*ss(.125,.016,z);
+    const curve=.008*corners*w*w-.012*plate*(1-.24*w*w);
+    const y=gape+curve+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0206*notch;
     // Sweep the sides of the upper jaw back from the tapered plate.
     // Leave the central ridge and the full width of the heel in place.
     const zz=z-root*w*w*(.023+.026*jaw)
@@ -1029,6 +1034,9 @@ uniform sampler2D hornGrain;
     c.lerp(rose,.29*lower*ss(-.23,-.96,h));
     // Light passes through both jaws where they thin to a shared point.
     c.lerp(horn,.43*ss(.161,.222,z));
+    // Diffuse transmitted light across the front of the plate.
+    const plateLight=ss(.127,.018,Math.abs(x))*ss(.176,.101,z)*ss(-.168,-.081,y);
+    c.lerp(horn,.135*lower*plateLight);
     const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
     const nostrilY=h-.667;
     billSurface.push((z-.027+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
