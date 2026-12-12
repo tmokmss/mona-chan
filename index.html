@@ -679,7 +679,12 @@ float fluff=texture2D(uGrain,tuft*5.45).r;
 float lore=smoothstep(.82,.907,z)*smoothstep(.087,.134,x)
   *smoothstep(.374,.431,y)*(1.-smoothstep(.432,.511,y));
 float tips=smoothstep(.47,.80,fluff+.5*streak);
-pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips);
+// At the right brow a few short white streaks continue down
+// between the eye and the bill. The left forehead stays much whiter.
+float rightBrow=smoothstep(.018,.10,-p0.x)*smoothstep(.83,.904,z)
+  *smoothstep(.39,.445,y)*(1.-smoothstep(.512,.57,y));
+float plumes=smoothstep(.51,.681,fluff+.59*streak);
+pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips+.298*rightBrow*plumes);
 // Let the cheek's pale down overlap the tapered lower corners of the mask.
 float cheekEdge=y+.064*streak-.15*(x-.15);
 float cheekTip=smoothstep(.794,.889,z)*smoothstep(.09,.147,x)
