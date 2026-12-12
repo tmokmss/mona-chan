@@ -331,21 +331,24 @@ function breastPaint(p,c){
   const tufts=vnoise(21*u+1,17*v)-.5;
   const tips=vnoise(57*u-8*v,33*v)-.5;
   const shade=vnoise(7*u+2.4*v,6*v-2*u)-.5;
-  const grey=BREAST.clone().multiplyScalar(1+.30*shade+.16*tufts+.10*tips);
+  const grey=BREAST.clone().multiplyScalar(1+.38*shade+.18*tufts+.11*tips);
   // Stagger groups of silver-tipped feathers over the curved breast.
   // Paint them here so the colour carries onto the moving vanes too.
-  const front=ss(.47,.77,z)*ss(-.206,-.133,y)*ss(.201,.128,y);
+  const front=ss(.32,.705,z)*ss(-.236,-.142,y)*ss(.201,.128,y);
   if(front>0){
     const t=y-.94*x*x+.031*tufts+.023*tips;
     const patch=(a,b,w,h)=>Math.exp(-(((x-a)/w)**2+((t-b)/h)**2));
     const silver=patch(-.169,.089,.135,.056)+.83*patch(.031,.046,.121,.058)
       +.65*patch(.211,.059,.087,.068)+.54*patch(-.219,-.054,.103,.063)
-      +.64*patch(.191,-.065,.072,.063);
-    grey.multiplyScalar(1+front*(silver*(1.082+.53*tufts+.45*tips)-.18));
+      +.64*patch(.191,-.065,.072,.063)
+      +.71*patch(-.342,-.166,.076,.101)+.66*patch(.333,-.15,.067,.095);
+    grey.multiplyScalar(1+front*(silver*(1.36+.61*tufts+.57*tips)-.267));
   }
-  const hem=-.188+.615*x*x+.043*tufts+.026*tips;
-  const pigment=ss(.23,.67,z)*ss(.51,.26,y);
-  const ivory=ss(hem+.040,hem-.10,y)*ss(-.32,.16,z)*(1-.61*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
+  // Let the grey bib reach down the sides. Only the last tufts
+  // turn up beneath the leading edge of the folded wings.
+  const hem=-.182+.26*x*x-.070*ss(.664,.338,z)+.061*tufts+.032*tips;
+  const pigment=ss(.20,.61,z)*ss(.51,.26,y);
+  const ivory=ss(hem+.047,hem-.102,y)*ss(-.32,.16,z)*(1-.56*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
   const pale=BELLY.clone().multiplyScalar(1+.06*tufts+.05*tips);
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.24*ivory*flank);
