@@ -517,22 +517,22 @@ function section(table,u){
 /* The upper jaw rounds over its cutting edge. Below the edge the lower
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
-  // Forward distance, upper ridge, mouth line, lower keel, half widths.
-  // Carry the depth behind the cutting edge and converge early at the point.
+  // Forward distance, upper ridge, gape, lower keel, upper and lower half widths.
+  // Broaden the upper base and bow the lower keel toward the tip.
   const profile=[
-    [-.145,.071,-.053,-.13,.071,.0979],
-    [-.104,.094,-.048,-.148,.092,.128],
-    [-.072,.116,-.044,-.161,.109,.1479],
-    [-.038,.117,-.041,-.166,.119,.1439],
-    [.0019,.1021,-.038,-.151,.117,.1275],
-    [.041,.0822,-.0449,-.1386,.108,.0961],
-    [.078,.048,-.0556,-.1257,.091,.0745],
-    [.1124,.0124,-.0713,-.1169,.073,.0581],
-    [.1476,-.0285,-.088,-.1148,.052,.04],
-    [.1744,-.0685,-.0993,-.1142,.033,.0236],
-    [.1955,-.099,-.109,-.116,.014,.010],
-    [.2035,-.1067,-.1121,-.1168,.008,.006],
-    [.2071,-.1107,-.1134,-.116,.004,.0036],
+    [-.145,.082,-.053,-.130,.089,.091],
+    [-.104,.111,-.048,-.137,.119,.106],
+    [-.072,.124,-.044,-.144,.137,.116],
+    [-.038,.124,-.041,-.148,.138,.119],
+    [.0019,.108,-.038,-.150,.126,.107],
+    [.041,.081,-.0449,-.149,.103,.086],
+    [.078,.048,-.0556,-.146,.081,.067],
+    [.1124,.0124,-.0713,-.140,.063,.050],
+    [.1476,-.0285,-.088,-.132,.046,.035],
+    [.1744,-.0685,-.0993,-.124,.030,.021],
+    [.1955,-.099,-.109,-.119,.014,.01],
+    [.2035,-.1067,-.1121,-.1166,.008,.006],
+    [.2071,-.1107,-.1134,-.115,.004,.0036],
     [.208,-.1136,-.1136,-.1136,0,0],
     [.208,-.1136,-.1136,-.1136,0,0],
     [.208,-.1136,-.1136,-.1136,0,0],
@@ -549,7 +549,7 @@ function section(table,u){
     [1.010,-.46,1,.12,0],[.925,-.77,1,0,0],
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
-  const coral=col('#dc4852'), rose=col('#d38081'), horn=col('#f3bfa4');
+  const coral=col('#dc4852'), rose=col('#d07b7b'), horn=col('#f3bfa4');
   const bevel=col('#e8a99b'), crease=col('#c27b75'), nostril=col('#ad6258');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
@@ -562,16 +562,16 @@ function section(table,u){
     const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
     const ridge=ss(.45,.035,w)*ss(.046,.176,z)*(1-lower);
     const shoulder=1+.082*root*ss(.29,.71,h)*ss(.994,.76,h);
-    // Round the heel where the lower jaw meets the side of the cheek.
-    const heel=1+.095*ss(.015,-.056,z)*ss(-.08,-.37,h)*ss(-.96,-.52,h);
-    const x=(u<.5?1:-1)*w*THREE.MathUtils.lerp(wu*shoulder,wl*heel,lower);
+    // Blend the widths across the gape independently of the colour seam.
+    const jawBlend=ss(.14,-.19,h);
+    const x=(u<.5?1:-1)*w*THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend);
     const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
-    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)))+.016*root*lower*ss(.94,.16,w);
-    const zz=z-root*w*w*THREE.MathUtils.lerp(.020,.037,lower);
+    const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)));
+    const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend);
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
-    c.lerp(bevel,edge*.74*lip).lerp(crease,recess*.25*lip);
+    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.22*lip);
     const pit=Math.exp(-(((z-.016)/.010)**2+((h-.622)/.071)**2));
     c.lerp(nostril,.39*pit*(1-lower));
     p.x*=1-.039*pit*(1-lower);
