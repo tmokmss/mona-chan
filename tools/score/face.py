@@ -66,9 +66,10 @@ def search(G, W, head, f, grid):
     return best
 
 def align(G, W, head):
-    """Scale, rotation and shift that line the model's head up with the reference: a coarse search at a quarter of the resolution, then a fine one."""
-    _, s0, t0, _ = search(G, W, head, 4, [(0.3 * 1.04 ** i, math.radians(j)) for i in range(46) for j in range(-15, 16, 3)])
-    return search(G, W, head, 1, [(s0 * 1.01 ** i, t0 + math.radians(j)) for i in range(-4, 5) for j in range(-2, 3)])
+    """Scale, rotation (at most 7 degrees: both heads are level, so a tilted head loses points) and shift that line the model's head up with the reference:
+    a coarse search at a quarter of the resolution, then a fine one."""
+    _, s0, t0, _ = search(G, W, head, 4, [(0.3 * 1.04 ** i, math.radians(j)) for i in range(46) for j in range(-6, 7, 2)])
+    return search(G, W, head, 1, [(s0 * 1.01 ** i, t0 + math.radians(j)) for i in range(-4, 5) for j in range(-1, 2)])
 
 def compare(out):
     report = {"views": {}}; r = round(S * 0.012); sig = S * 0.003
