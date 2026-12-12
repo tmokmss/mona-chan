@@ -184,7 +184,20 @@ const inflate=(()=>{
   const inv=p=>{ let q=p.clone(); for(let k=0;k<6;k++) q.sub(fwd(q).sub(p)); return q; };
   return {fwd,inv,f,normal};
 })();
-const sdf=p=>{ const q=inflate.inv(p); return sdf0(q)*inflate.f(q); };
+// Lift the underside between the breast and rump, keeping the tail,
+// shoulder and leg joints in place. Use the same mapping for the
+// distance field so the short feathers still start at the surface.
+function bellyLift(y,z){
+  return .052*ss(-.115,-.58,y)*ss(-.54,.012,z)*ss(.92,.602,z);
+}
+const sdf=p=>{
+  const q=inflate.inv(p);
+  if(bellyLift(q.y,q.z)>0){
+    const y=q.y;
+    for(let i=0;i<5;i++) q.y=y-bellyLift(q.y,q.z);
+  }
+  return sdf0(q)*inflate.f(q);
+};
 for(const k of ['eyeL','eyeR']) META[k]=inflate.fwd(new V3(...META[k])).toArray();
 for(const k of ['base','tip']){ const q=inflate.fwd(new V3(0,...META.beak[k])); META.beak[k]=[q.y,q.z]; }
 META.beak.height*=1+HEAD_GROW;
@@ -196,6 +209,17 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
     p.fromBufferAttribute(position,i);
     const q=inflate.fwd(p);
     inflate.normal(p,n.fromBufferAttribute(normal,i));
+    const rise=bellyLift(q.y,q.z);
+    if(rise>0){
+      // Inverse transpose of the vertical displacement.
+      const {y,z}=q, e=.001;
+      const dy=(bellyLift(y+e,z)-bellyLift(y-e,z))/(2*e);
+      const dz=(bellyLift(y,z+e)-bellyLift(y,z-e))/(2*e);
+      n.y/=1+dy;
+      n.z-=dz*n.y;
+      n.normalize();
+      q.y+=rise;
+    }
     position.setXYZ(i,q.x,q.y,q.z);
     normal.setXYZ(i,n.x,n.y,n.z);
   }
