@@ -52,7 +52,16 @@ def eye_mask(rgb, m):
     lab_, n = ndi.label((score.classes(score.lab(rgb)) == 4) & m)
     if n < 2: return np.zeros_like(m)
     sizes = ndi.sum(m, lab_, range(1, n + 1)); beak = np.argmax(sizes) + 1
-    return ndi.binary_fill_holes(ndi.binary_closing((lab_ > 0) & (lab_ != beak), iterations=2)) & ~ndi.binary_dilation(lab_ == beak, iterations=2)
+    eyes = ndi.binary_fill_holes(ndi.binary_closing((lab_ > 0) & (lab_ != beak), iterations=2))
+    # A highlight or feather can break a thin diagonal rim. Bridge gaps up
+    # to about 1% of the frame with a square, then keep only the repairs
+    # connected to a newly enclosed interior. This leaves closed eyes and
+    # scattered pink flecks at their original outlines.
+    radius = max(1, round(0.005 * min(m.shape)))
+    bridged = ndi.binary_closing(eyes, structure=np.ones((3, 3), bool), iterations=radius)
+    filled = ndi.binary_fill_holes(bridged)
+    repair = ndi.binary_propagation(filled & ~bridged, mask=filled & ~eyes)
+    return (eyes | repair) & ~ndi.binary_dilation(lab_ == beak, iterations=2)
 
 def warp(img, s, th, C, cval):
     """img scaled by s and turned by th about its centre, on a C x C canvas centred on it."""
