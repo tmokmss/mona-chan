@@ -254,27 +254,20 @@ headG.position.copy(NP); headG.rotation.order='YXZ';
 
 /* The lower breast blends into the softly shaded flanks of the baked wings. */
 const BELLY=col('#eee6dc');
-const BREAST=col('#62656c'), BAR=col('#b4b4b0');
+const BREAST=col('#707277');
 function breastPaint(p,c){
   const {x,y,z}=p;
-  // Pale feather tips sweep diagonally over the collar and the dark bib.
-  // Keep the lower edge broken into small feathers against the ivory.
-  const flow=y-1.26*x*x+.181*x+.026*Math.sin(18*x+.72);
-  const tips=vnoise(52*x+flow*8,22*flow);
-  const tufts=vnoise(17*x+1,21*flow);
-  const fine=vnoise(99*x-12*flow,55*flow);
-  const hem=-.173+.355*x*x+.025*(tufts-.5)+.024*(tips-.5);
-  // Broken silver tips lie over the charcoal bib. Let the irregular
-  // second row show mainly on the left shoulder and taper at the wing.
-  const collar=Math.exp(-(((flow-.052+.071*(tufts-.5))/.047)**2));
-  const tipsBelow=Math.exp(-(((flow+.035+.050*(tips-.5))/.029)**2))*ss(.14,-.16,x);
-  const bib=Math.exp(-(((flow+.104)/.076)**2));
-  const silver=ss(.30,.70,tufts+.22*tips);
-  const mixing=ss(.29,.84,z)*(.156+(.127+.32*silver)*collar+.23*tipsBelow+.099*tips);
-  const grey=BREAST.clone().lerp(BAR,mixing).multiplyScalar(1-.249*bib+.10*(tips-.5)+.09*(fine-.5));
+  // A single charcoal coat. Vary the shade between nearby tufts and
+  // let the light on the curved breast supply the larger gradients.
+  const u=x*(1+.36*y)+.09*y, v=y+.39*z-.28*x*x;
+  const tufts=vnoise(21*u+1,17*v)-.5;
+  const tips=vnoise(57*u-8*v,33*v)-.5;
+  const shade=vnoise(7*u+2.4*v,6*v-2*u)-.5;
+  const grey=BREAST.clone().multiplyScalar(1+.13*shade+.102*tufts+.082*tips);
+  const hem=-.179+.36*x*x+.028*tufts+.020*tips;
   const pigment=ss(.23,.67,z)*ss(.51,.26,y);
-  const ivory=ss(hem+.028,hem-.087,y)*ss(-.32,.16,z)*(1-.52*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
-  const pale=BELLY.clone().multiplyScalar(1+.064*(tips-.5)+.056*(fine-.5));
+  const ivory=ss(hem+.027,hem-.082,y)*ss(-.32,.16,z)*(1-.52*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
+  const pale=BELLY.clone().multiplyScalar(1+.06*tufts+.05*tips);
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.24*ivory*flank);
 }
@@ -404,7 +397,8 @@ const skin={};
     nn.fromBufferAttribute(skinGeo.attributes.normal,i);
     // Keep the baked head on the skin and moving feather cards.
     const base=texAt(U.getX(i),U.getY(i));
-    const c=breastPaint(p,base).lerp(base,ss(.40,.54,p.z)*ss(.135,.225,p.y));
+    // Keep the texture transition under the cheek fringe.
+    const c=breastPaint(p,base).lerp(base,ss(.40,.54,p.z)*ss(.173,.233,p.y));
     const flecks=vnoise(p.z*57+p.x*18,p.y*44);
     const lashes=ss(.92,1.03,r)*ss(1.72,1.20,r+.20*(flecks-.5))*ss(EY+.036,EY-.052,p.y);
     // Carry the dark lores up to the front edge of the eye ring.
@@ -527,7 +521,7 @@ vec3 p0=vRest;
 float face=smoothstep(.40,.62,p0.z)*smoothstep(.12,.36,p0.y);
 float crown=smoothstep(.44,.556,p0.y);
 float cheek=smoothstep(.116,.22,abs(p0.x))*face*(1.-crown);
-vec2 breast=vec2(p0.x*(1.+.31*p0.y)+.006*sin(15.*p0.y+9.*p0.x),p0.y+.23*p0.z);
+vec2 breast=vec2(p0.x*(1.+.44*p0.y)+.005*sin(18.*p0.y+11.*p0.x),p0.y+.34*p0.z);
 vec2 mantle=vec2(p0.x+.13*p0.y,p0.z+.54*p0.y);
 vec2 side=vec2(p0.y-.28*p0.z+.035*sin(11.*p0.z),p0.z);
 vec2 cap=vec2(p0.x*(1.+.76*(p0.z-.77)),p0.z-.58*p0.y);
@@ -538,7 +532,7 @@ float flank=smoothstep(.13,.33,abs(p0.x));
 vec2 wing=vec2(p0.y-.54*p0.z+.013*sin(5.*p0.z),p0.z);
 
 float grain=mix(texture2D(uGrain,mantle*2.16).r,texture2D(uGrain,wing*2.48).r,flank);
-grain=mix(grain,texture2D(uGrain,breast*2.77).r,chest);
+grain=mix(grain,texture2D(uGrain,breast*vec2(2.50,4.33)).r,chest);
 grain=mix(grain,texture2D(uGrain,side*3.35).r,cheek);
 grain=mix(grain,texture2D(uGrain,cap*3.68).r,crown*face);
 // Under the lower plate the short feathers fan out from the chin.
@@ -549,13 +543,13 @@ grain=mix(grain,texture2D(uGrain,down*4.71).r,chin);
 float streak=grain-.5;
 // Sample the head per fragment. Interpolated vertex colours lose the
 // fine barbs of the forehead streaks and the shadow under the cheek.
-float detail=smoothstep(.43,.55,p0.z)*smoothstep(.165,.24,p0.y)*smoothstep(.5,1.,vSm);
+float detail=smoothstep(.43,.55,p0.z)*smoothstep(.199,.241,p0.y)*smoothstep(.5,1.,vSm);
 vec3 pigment=mix(vC,texture2D(uCoat,vUv).rgb,detail);
 float bib=chest*(1.-smoothstep(.17,.28,p0.y));
-vec2 fans=vec2(breast.x+.008*sin(23.*p0.y+9.*p0.x),breast.y-.84*p0.x*p0.x);
-float barb=texture2D(uGrain,fans*1.56).g-.5;
-float scale=mix(.86,1.48,face)+.38*bib;
-vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib*1.32);
+vec2 fans=vec2(breast.x+.006*sin(21.*p0.y+17.*p0.x),breast.y-.48*p0.x*p0.x);
+float barb=texture2D(uGrain,fans*vec2(1.62,2.36)).g-.5;
+float scale=mix(.86,1.48,face)+.18*bib;
+vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib*.87);
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
 gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
