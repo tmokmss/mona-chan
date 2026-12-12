@@ -132,10 +132,16 @@ function featherTexture(flight){
       const ph=v*(flight?120:70)-au*(flight?22:13)+vnoise(v*8,u*2)*1.5;
       const barb=Math.pow(0.5+0.5*Math.cos(ph*Math.PI*2),1.6);
       const dz=1-ss(flight?0.02:0.12,flight?0.12:0.48,v);
-      const fluff=vnoise(i*0.35,j*0.12);
       let a=core*(1-dz*0.6);
       let br=(flight?0.78+0.22*ss(0,0.5,v):0.9+0.1*ss(0,0.4,v))*(0.97+0.03*barb);
       if(au<(flight?0.03:0.04)&&v<0.94){ a=Math.max(a,0.95-dz*0.3); br*=1.05; }
+      if(!flight){
+        // Separate the fine loose barbs as they approach the tip.
+        const strand=vnoise((u/(.46+v)+.11*u*u)*34,v*5);
+        const fringe=ss(.24,.89,v)*(.48+.52*ss(.2,.81,au/Math.max(hw,1e-3)));
+        a*=1-fringe*ss(.72,.26,strand);
+        br*=1+.46*(strand-.5)*ss(.2,.9,v);
+      }
       const k=(j*W+i)*4, c=Math.min(255,br*255);
       d[k]=c; d[k+1]=c; d[k+2]=c; d[k+3]=Math.max(0,Math.min(255,a*255));
     }
@@ -474,17 +480,34 @@ const skin={};
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
-  const idx=[]; for(let i=0;i<P.count;i++) if(W[i]>1e-3) idx.push(i);
-  Object.assign(skin,{idx,W,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
+  // The soft undercoat fills out below the moving contour feathers.
+  // Precompute the same displacement at the surface and at each hinge.
+  const loft=new Float32Array(P.count*3), idx=[];
+  for(let i=0;i<P.count;i++){
+    const delta=loftAt(p.fromBufferAttribute(P,i),W[i]);
+    delta.toArray(loft,i*3);
+    if(W[i]>1e-3||delta.lengthSq()>0) idx.push(i);
+  }
+  Object.assign(skin,{idx,W,loft,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
+}
+function loftAt(p,weight){
+  const k=ss(-.51,.07,p.z)*(1-ss(.32,.93,weight));
+  return new V3(.164*p.x,.054*(p.y+.026),.074*(p.z-.19)).multiplyScalar(k);
 }
 /* the neck bends: vertices follow the head rotation by their head weight */
 const _q=new V3(), _r=new V3();
-function skinNeck(){
-  const q=headG.quaternion, P=skinGeo.attributes.position.array, N=skinGeo.attributes.normal.array, {idx,W,P0,N0}=skin;
+function skinNeck(amount){
+  const q=headG.quaternion, P=skinGeo.attributes.position.array, N=skinGeo.attributes.normal.array, {idx,W,P0,N0,loft}=skin;
+  // Settle the head between the shoulders as the breast fills out.
+  headG.position.set(NP.x,NP.y-.061*amount,NP.z-.039*amount);
   for(const i of idx){
     const i3=i*3, w=W[i];
-    _q.set(P0[i3]-NP.x,P0[i3+1]-NP.y,P0[i3+2]-NP.z).applyQuaternion(q).add(NP);
-    P[i3]=P0[i3]+(_q.x-P0[i3])*w; P[i3+1]=P0[i3+1]+(_q.y-P0[i3+1])*w; P[i3+2]=P0[i3+2]+(_q.z-P0[i3+2])*w;
+    P[i3]=P0[i3]+loft[i3]*amount;
+    P[i3+1]=P0[i3+1]+loft[i3+1]*amount;
+    P[i3+2]=P0[i3+2]+loft[i3+2]*amount;
+    if(w<=1e-3) continue;
+    _q.set(P0[i3]-NP.x,P0[i3+1]-NP.y,P0[i3+2]-NP.z).applyQuaternion(q).add(headG.position);
+    P[i3]+=(_q.x-P0[i3])*w; P[i3+1]+=(_q.y-P0[i3+1])*w; P[i3+2]+=(_q.z-P0[i3+2])*w;
     _r.set(N0[i3],N0[i3+1],N0[i3+2]).applyQuaternion(q);
     _q.set(N0[i3]+(_r.x-N0[i3])*w,N0[i3+1]+(_r.y-N0[i3+1])*w,N0[i3+2]+(_r.z-N0[i3+2])*w).normalize();
     N[i3]=_q.x; N[i3+1]=_q.y; N[i3+2]=_q.z;
@@ -701,15 +724,23 @@ gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
-const FVS=`attribute vec3 icol2;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
-void main(){mat4 m=modelMatrix*instanceMatrix;vec4 wp=m*vec4(position,1.0);vN=normalize(mat3(m)*normal);vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+const FVS=`attribute vec3 icol2;attribute float lift;uniform float uEdge;
+varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
+void main(){mat4 m=modelMatrix*instanceMatrix;vec4 wp=m*vec4(position,1.0);
+// Soft feathers scatter light along the surface underneath them.
+vec3 raised=normalize(mat3(m)*normal);
+vec3 base=normalize(m[2].xyz*cos(lift)+m[1].xyz*sin(lift));
+vN=normalize(mix(raised,base,.73*uEdge));
+vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const FFS=LIGHT_GLSL+`uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
-void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));if(t.a*mix(1.0,smoothstep(0.08,0.3,fv),uEdge)<0.5)discard;
+void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));
+float coverage=t.a*mix(1.,smoothstep(.06,.31,fv),uEdge);
+if(coverage<mix(.5,.11,uEdge))discard;
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
 // The folded wings expose the backs of the raised vanes. Let the
 // light through the thin feather so the mantle stays the same colour.
 if(dot(n,vV)<0.0) light=mix(light,softLight(-n,normalize(vV),uKey,uRim,uFill),0.26);
-gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(0.35,0.6,fv),1.0);   // no rim on cards seen near edge-on: it sparkled like dust
+gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(.35,.6,fv),mix(1.,smoothstep(.09,.91,coverage),uEdge));   // no rim on cards seen near edge-on: it sparkled like dust
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
@@ -1040,19 +1071,29 @@ class FeatherLayer{
     geo.computeVertexNormals();
     const mat=new THREE.ShaderMaterial({uniforms:{...shellU,uMap:{value:tex},uEdge:{value:o.edge??1}},vertexShader:FVS,fragmentShader:FFS,side:THREE.DoubleSide});   // lit like the down shells, so feathers and down are one colour
     const m=this.mesh=new THREE.InstancedMesh(geo,mat,n);
+    // Draw the soft edges over the down, retaining depth for the next vane.
+    // The long black tail feathers keep their opaque silhouettes.
+    if(o.edge!==0){
+      mat.transparent=true;
+      mat.forceSinglePass=true;
+      m.renderOrder=9;
+    }
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled=false; parent.add(m);
     const F=k=>new Float32Array(n*k);
-    Object.assign(this,{R:F(3),T:F(3),N:F(3),S:F(3),SW:F(1),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
+    Object.assign(this,{loft:F(3),R:F(3),T:F(3),N:F(3),S:F(3),SW:F(1),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
       th:F(1),om:F(1),ph:F(1),op:F(1),ruf:F(1),rufY:F(1),rv:F(1),pw:F(3),pv:F(3),tw:F(3),sw:F(3)});
     this.started=false; const col2=new Float32Array(n*3);
     defs.forEach((d,i)=>{
       const s=new V3().crossVectors(d.t,d.n).normalize(), i3=i*3;
       this.R.set([d.root.x,d.root.y,d.root.z],i3); this.T.set([d.t.x,d.t.y,d.t.z],i3);
+      if(o.neck) loftAt(d.root,d.sw).toArray(this.loft,i3);
       this.N.set([d.n.x,d.n.y,d.n.z],i3); this.S.set([s.x,s.y,s.z],i3);
       this.W[i]=d.w; this.SW[i]=d.sw||0; this.L[i]=d.L; this.rest[i]=this.th[i]=d.rest; this.pg[i]=d.puff;
       this.K[i]=d.k; this.Cd[i]=2*Math.sqrt(d.k)*(d.zeta||0.3); this.ig[i]=d.inG; this.rv[i]=rnd();
       m.setColorAt(i,d.color); const c2=d.color2||d.color; col2[i*3]=c2.r; col2[i*3+1]=c2.g; col2[i*3+2]=c2.b;
     });
+    // Reuse the hinge angles for lighting while the feathers move.
+    geo.setAttribute('lift',new THREE.InstancedBufferAttribute(this.th,1).setUsage(THREE.DynamicDrawUsage));
     m.instanceColor.needsUpdate=true; geo.setAttribute('icol2',new THREE.InstancedBufferAttribute(col2,3));
   }
   update(dt,env){
@@ -1069,6 +1110,11 @@ class FeatherLayer{
         let a=Tx,b=Ty,c=Tz; Tx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Ty+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Tz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
         a=Nx;b=Ny;c=Nz; Nx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Ny+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Nz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
         a=Sx;b=Sy;c=Sz; Sx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Sy+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Sz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
+      }
+      if(m && env.loft>0){
+        lx+=env.loft*this.loft[i3];
+        ly+=env.loft*this.loft[i3+1];
+        lz+=env.loft*this.loft[i3+2];
       }
       const wx=e[0]*lx+e[4]*ly+e[8]*lz+e[12], wy=e[1]*lx+e[5]*ly+e[9]*lz+e[13], wz=e[2]*lx+e[6]*ly+e[10]*lz+e[14];
       const tx=e[0]*Tx+e[4]*Ty+e[8]*Tz, ty=e[1]*Tx+e[5]*Ty+e[9]*Tz, tz=e[2]*Tx+e[6]*Ty+e[10]*Tz;
@@ -1111,6 +1157,7 @@ class FeatherLayer{
       arr[o+12]=lx; arr[o+13]=ly; arr[o+14]=lz; arr[o+15]=1;
     }
     this.started=true; this.mesh.instanceMatrix.needsUpdate=true;
+    this.mesh.geometry.attributes.lift.needsUpdate=true;
   }
   pet(hp,v,R){
     if(!this.pettable) return;
@@ -1305,7 +1352,7 @@ const bodyDefs=[], headDefs=[];
     } else {
       const wm=ss(0.45,0.7,Math.abs(n.x))*ss(-0.2,0.2,n.y)*ss(0.4,0,p.z);   // folded wing: lies flat when the body puffs
       root.addScaledVector(n,-0.025);
-      bodyDefs.push({root,sw:headW(root),t:tt,n,L,w:L*.59,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.76*wm),k:200+rnd()*90,inG:0.1*L/0.3});
+      bodyDefs.push({root,sw:headW(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.76*wm),k:200+rnd()*90,inG:0.1*L/0.3});
     }
   }
 }
@@ -1339,7 +1386,7 @@ const wmat=new THREE.LineBasicMaterial({color:0x8a8f99,transparent:true,opacity:
 const wlines=new THREE.LineSegments(wgeo,wmat); wlines.frustumCulled=false; scene.add(wlines);
 
 /* ---------- UI and state ---------- */
-const env={wind:0,windV:new V3(),time:0,gustE:1,puff:0.15,rufTau:5};
+const env={wind:0,windV:new V3(),time:0,gustE:1,puff:0.15,loft:0,rufTau:5};
 let puffCur=0.15, petMode=false;
 const shake={t:-1}, hop={t:-1,from:0};
 const head={y:0,p:0,r:0,vy:0,vp:0,vr:0,ty:0,tp:0,tr:0,next:1};
@@ -1441,7 +1488,8 @@ function frame(){
   }
   updateHead(dt); updateBlink(dt);
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
-  skinNeck();
+  env.loft=ss(.15,1,puffCur);
+  skinNeck(env.loft);
   scene.updateMatrixWorld();
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
