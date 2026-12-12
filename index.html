@@ -558,7 +558,7 @@ function section(table,u){
   const bevel=col('#e8a99b'), crease=col('#c27b75');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
-    vertexColors:true,roughness:.45,specularIntensity:.33,clearcoat:.06,clearcoatRoughness:.46,
+    vertexColors:true,roughness:.48,specularIntensity:.31,clearcoat:.055,clearcoatRoughness:.46,
     emissive:0x81484a,emissiveIntensity:.27
   });
   // The surface attribute stores the paired nostril coordinates and warm bounce from the chin.
@@ -599,8 +599,8 @@ varying vec3 vBillSurface;
     const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend)-.013*chinSeat-.010*heel;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
-    const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
-    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.16*lip);
+    const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.29*ridge*(1-ivory));
+    c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.14*lip);
     const nostrilY=h-.632;
     billSurface.push((z-.017+.032*nostrilY)/.007,nostrilY/.082,.26*ss(-.76,-.99,h));
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
