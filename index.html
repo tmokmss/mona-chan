@@ -343,9 +343,9 @@ function breastPaint(p,c){
       +.64*patch(.191,-.065,.072,.063);
     grey.multiplyScalar(1+front*(silver*(1.082+.53*tufts+.45*tips)-.18));
   }
-  const hem=-.188+.527*x*x+.033*tufts+.023*tips;
+  const hem=-.188+.615*x*x+.043*tufts+.026*tips;
   const pigment=ss(.23,.67,z)*ss(.51,.26,y);
-  const ivory=ss(hem+.029,hem-.082,y)*ss(-.32,.16,z)*(1-.61*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
+  const ivory=ss(hem+.040,hem-.10,y)*ss(-.32,.16,z)*(1-.61*ss(.12,.39,Math.abs(x))*ss(-.42,-.22,y)*ss(.78,.34,z));
   const pale=BELLY.clone().multiplyScalar(1+.06*tufts+.05*tips);
   const flank=ss(.16,.36,Math.abs(x))*ss(-.565,-.24,y);
   return c.clone().lerp(grey,pigment*.99).lerp(pale,ivory).multiplyScalar(1-.24*ivory*flank);
@@ -626,6 +626,13 @@ const shellU={uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},u
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
 return 0.58*mix(vec3(0.30,0.25,0.21),vec3(1.0,0.95,0.89),hemi)+0.78*wk*wk*vec3(1.0,0.9,0.8)+0.45*max(dot(n,r),0.0)+0.25*max(dot(n,f),0.0);}
+// Backlit cream feathers pass a little of the key light through
+// their vanes. Give the down and the raised feathers the same fill.
+vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
+  float pale=smoothstep(.32,.80,pigment.r);
+  float through=1.-smoothstep(-.48,.32,dot(n,key));
+  return vec3(1.,.99,.97)*.21*pale*through*smoothstep(.02,.61,-n.y);
+}
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
 const SVS=`attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){vRest=rest;vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
@@ -803,6 +810,7 @@ float lobe=texture2D(uGrain,vec2(p0.x+.39*y,y-.44*x)*.67).g-.5;
 float silver=smoothstep(.012,.27,lobe+.46*barb+.21*streak);
 pigment*=1.+chestDown*(.245*silver-.115);
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib);
+light+=transmittedLight(n,uKey,pigment);
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
 gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
@@ -824,6 +832,7 @@ vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
 // The folded wings expose the backs of the raised vanes. Let the
 // light through the thin feather so the mantle stays the same colour.
 if(dot(n,vV)<0.0) light=mix(light,softLight(-n,normalize(vV),uKey,uRim,uFill),0.26);
+light+=transmittedLight(n,uKey,vC);
 gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(.35,.6,fv),mix(1.,smoothstep(.09,.91,coverage),uEdge));   // no rim on cards seen near edge-on: it sparkled like dust
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
