@@ -5,9 +5,10 @@ and shift that make the head silhouettes without the beak overlap best (intersec
 The beak (the largest red-pink patch) is left out of the alignment, so a beak that is too long, too thin or set too high loses points instead of moving the head.
   head    = intersection over union of the head silhouettes without the beak
   beak    = intersection over union of the beaks
+  eye     = intersection over union of the eyes (the pink eye rings with what they enclose), so too small or misplaced eyes lose points
   pattern, colour = as in score.py, over the overlap
-score per view = 30 head + 30 beak + 20 pattern + 20 colour (0-100); the total is the mean over the views.
-Writes out/face.json and out/face-<view>.png (reference | model | silhouettes: white both, red reference only, blue model only, beaks in pink | colour difference).
+score per view = 25 head + 25 beak + 20 eye + 15 pattern + 15 colour (0-100); the total is the mean over the views.
+Writes out/face.json and out/face-<view>.png (reference | model | silhouettes: white both, red reference only, blue model only, beaks in pink, eyes in yellow (dark: reference only, cyan: model only) | colour difference).
 usage: python3 face.py [--html ../../index.html] [--out out]"""
 import asyncio, argparse, json, math
 from pathlib import Path
@@ -44,6 +45,13 @@ def beak_mask(rgb, m):
     lab_, n = ndi.label((score.classes(score.lab(rgb)) == 4) & m)
     if n == 0: return np.zeros_like(m)
     return ndi.binary_fill_holes(ndi.binary_closing(lab_ == np.argmax(ndi.sum(m, lab_, range(1, n + 1))) + 1, iterations=2))
+
+def eye_mask(rgb, m):
+    """The eyes: the red-pink patches other than the beak (the eye rings) with what they enclose."""
+    lab_, n = ndi.label((score.classes(score.lab(rgb)) == 4) & m)
+    if n < 2: return np.zeros_like(m)
+    sizes = ndi.sum(m, lab_, range(1, n + 1)); beak = np.argmax(sizes) + 1
+    return ndi.binary_fill_holes(ndi.binary_closing((lab_ > 0) & (lab_ != beak), iterations=2)) & ~ndi.binary_dilation(lab_ == beak, iterations=2)
 
 def warp(img, s, th, C, cval):
     """img scaled by s and turned by th about its centre, on a C x C canvas centred on it."""
@@ -85,23 +93,24 @@ def compare(out):
         ar = cut(warp(mrgb, s, th, 2 * S, 255)); am = cut(warp(mm.astype(float), s, th, 2 * S, 0)) > 0.5; ab = cut(warp(mb.astype(float), s, th, 2 * S, 0)) > 0.5
         head = (gm & ~gb & am & ~ab & Wb).sum() / max(1, ((gm & ~gb | am & ~ab) & Wb).sum())
         beak = (gb & ab).sum() / max(1, (gb | ab).sum())
+        ge, me = eye_mask(g, gm), eye_mask(ar, am); eye = (ge & me).sum() / max(1, (ge | me).sum())
         gl = score.lab(np.stack([ndi.gaussian_filter(g[..., c], sig) for c in range(3)], -1)); ml = score.lab(np.stack([ndi.gaussian_filter(ar[..., c], sig) for c in range(3)], -1))
         core = ndi.binary_erosion(gm & am & Wb, iterations=r); dist = lambda p, q: np.linalg.norm(p - q, axis=-1)
         sd = lambda L: np.sqrt(np.maximum(0, ndi.uniform_filter(L[..., 0] ** 2, 2 * r + 1) - ndi.uniform_filter(L[..., 0], 2 * r + 1) ** 2))
         de = (score.near(gl, ml, r, dist) + score.near(ml, gl, r, dist)) / 2 + np.abs(sd(gl) - sd(ml)); dE = float(de[core].mean()) if core.any() else 100.0
         gc, mc = score.classes(gl), score.classes(ml); miss = lambda p, q: (p != q).astype(float)
         agree = float(1 - ((score.near(gc, mc, r, miss) + score.near(mc, gc, r, miss)) / 2)[core].mean()) if core.any() else 0.0
-        sc = 30 * head + 30 * beak + 20 * agree + 20 * max(0.0, 1 - dE / 30)
-        report["views"][name] = {"score": round(float(sc), 1), "head_iou": round(float(head), 3), "beak_iou": round(float(beak), 3), "pattern_agree": round(agree, 3),
+        sc = 25 * head + 25 * beak + 20 * eye + 15 * agree + 15 * max(0.0, 1 - dE / 30)
+        report["views"][name] = {"score": round(float(sc), 1), "head_iou": round(float(head), 3), "beak_iou": round(float(beak), 3), "eye_iou": round(float(eye), 3), "eye_area_ratio": round(float(me.sum() / max(1, ge.sum())), 2), "pattern_agree": round(agree, 3),
                                  "colour_dE": round(dE, 1), "beak_area_ratio": round(float(ab.sum() / max(1, gb.sum())), 2)}
         sil = np.zeros((S, S, 3), np.uint8); sil[gm & am] = 255; sil[gm & ~am] = [220, 40, 40]; sil[am & ~gm] = [40, 90, 230]
-        sil[gb & ab] = [250, 170, 190]; sil[gb & ~ab] = [200, 0, 90]; sil[ab & ~gb] = [120, 60, 220]; sil[~Wb] //= 3
+        sil[ge & me] = [255, 220, 80]; sil[ge & ~me] = [200, 140, 0]; sil[me & ~ge] = [0, 200, 200]; sil[gb & ab] = [250, 170, 190]; sil[gb & ~ab] = [200, 0, 90]; sil[ab & ~gb] = [120, 60, 220]; sil[~Wb] //= 3
         heat = np.zeros((S, S, 3), np.uint8); hh = np.clip(de / 40, 0, 1); heat[..., 0] = (hh * 255 * core).astype(np.uint8); heat[..., 1] = ((1 - hh) * 160 * core).astype(np.uint8)
         Image.fromarray(np.hstack([g.astype(np.uint8), np.clip(ar, 0, 255).astype(np.uint8), sil, heat])).save(out / f"face-{name}.png")
     report["total"] = round(float(np.mean([v["score"] for v in report["views"].values()])), 1)
     (out / "face.json").write_text(json.dumps(report, indent=1))
     print(f"face {report['total']}")
-    for n, v in report["views"].items(): print(f"  {n:6s} {v['score']:5.1f}  head {v['head_iou']:.3f}  beak {v['beak_iou']:.3f} (area x{v['beak_area_ratio']})  pattern {v['pattern_agree']:.3f}  dE {v['colour_dE']:.1f}")
+    for n, v in report["views"].items(): print(f"  {n:6s} {v['score']:5.1f}  head {v['head_iou']:.3f}  beak {v['beak_iou']:.3f} (area x{v['beak_area_ratio']})  eye {v['eye_iou']:.3f} (area x{v['eye_area_ratio']})  pattern {v['pattern_agree']:.3f}  dE {v['colour_dE']:.1f}")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--html", default=str(HERE.parents[1] / "index.html")); ap.add_argument("--out", default=str(HERE / "out")); a = ap.parse_args()
