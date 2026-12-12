@@ -580,163 +580,164 @@ function section(table,u){
   },mat,headG);
 }
 
-/* The shallow oval perch lets the foretoes spread first and curl at the
-   ends. The rear toe opposes them on the other side of the perch. */
-const PR=.187, PH=.079;
+/* Slender tarsi and anisodactyl feet. The cut across the top of the wood
+   is an ellipse. Sample that same surface under the pads and claw tips. */
 const LEG=[-1,1].map((sg,i)=>{
   const E=toBird(new V3(...META.legRoots[i]));
-  const [spread,drop,advance]=META.ankleOffset;
-  const F=E.clone().add(new V3(sg*spread,drop-.012,advance+sg*.023));
+  const [dx,dy,dz]=META.ankleOffset;
+  const F=E.clone().add(new V3(sg*(dx+.011),dy-.014,dz-.003+.032*sg));
   return {sg,E,F};
 });
-const PC=LEG[0].F.clone().lerp(LEG[1].F,.5);
-PC.x=0; PC.y-=PH+.031;
-
-const woodLength=7;
-const woodGeo=new THREE.CylinderGeometry(1,1,woodLength,48,56);
-woodGeo.rotateZ(Math.PI/2);
-woodGeo.scale(1,PH,PR);
+const PR=.144, PD=.346;
+const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2+.035);
+const woodY=z=>PC.y+PR*Math.sqrt(Math.max(0,1-((z-PC.z)/PD)**2));
+const contacts=[], toeHinges=[];
 {
-  const {position,uv}=woodGeo.attributes;
-  for(let i=0;i<position.count;i++){
-    const x=position.getX(i), end=.73+.27*ss(woodLength/2,woodLength/2-.19,Math.abs(x));
-    const y=position.getY(i)*end, z=position.getZ(i)*end;
-    position.setXYZ(i,x,y,z);
-    uv.setXY(i,x/woodLength+.5,z/(2*PR)+.5);
-  }
-  woodGeo.setAttribute('uv1',uv.clone());
-  woodGeo.computeVertexNormals();
-}
-const woodMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.84});
-const grainCanvas=document.createElement('canvas');
-grainCanvas.width=512; grainCanvas.height=192;
-{
-  const ctx=grainCanvas.getContext('2d'), im=ctx.createImageData(grainCanvas.width,grainCanvas.height);
-  for(let y=0;y<im.height;y++) for(let x=0;x<im.width;x++){
-    const u=x/im.width, v=y/im.height;
-    const streak=22*v+.58*vnoise(u*5,v*7);
-    const grain=10*(vnoise(u*6,streak)-.5)+7*(vnoise(u*11,v*84)-.5)+3*Math.cos(2*Math.PI*streak);
-    const i=(y*im.width+x)*4;
-    im.data.set([185+grain,139+.91*grain,92+.70*grain,255],i);
-  }
-  ctx.putImageData(im,0,0);
-  woodMat.map=new THREE.CanvasTexture(grainCanvas);
-  woodMat.map.colorSpace=THREE.SRGBColorSpace;
-  woodMat.map.anisotropy=4;
-}
-const perch=new THREE.Mesh(woodGeo,woodMat);
-perch.position.copy(PC); scene.add(perch);
-
-const skinPink=col('#e9a5a0'), skinLight=col('#f3c6bb'), hornPink=col('#e2aea5'), hornTip=col('#f2e2cf');
-const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.78});
-const nailMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.46});
-const legRigs=[];
-const toeShadows=[];
-
-// Sweep the shank or toe with a tapered radius and soft bands of scales.
-function footTube(curve,radius,pigment,rows=40){
-  const sides=12, g=new THREE.TubeGeometry(curve,rows,1,sides,false);
-  const p=g.attributes.position, v=new V3(), centre=new V3(), colors=[];
-  for(let i=0;i<=rows;i++){
-    const t=i/rows, r=radius(t);
-    curve.getPointAt(t,centre);
-    for(let j=0;j<=sides;j++){
-      const k=i*(sides+1)+j;
-      v.fromBufferAttribute(p,k).sub(centre);
-      const c=pigment(t,v);
-      v.multiplyScalar(r).add(centre);
-      p.setXYZ(k,v.x,v.y,v.z);
-      colors.push(c.r,c.g,c.b);
+  const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72});
+  const coral=col('#c48178'), light=col('#e6ada3'), nail=col('#f4d9b8'), sole=col('#a75d54');
+  // Sweep rounded sections along a centre line. The top follows the
+  // curve so the transverse scales stay on the front of each leg.
+  function sweep(path,steps,paint,grounded=false){
+    const sides=18, pos=[], colors=[], idx=[];
+    for(let i=0;i<=steps;i++){
+      const t=i/steps, p=path(t);
+      const T=path(Math.min(1,t+.001)).sub(path(Math.max(0,t-.001))).normalize();
+      const S=new V3(-T.z,0,T.x).normalize(), N=new V3().crossVectors(S,T);
+      for(let j=0;j<sides;j++){
+        const a=j*Math.PI*2/sides, top=Math.cos(a);
+        const [w,h,c]=paint(t,top);
+        const q=p.clone().addScaledVector(S,Math.sin(a)*w).addScaledVector(N,top*h);
+        if(grounded) q.y=Math.max(q.y,woodY(q.z)+.0003);
+        pos.push(q.x,q.y,q.z);
+        colors.push(c.r,c.g,c.b);
+        if(i<steps){
+          const k=i*sides+j,l=i*sides+(j+1)%sides;
+          idx.push(k,l,k+sides,l,l+sides,k+sides);
+        }
+      }
     }
+    const g=new THREE.BufferGeometry();
+    g.setIndex(idx); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    g.computeVertexNormals();
+    return new THREE.Mesh(g,footMat);
   }
-  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  g.computeVertexNormals();
-  return g;
-}
-for(const {sg,E,F} of LEG){
-  const A=E.clone().lerp(F,-.23);
-  const mid=E.clone().lerp(F,.45).add(new V3(-sg*.011,0,-.013));
-  const ankle=F.clone().add(new V3(0,.016,-.009));
-  const shin=new THREE.CatmullRomCurve3([A,E,mid,ankle,F]);
-  const shankRadius=t=>{
-    const anklePad=.004*Math.exp(-(((t-.94)/.08)**2));
-    const cuff=.013*ss(.35,.04,t);
-    const scutes=.001*(.5+.5*Math.cos(t*2*Math.PI*16))*ss(.25,.46,t);
-    return .020+cuff+.006*(1-t)+anklePad+scutes;
+  // Shallow curved scutes, pale across the centre and warm in the folds.
+  const scale=(u,n)=>{
+    const phase=u+.13*Math.sin(u*2.09)-.17*n*n;
+    return ss(-.35,.75,n)*(.5+.5*Math.cos(2*Math.PI*phase))**4;
   };
-  bird.add(new THREE.Mesh(footTube(shin,shankRadius,(t,n)=>{
-    const scales=ss(.2,.8,Math.cos(t*2*Math.PI*16))*ss(.28,.49,t);
-    const cuff=ss(.47,.21,t+.045*n.x+.028*n.z);
-    return skinPink.clone().lerp(skinLight,.22+.22*scales+.15*n.z)
-      .lerp(BELLY,cuff*.92).multiplyScalar(.94+.06*n.y);
-  },56),footMat));
-  const ankleJoint=new THREE.Group();
-  ankleJoint.position.copy(F); bird.add(ankleJoint);
-  legRigs.push({ankleJoint});
-  const angle=Math.asin(THREE.MathUtils.clamp((F.z-PC.z)/PR,-.9,.9));
-  // The middle toe follows the outward set of the foot. The outer
-  // toe rests close to it, and the inner toe reaches toward the other foot.
-  const yaw=.142;
-  for(const [az,len,r0,claw] of [
-    [sg*(yaw-.52),.209,.025,.049], [sg*yaw,.248,.026,.056],
-    [sg*(yaw+.253),.202,.024,.048], [Math.PI-sg*.33,.170,.020,.045]
-  ]){
-    const back=Math.cos(az)<0, pts=[], tip=[];
-    const path=(length,r)=>{
-      const ph=angle+length*Math.cos(az)/(PR+.011);
-      return new V3(F.x+length*Math.sin(az),PC.y+(PH+r*.8)*Math.cos(ph),PC.z+(PR+r*.38)*Math.sin(ph));
-    };
-    for(let k=0;k<=14;k++){
-      const t=k/14, p=path(t*len,r0*(1-.45*t));
-      p.y+=.008*Math.sin(Math.PI*t);
-      p.lerp(F,ss(.24,0,t));
-      pts.push(p.sub(F));
-      if(k>2) toeShadows.push(p.clone().add(F));
+  const bump=(x,w)=>Math.exp(-((x/w)**2));
+  for(const {sg,E,F} of LEG){
+    F.y=woodY(F.z)+.031;
+    const J=E.clone().lerp(F,-.42);
+    const hock=E.clone().lerp(F,.14).add(new V3(sg*.002,0,-.010));
+    const shin=E.clone().lerp(F,.76).add(new V3(0,.002,-.008));
+    const leg=new THREE.CatmullRomCurve3([J,E,hock,shin,
+      F,F.clone().add(new V3(sg*.005,-.008,.037))]);
+    const tarsus=sweep(t=>leg.getPointAt(t),112,(t,n)=>{
+      const fold=scale(t*16,n);
+      const r=.018+.011*bump(t-.33,.079)+.010*bump(t-.936,.080)-.00043*fold;
+      const c=coral.clone().lerp(light,.37+.21*n).lerp(sole,.25*fold);
+      c.multiplyScalar(.38+.52*ss(.32,.76,t));
+      const w=r*ss(1,.942,t);
+      return [w,w*1.10,c];
+    });
+    bird.add(tarsus);
+    const padMat=new THREE.MeshStandardMaterial({color:coral.clone().lerp(light,.2),roughness:.81});
+    const pad=new THREE.Mesh(new THREE.SphereGeometry(1,28,18),padMat);
+    pad.scale.set(.036,.024,.043);
+    pad.position.copy(F);
+    pad.position.z+=.007;
+    bird.add(pad);
+    // Offset, reach, radius, knuckles and claw length. The long middle
+    // digit is just over a quarter of the crown-to-belly height.
+    for(const [dx,dz,r,joints,claw] of [
+      [-.110,.147,.018,[.52,.85],.047],
+      [ .011,.263,.0194,[.34,.62,.88],.058],
+      [ .122,.172,.0182,[.31,.56,.84],.050],
+      [-.028,-.207,.0192,[.38,.84],.055]
+    ]){
+      const len=Math.hypot(dx,dz), end=1+claw/len;
+      const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.067),0);
+      const radius=u=>r*(1.10-.38*u+.21*knuckles(u));
+      function point(t){
+        const u=t*end, f=ss(.04,1,u);
+        const z=F.z+u*dz, x=F.x+sg*(dx*u+dx*.079*Math.sin(Math.PI*f));
+        const v=Math.max(0,(u-1)/(end-1));
+        const y=u<1 ? radius(u)*.78+.014*(1-ss(0,.40,u))+.011*ss(.70,1,u)+.0032*knuckles(u)
+                    : radius(1)*.78+.011+.006*Math.sin(v*Math.PI)-.027*v*v;
+        return new V3(x,woodY(z)+y,z);
+      }
+      // Pads cast a soft shadow over most of their width. Near the
+      // point of the claw it fades to a much tighter contact.
+      for(let i=0;i<=24;i++){
+        const u=i/24*end, root=point(i/24);
+        const nailEnd=ss(1,end,u);
+        const blur=THREE.MathUtils.lerp(.032,.012,nailEnd);
+        const weight=THREE.MathUtils.lerp(.58,.24,nailEnd);
+        contacts.push({x:root.x,z:root.z-PC.z,spread:blur*blur,weight});
+      }
+      const toe=sweep(point,96,(t,n)=>{
+        const u=t*end, v=ss(.966,1.013,u);
+        const fold=scale(u*len/.018,n)*(1-v);
+        const taper=Math.max(0,(end-u)/(end-1));
+        const w=(1-v)*radius(u)*(1-.038*fold)+v*r*.59*taper**.69;
+        const c=coral.clone().lerp(light,.44+.23*n).lerp(sole,.30*fold+.36*ss(0,-.76,n));
+        c.lerp(nail,v).multiplyScalar(.63+.31*ss(0,.74,u));
+        return [w,w*.98,c];
+      },true);
+      const hinge=new THREE.Group();
+      hinge.position.copy(F);
+      toe.position.copy(F).negate();
+      hinge.add(toe);
+      bird.add(hinge);
+      toeHinges.push({hinge,side:Math.sign(dz)});
     }
-    const toe=new THREE.CatmullRomCurve3(pts);
-    const pads=back?[.48,.78]:[.32,.59,.82];
-    const toeRadius=t=>{
-      const joints=pads.reduce((v,k)=>Math.max(v,Math.exp(-(((t-k)/.075)**2))),0);
-      const scales=.025*Math.cos(2*Math.PI*(back?8:12)*t);
-      return r0*(1-.45*t)*(1+.23*joints+scales);
-    };
-    ankleJoint.add(new THREE.Mesh(footTube(toe,toeRadius,(t,n)=>{
-      const scale=ss(.00,.62,Math.cos(t*(back?8:12)*2*Math.PI));
-      const pad=ss(.12,-.8,n.y);
-      return skinPink.clone().lerp(skinLight,.23+.28*scale*ss(-.4,.8,n.y)+.12*pad)
-        .multiplyScalar(.90+.10*ss(-.7,.85,n.y));
-    },46),footMat));
-
-    const toeEnd=pts[pts.length-1];
-    for(let k=0;k<=9;k++){
-      const t=k/9;
-      const p=path(len+claw*t-.010,.009).sub(F);
-      p.lerp(toeEnd,ss(.33,0,t));
-      p.y+=.007*(1-t)-.005*t*t;
-      tip.push(p);
-    }
-    ankleJoint.add(new THREE.Mesh(footTube(new THREE.CatmullRomCurve3(tip),
-      t=>.0105*(1-t)**.77+.0008,
-      (t,n)=>hornPink.clone().lerp(hornTip,ss(.02,.82,t)).multiplyScalar(.89+.11*ss(-.5,.8,n.y)),24),nailMat));
   }
 }
 
-// Bake soft contact under each toe into the perch UV chart. On lift-off
-// the shadow fades, and the map turns with the next stance on landing.
-{
-  const cv=document.createElement('canvas'); cv.width=1024; cv.height=128;
-  const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
-  for(const p of toeShadows){
-    const x=(p.x/woodLength+.5)*cv.width, y=(.5-(p.z-PC.z)/(2*PR))*cv.height;
-    ctx.save(); ctx.translate(x,y); ctx.scale(.8,1.55);
-    const gradient=ctx.createRadialGradient(0,0,0,0,0,5.5);
-    gradient.addColorStop(0,'rgba(45, 29, 19, .10)'); gradient.addColorStop(1,'rgba(45, 29, 19, 0)');
-    ctx.fillStyle=gradient; ctx.fillRect(-6,-6,12,12); ctx.restore();
+/* A broad, gently rounded wooden rail. Bake the soft contact shadows in
+   its vertex colours. On landing the toes are on the opposite side, so
+   use the same shading turned through half a revolution. */
+const perchGeo=new THREE.CylinderGeometry(1,1,7,144,120);
+const perch=new THREE.Mesh(perchGeo,new THREE.MeshStandardMaterial({
+  color:'#af855e',vertexColors:true,roughness:.89
+}));
+perch.rotation.z=Math.PI/2; perch.position.copy(PC); perch.scale.set(PR,1,PD); scene.add(perch);
+const shadePerch=(()=>{
+  const P=perchGeo.attributes.position, C=new THREE.BufferAttribute(new Float32Array(P.count*3),3);
+  const grain=[], shadows=[[],[]];
+  const shade=(x,z,h)=>{
+    // The leg and belly cast a broader, lighter penumbra than the toes.
+    if(h<-.2) return 0;
+    let contact=0;
+    if(Math.abs(x)<.54){
+      for(const p of contacts){
+        const d=(x-p.x)**2+(z-p.z)**2;
+        if(d<4*p.spread) contact=Math.max(contact,p.weight*Math.exp(-d/p.spread));
+      }
+    }
+    return ss(-.2,.6,h)*(.99*contact+.19*Math.exp(-3.8*x*x-5.5*(z+.075)**2));
+  };
+  for(let i=0;i<P.count;i++){
+    const t=-P.getY(i)/3.5, x=t*(.53+2.97*t**6), h=P.getX(i), z=P.getZ(i)*PD;
+    P.setY(i,-x);  // spend most of the subdivisions directly under the bird
+    const u=z+.10*h+.027*vnoise(x*1.3,z*3);
+    grain.push(.86+.16*vnoise(1.9*x,31*u)+.10*vnoise(4*x,88*u));
+    shadows[0].push(shade(x,z,h)); shadows[1].push(shade(-x,-z,h));
   }
-  woodMat.aoMap=new THREE.CanvasTexture(cv);
-  woodMat.aoMap.center.set(.5,.5);
-  woodMat.aoMap.channel=1;
-}
+  perchGeo.setAttribute('color',C);
+  return ()=>{
+    const shadow=shadows[Math.cos(bird.rotation.y)<0?1:0], k=Math.exp(-17*bird.position.y);
+    for(let i=0;i<P.count;i++){
+      const v=grain[i]*(1-k*shadow[i]);
+      C.setXYZ(i,v,v,v);
+    }
+    C.needsUpdate=true;
+  };
+})();
+shadePerch();
 
 /* ---------- feather layer: every feather is a card on a hinge with a spring ---------- */
 class FeatherLayer{
@@ -1089,15 +1090,12 @@ function frame(){
     bird.position.y=0.55*4*s*(1-s);
     bird.rotation.y=hop.from+Math.PI*(s<0.5?2*s*s:1-((-2*s+2)**2)/2);
     bird.position.x=-PC.z*Math.sin(bird.rotation.y); bird.position.z=PC.z*(1-Math.cos(bird.rotation.y));   // turn about the feet so they land back on the perch
-    const flex=Math.sin(Math.PI*s);
-    for(const {ankleJoint} of legRigs) ankleJoint.rotation.x=.34*flex;
-    woodMat.aoMapIntensity=1-ss(.02,.20,bird.position.y);
-    if(s>=1){
-      hop.t=-1; bird.position.y=0;
-      for(const {ankleJoint} of legRigs) ankleJoint.rotation.x=0;
-      woodMat.aoMap.rotation=bird.rotation.y;
-      woodMat.aoMapIntensity=1;
-    }
+    // Fold the toes slightly while airborne, with the original grip
+    // restored at both ends so the claws meet the rail on landing.
+    const curl=.24*Math.sin(Math.PI*s)**2;
+    for(const {hinge,side} of toeHinges) hinge.rotation.x=curl*side;
+    shadePerch();
+    if(s>=1){ hop.t=-1; bird.position.y=0; }
   }
   updateHead(dt); updateBlink(dt);
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
