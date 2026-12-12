@@ -38,7 +38,6 @@ async def render(html, out):
             await pg.evaluate("""(below)=>{const T=window.__THREE, c=window.__cam, box=new T.Box3().setFromObject(window.__fn.headG), t=box.getCenter(new T.Vector3()), r=box.getSize(new T.Vector3()).length()/2;
                 const d=c.position.clone().sub(window.__ctl.target).normalize(), a=below*Math.PI/180; d.multiplyScalar(Math.cos(a)).addScaledVector(c.up,-Math.sin(a)).normalize(); c.fov=2*Math.atan(1.2*r/80)*180/Math.PI; c.updateProjectionMatrix();
                 c.position.copy(t).addScaledVector(d,80); window.__ctl.target.copy(t); c.lookAt(t); window.__ctl.update();}""", BELOW[name])
-            await pg.wait_for_timeout(1200)
             (out / f"face-model-{name}.png").write_bytes(await score.shoot(pg))
         await b.close()
     if pg.errs: raise SystemExit("page errors: " + "; ".join(pg.errs))
