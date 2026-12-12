@@ -29,9 +29,10 @@ def wing_layers(points):
     scallop = .005*np.cos(2*np.pi*u)
     flights = fan(-.512, .082, 1.77) + scallop
     coverts = fan(-.339, .103, 2.87) + scallop
+    upper = fan(-.216, .123, 3.25) + .75*scallop
     vanes = np.cos(2*np.pi*u) - .22*np.cos(4*np.pi*u)
     vanes *= smooth(-.04, .03, flights)*smooth(.03, .12, across)
-    return weight, flights, coverts, vanes
+    return weight, flights, coverts, upper, vanes
 
 
 def paint_wings(points, projected):
@@ -42,7 +43,7 @@ def paint_wings(points, projected):
     # The dorsal seam curves over the tail root as the feathers cross.
     seam = .027*smooth(-.18, -.46, z)*smooth(-.586, -.462, z)
     ax = abs(x-seam)
-    weight, flights, coverts, vanes = wing_layers(points)
+    weight, flights, coverts, upper, vanes = wing_layers(points)
     def mix(a, b, t):
         return a + (b - a)*t[:, None]
 
@@ -54,8 +55,8 @@ def paint_wings(points, projected):
     # Darken just under the rolled edges, pick up light on their tops.
     grey = 112 - 5*smooth(.04, -.15, y) + weight*3.6*vanes
     grey += 18*smooth(-.16, -.50, z) - 5*smooth(.17, .05, ax)
-    for dist in (flights, coverts):
-        grey += weight*(8*np.exp(-((dist-.020)/.019)**2) - 13*np.exp(-((dist+.006)/.013)**2))
+    for dist, intensity in ((flights, 1), (coverts, .93), (upper, .43)):
+        grey += intensity*weight*(8*np.exp(-((dist-.020)/.019)**2) - 13*np.exp(-((dist+.006)/.013)**2))
     grey -= 14*np.exp(-(ax/.017)**2)*smooth(.15, -.37, z)
     grey -= 8*np.exp(-((d-.036)/.018)**2)*feather
     tones = grey[:, None] + [0, 1, 6]
