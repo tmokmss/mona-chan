@@ -1,8 +1,9 @@
 # Mona body experiments
 
-Scores are pixels / vision / appeal → combined, from tools/score/evaluate.py. Each row covers one unchanged candidate or a preview. Runs marked preview are exploratory pixel renders only. Output folders are under tools/score/out/.
+Scores are pixels / vision / appeal → combined, from tools/score/evaluate.py. Each row covers one unchanged candidate or a preview. Previews are renders for visual inspection or pixel scoring. Output folders are under tools/score/out/.
 
 - Reference (70d95f9) · historical 72.4 / 62 / 77 → 70.7, gross false, reported baseline mean ~69.
+- control · four isolated runs of the original 70d95f9. 72.4, 72.4, 72.4, 72.3 / 62.8, 62.2, 58.8, 61.2 / 72, 69, 72, 68 → 69.4, 68.3, 68.2, 67.7 (mean 68.40), all gross false. Use for comparison.
 - base1 · fresh baseline 72.4 / 60.3 / 63 → 66.0, gross false. Excluded base2 (rebake overlapped its run).
 - shape · first five subdivision cages, voxel union and mirrored side charts, pink ring landmarks, 2% head growth. Preview 71.4 pixels. Rework before judging (projected wing patch doubled, stray tail and crown cards, eyes too prominent).
 - mantle · lower shoulders, fuller cheeks, new face and flash, fit tail cards to steeper fan. 69.0 / 60.8, 62.2 / 72, 68 → 67.4, 66.7 (mean 67.05), both gross false. Rejected for weak wing forms and speckle from long neck cards.
@@ -42,3 +43,20 @@ Scores are pixels / vision / appeal → combined, from tools/score/evaluate.py. 
 - ash · bring the angular neck weights, subdued blink and less noisy down back to moult. 75.4 / 72.5, 65.5, 70.3, 69.8 / 72, 72, 65, 67 → 73.5, 71.4, 70.8, 71.2 (mean 71.73), all gross false. Keep these changes for animation. No intersecting faces in 100 browser mesh poses.
 - alder · pack the relaxed UV islands with 12 px outer margins. 75.4 / 70, 65, 74, 66.8 / 65, 64, 66, 66 → 70.7, 68.9, 72.2, 70.0 (mean 70.45), all gross false. Carry over the padding, rework the tail joint.
 - pinna · longer lower wing lips, staggered pale tips, clearer transition into the black tail. 75.6 / 69.2, 69, 72.5, 69.2 / 76, 70, 67, 76 → 73.8, 71.9, 72.1, 73.8 (mean 72.9), all gross false. Kept for the oblique and rear silhouettes, clean UVs, and zero intersections at 100 poses.
+- roost · fit ankle offsets to pink centre lines in four views, extend each leg along its axis into the new belly. 75.5 / 67.2, 72.8, 67.7, 69.2 / 72, 73, 72, 72 → 72.0, 73.9, 72.1, 72.6 (mean 72.65), all gross false. Keep the more faithful forward lean for crest. Zero intersections at 100 poses.
+- crest · refit the cheeks and forehead streak to the dome, move the eyes forward, slim the bill, and retain the roost leg fit. 75.5 / 66.8, 73.5, 71.2, 69.7 / 76, 77, 74, 74 → 73.0, 75.3, 73.8, 73.3 (mean 73.85), all gross false. Keep for the rounder profile, distinct cheeks and clear view of the overlapping wing tips.
+- cedar · narrower brow, deeper torso and adjusted wing lip. 75.5 / 66.3, 67.7, 73.5, 69 / 74, 74, 73, 70 → 72.3, 72.7, 74.2, 71.9 (mean 72.78), all gross false. Reject in favour of crest's fuller brow.
+- final · confirm crest after code cleanup and a fresh bake. 75.5 / 70.2, 68.2, 72.8, 72.7 / 68, 76, 74, 64 → 71.7, 73.5, 74.2, 71.2 (mean 72.65), all gross false. Kept. The two batches together average 73.25 over eight runs, 4.85 above control.
+
+## Rebuilding the sculpt
+
+The six outlines from `tools/blender/profiles.py` guided the hand-shaped cages in `build_bird.py`. Re-running the measurements won't move their control points. To change proportions, edit `HEAD`, `TORSO`, `WING` or `TAIL` there. The sculpt and texture bake share the folded feather contours in `plumage.py`.
+
+Run `blender -b -P tools/blender/build_bird.py` followed by `python3 tools/blender/finish.py` from the repo root. The second step reads the six targets, fits the eye rings, bill hinge, leg roots and ankle offsets, then writes all three files in `model/`. The old loft's `body.json` is unused.
+
+## Validation
+
+- A repeat Blender build and bake produced identical GLB, SDF and landmark files.
+- One watertight body with 44,684 welded vertices and 89,364 triangles. Two UV islands with no flipped triangles, 12 px outer padding and 24.6 px between islands at 2048 px.
+- The browser skin had matching normals across UV seams and no self-intersections in 100 head and shake poses.
+- Puff, wind direction and strength, shake, hop, pet and head tilt ran without page errors. One slow simulated stroke registered a hit without a ruffle. Both the instrumented stroke and a repeat of the original gesture raised the feathers.

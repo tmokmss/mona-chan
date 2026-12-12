@@ -1,11 +1,12 @@
-"""Turns body.glb from build_bird.py into the page's model files: colour texture, distance grid and landmarks.
-  colour: each texel takes the colour of the reference view that faces it most squarely (and sees it), from the view smoothed with a median filter
-          so feather-scale noise goes and colour edges stay sharp; the pink beak and legs in the views are left out
-  distance grid: signed distance to the surface, for planting feathers and the down shells
-  landmarks: eyes (the pupils in the side views, carried onto the surface), leg roots (where the pink legs meet the belly in the side and front views),
-             the beak's base and tip (from the side views)
-Writes ../../model/mona.glb, mona-sdf.bin, mona.json.
-usage: python3 finish.py   (python with trimesh, scipy, opencv, pillow)"""
+"""Bake the Blender sculpt into mona.glb, mona-sdf.bin and mona.json.
+
+Blend visible reference views on the welded surface and shade the folded
+wings using the sculpt's feather contours. Fit the eye rings, bill hinge,
+leg roots and ankle offsets to the reference masks. The padded distance
+grid lets the page plant feathers on the same surface.
+
+Run python3 finish.py with trimesh, scipy, opencv and pillow.
+"""
 import json, sys
 from pathlib import Path
 import numpy as np, trimesh, cv2
@@ -81,10 +82,10 @@ def texture(mesh, views):
     U, Un = V[uq], Nv[uq]; Fu = inv[F]
     raw, details = project(U, Un, views)
     M = member(raw, U)
-    ex, ey, ez = EYES[0]; sst = lambda a, b, x: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1))
-    k = (sst(ez - 0.05, ez - 0.01, U[:, 2]) * sst(ey - 0.07, ey - 0.03, U[:, 1]))[:, None]      # the black cap comes down over the forehead and lores to the beak
+    _, ey, ez = EYES[0]
+    k = (smooth(ez - 0.05, ez - 0.01, U[:, 2]) * smooth(ey - 0.07, ey - 0.03, U[:, 1]))[:, None]      # the black cap comes down over the forehead and lores to the beak
     M = M * (1 - k) + k * np.array([1.0, 0, 0, 0])
-    k = (sst(ez - 0.02, ez + 0.03, U[:, 2]) * sst(0.36, 0.32, U[:, 1]) * sst(0.2, 0.26, U[:, 1]))[:, None]      # white chin: the cheeks meet under the beak
+    k = (smooth(ez - 0.02, ez + 0.03, U[:, 2]) * smooth(0.36, 0.32, U[:, 1]) * smooth(0.2, 0.26, U[:, 1]))[:, None]      # white chin: the cheeks meet under the beak
     M = M * (1 - k) + k * np.array([0, 0, 0, 1.0])
     for e in EYES:                                   # the eye sits in the black of the cap: a black patch around it
         k = np.exp(-(np.linalg.norm(U - e, axis=1) / EYE_R) ** 4)[:, None]
@@ -199,20 +200,36 @@ def landmarks(mesh, views):
     hit, _, _ = mesh.ray.intersects_location([[hinge, y, 2]], [[0, 0, -1]], multiple_hits=False)
     bill["base"][1] = round(float(hit[0, 2]), 4)
     bill["tip"][1] = round(bill["tip"][1]+bill["base"][1]-z, 4)
-    # Average the two side views for the depth of the hips. Trace each
-    # leg down to the ankle to pick up the forward lean of the tarsus.
-    hips, ankles = [], []
-    for name, sign in (("left", -1), ("right", 1)):
-        profiles.load(name)
+    # Trace the centre of each tarsus. The toes fan out in roughly
+    # the last third of the pink silhouette, so stop just above them.
+    # Regress the centre line rather than trusting a single pink row.
+    def tarsus(name):
+        _, mask, _, _ = profiles.load(name)
         ys, xs = np.nonzero(profiles.load.legs)
         top = ys.min()
-        for band, coords in ((0, hips), (30, ankles)):
-            mask = (ys >= top+band) & (ys < top+band+8)
-            coords.append(sign * views[name].from_ref(xs[mask].mean(), top+band)[0])
-    lz = np.mean(hips)
-    out["ankleZ"] = round(float(np.mean(ankles)), 4)
-    v = views["front"]; _, m, body, beak = profiles.load("front"); legs = profiles.load.legs; ys, xs = np.nonzero(legs); top = ys.min()
-    cx = np.nonzero(m.any(0))[0].mean(); xl = np.abs(xs[ys < top + 12] - cx).mean()
+        stop = round(.62*np.ptp(ys))
+        rows = np.unique(ys[ys < top + stop])
+        if name in ("front", "back"):
+            xs = abs(xs-np.nonzero(mask.any(0))[0].mean())
+        centres = [np.median(xs[ys == row]) for row in rows]
+        foot = np.polyval(np.polyfit(rows-top, centres, 1), [0, stop])
+        view = views[name]
+        if name in ("front", "back"):
+            return (view.from_ref(foot[1], top)[0] - view.from_ref(foot[0], top)[0])
+        sign = -1 if name == "left" else 1
+        z0, y0 = view.from_ref(foot[0], top)
+        z1, y1 = view.from_ref(foot[1], top+stop)
+        return sign*z0, sign*z1, y0-y1
+
+    lz, ankle_z, drop = np.mean([tarsus(name) for name in ("left", "right")], axis=0)
+    spread = np.mean([tarsus(name) for name in ("front", "back")])
+    out["ankleOffset"] = np.round([spread, -drop, ankle_z-lz], 4).tolist()
+    v = views["front"]
+    _, m, _, _ = profiles.load("front")
+    ys, xs = np.nonzero(profiles.load.legs)
+    top = ys.min()
+    cx = np.nonzero(m.any(0))[0].mean()
+    xl = np.abs(xs[ys < top + 12] - cx).mean()
     lx = abs(v.from_ref(cx + xl, top)[0] - v.from_ref(cx, top)[0])
     roots = []
     for sx in (-lx, lx):
