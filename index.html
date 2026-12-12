@@ -1064,13 +1064,14 @@ const LEG=[-1,1].map((sg,i)=>{
   return {sg,E,F};
 });
 const PR=.144, PD=.346;
-// Put the crest of the rail between the staggered pads.
-const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2);
+// Set the staggered pads astride the crest so the leading claw
+// can hook over the steeper part of the rail.
+const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2-.008);
 const woodY=z=>PC.y+PR*Math.sqrt(Math.max(0,1-((z-PC.z)/PD)**2));
 const contacts=[], toeHinges=[];
 {
   const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.59});
-  const coral=col('#d8776e'), light=col('#ffb6a6'), nail=col('#f5d6b7'), sole=col('#a7514e');
+  const coral=col('#d8776e'), light=col('#ffb6a6'), nail=col('#f0cbad'), sole=col('#a7514e');
   // Sweep rounded sections along a centre line. The top follows the
   // curve so the transverse scales stay on the front of each leg.
   function sweep(path,steps,paint,grounded=false){
@@ -1112,14 +1113,14 @@ const contacts=[], toeHinges=[];
     const J=E.clone().lerp(F,-.42);
     // Keep the hip and the pad fixed. Tuck the hock back and let
     // the shank curve out to meet the weight-bearing pad.
-    const hock=E.clone().lerp(F,.17).add(new V3(sg*.006,0,-.020));
-    const shin=E.clone().lerp(F,.66).add(new V3(-sg*.006,.009,-.017));
+    const hock=E.clone().lerp(F,.17).add(new V3(sg*.005,0,-.018));
+    const shin=E.clone().lerp(F,.66).add(new V3(-sg*.007,.008,-.015));
     const leg=new THREE.CatmullRomCurve3([J,E,hock,shin,
       F,F.clone().add(new V3(sg*.009,-.009,.041))]);
     const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
       const u=t*17.5+.13*sg+.36*Math.sin(t*10);
       const fold=scale(u,n), lip=scale(u+.24,n);
-      const r=.024+.008*bump(t-.343,.098)+.011*bump(t-.931,.071);
+      const r=.026+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
       const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
       c.multiplyScalar(.48+.46*ss(.26,.66,t));
       const w=(r-.00080*fold+.00040*lip)*ss(1,.945,t);
@@ -1138,24 +1139,24 @@ const contacts=[], toeHinges=[];
     // height visible from the front of the pad to the middle claw tip.
     const lead=sg>0;
     for(const [dx,dz,r,joints,claw,bow] of [
-      [-.076,.205,.020,[.45,.81],.038,-.017],
-      [lead ? .071 : .044, lead ? .263 : .285,.022,[.33,.61,.85],.050,.007],
-      [lead ? .158 : .146, .215,.020,[.29,.54,.82],.040,.026],
-      [-.051,lead ? -.26 : -.235,.0227,[.43,.82],.048,-.028]
+      [-.065,lead ? .212 : .208,.021,[.49,.84],.041,-.022],
+      [lead ? .069 : .046, lead ? .2624 : .2887,.023,[.31,.59,.83],.044,.004],
+      [lead ? .156 : .144,lead ? .217 : .209,.021,[.29,.54,.82],.037,.028],
+      [-.058,lead ? -.265 : -.247,.023,[.43,.82],.049,-.028]
     ]){
       const len=Math.hypot(dx,dz), end=1+claw/len;
       const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.082),0);
-      const radius=u=>r*(1.13-.41*u+.19*knuckles(u));
+      const radius=u=>r*(1.09-.35*u+.15*knuckles(u));
       // The pads rest on the rail between flexed joints. Beyond the
       // last pad the claw turns steeply back into contact with the wood.
       function point(t){
         const u=t*end, v=Math.max(0,(u-1)/(end-1));
-        const reach=u+(end-1)*.88*v*(1-v);
+        const reach=u+(end-1)*.82*v*(1-v);
         const z=F.z+reach*dz, x=F.x+sg*(dx*reach+bow*Math.sin(Math.PI*ss(0,1,u)));
         const base=.78*radius(Math.min(u,1));
         const y=u<1
-          ? base+.012*(1-ss(.04,.39,u))+.014*ss(.69,1,u)+.005*knuckles(u)+.008*bump(u-.21,.18)
-          : (base+.014)*(1-v*v)+.003*Math.sin(v*Math.PI);
+          ? base+.010*(1-ss(.04,.37,u))+.012*ss(.67,1,u)+.004*knuckles(u)+.009*bump(u-.23,.18)
+          : (base+.012)*(1-v*v)+.003*Math.sin(v*Math.PI);
         return new V3(x,woodY(z)+y,z);
       }
       // Pads cast a soft shadow over most of their width. Near the
@@ -1163,17 +1164,17 @@ const contacts=[], toeHinges=[];
       for(let i=0;i<=24;i++){
         const u=i/24*end, root=point(i/24);
         const nailEnd=ss(.89,end,u);
-        const blur=THREE.MathUtils.lerp(.031,.009,nailEnd);
-        const weight=THREE.MathUtils.lerp(.72,.47,nailEnd);
+        const blur=THREE.MathUtils.lerp(.036,.012,nailEnd);
+        const weight=THREE.MathUtils.lerp(.76,.47,nailEnd);
         contacts.push({x:root.x,z:root.z-PC.z,spread:blur*blur,weight});
       }
       const toe=sweep(point,144,(t,n)=>{
         const u=t*end, v=ss(.966,1.013,u);
         const fold=scale(u*len/.021,n)*(1-v);
         const taper=Math.max(0,(end-u)/(end-1));
-        const w=(1-v)*radius(u)*(1-.068*fold)+v*r*.52*taper**.79;
+        const w=(1-v)*radius(u)*(1-.068*fold)+v*r*.55*taper**.72;
         const c=coral.clone().lerp(light,.355+.22*n).lerp(sole,.34*fold+.36*ss(0,-.76,n));
-        c.lerp(nail,v*(.78+.22*ss(1,end,u))).multiplyScalar(.63+.31*ss(0,.74,u));
+        c.lerp(nail,v*(.64+.36*ss(1,end,u))).multiplyScalar(.63+.31*ss(0,.74,u));
         return [w,w*.98,c];
       },true);
       const hinge=new THREE.Group();
