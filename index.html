@@ -562,9 +562,12 @@ function section(table,u){
     const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
     const ridge=ss(.45,.035,w)*ss(.046,.176,z)*(1-lower);
     const shoulder=1+.082*root*ss(.29,.71,h)*ss(.994,.76,h);
-    // Blend the widths across the gape independently of the colour seam.
-    const jawBlend=ss(.14,-.19,h);
-    const x=(u<.5?1:-1)*w*THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend);
+    // Ease the flare into the cheek over a wider arc at the back of the gape.
+    const corner=ss(.083,-.041,z)*ss(.65,.96,w);
+    const jawBlend=THREE.MathUtils.lerp(ss(.14,-.19,h),ss(.19,-.65,h),corner);
+    const cornerRound=corner*ss(-.59,-.23,h)*ss(.15,-.18,h);
+    const width=THREE.MathUtils.lerp(wu*shoulder,wl,jawBlend)+.009*cornerRound;
+    const x=(u<.5?1:-1)*w*width;
     const bend=.009*w*w*ss(-.052,.042,z)*ss(.209,.076,z);
     const y=gape+h*(h>=0?top-gape:.968*(gape-bottom))+bend*(1-ss(.29,.92,Math.abs(h)));
     const zz=z-root*w*w*THREE.MathUtils.lerp(.038,.027,jawBlend);
