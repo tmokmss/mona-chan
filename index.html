@@ -104,12 +104,23 @@ renderer.toneMappingExposure = 1.0;
 renderer.setClearColor(0x000000, 0);
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
-camera.position.set(3.15, .93, 4.78);
+const viewAngle=32;
+const camera = new THREE.PerspectiveCamera(viewAngle, 1, 0.1, 100);
+camera.position.set(2.812, .595, 4.38);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, -.075, .15);
+controls.target.set(0, .008, .332);
 controls.enableDamping = true; controls.minDistance = 2.4; controls.maxDistance = 12;
-const ro = new ResizeObserver(() => { const w=stage.clientWidth, h=stage.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); });
+// Leave room for the tail to swing past the perch during the hop,
+// even when the canvas is taller than it is wide.
+const ro = new ResizeObserver(() => {
+  const w=stage.clientWidth, h=stage.clientHeight;
+  if(!w||!h) return;
+  renderer.setSize(w,h,false);
+  camera.aspect=w/h;
+  const halfHeight=Math.tan(THREE.MathUtils.degToRad(viewAngle/2));
+  camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(halfHeight*Math.max(1,.94/camera.aspect)));
+  camera.updateProjectionMatrix();
+});
 ro.observe(stage);
 
 scene.add(new THREE.HemisphereLight(0xfff8f0, 0x86786a, 1.7));
@@ -1389,7 +1400,8 @@ const wlines=new THREE.LineSegments(wgeo,wmat); wlines.frustumCulled=false; scen
 const env={wind:0,windV:new V3(),time:0,gustE:1,puff:0.15,loft:0,rufTau:5};
 let puffCur=0.15, petMode=false;
 const shake={t:-1}, hop={t:-1,from:0};
-const head={y:0,p:0,r:0,vy:0,vp:0,vr:0,ty:0,tp:0,tr:0,next:1};
+// Open with a small inquisitive tilt, then continue the idle glances.
+const head={y:0,p:0,r:0,vy:0,vp:0,vr:0,ty:.258,tp:-.037,tr:.16,next:1.72};
 const puffEl=$('puff'), windEl=$('wind'), wdirEl=$('wdir'), idleEl=$('idle');
 const dirNames=['前から','右前から','右から','右後ろから','後ろから','左後ろから','左から','左前から'];
 const showPuff=()=>$('puffV').textContent=Math.round(puffEl.value*100)+'%';
@@ -1456,7 +1468,12 @@ function updateBlink(dt){
 function updateHead(dt){
   const t=env.time;
   if(idleEl.checked){
-    if(t>head.next){ head.ty=(rnd()*2-1)*0.75; head.tr=rnd()<0.45?(rnd()*2-1)*0.5:(rnd()*2-1)*0.1; head.tp=rnd()*0.4-0.15; head.next=t+0.5+rnd()*1.7; }
+    if(t>head.next){
+      head.ty=(rnd()*2-1)*.68;
+      head.tr=(rnd()*2-1)*(rnd()<.45?.38:.12);
+      head.tp=rnd()*.335-.163;
+      head.next=t+.72+rnd()*1.59;
+    }
   } else { head.ty=head.tr=head.tp=0; }
   const w=26, n=Math.ceil(dt*240), h=dt/n;
   for(let s=0;s<n;s++) for(const [k,vk,tk] of [['y','vy','ty'],['p','vp','tp'],['r','vr','tr']]){ head[vk]+=(w*w*(head[tk]-head[k])-2*w*head[vk])*h; head[k]+=head[vk]*h; }
