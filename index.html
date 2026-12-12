@@ -268,7 +268,7 @@ const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
 const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+META.eyeR[1])/2, EZ=(META.eyeL[2]+META.eyeR[2])/2;   // the two side views disagree a little: use the mean of both eyes
 // The two sockets are mirror images. Recess each globe just inside the
 // feather line, leaving the lateral gaze independent of the eyelid angle.
-const eyesB=[-1,1].map(side=>new V3(side*(EX-.027),EY-.011,EZ+.016));
+const eyesB=[-1,1].map(side=>new V3(side*(EX-.029),EY-.012,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
 const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
 const ND=CH.clone().sub(NP).normalize();
@@ -284,11 +284,11 @@ function headW(p){
 }
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
 // A shallow oval cut on the slope between the temple and the brow.
-const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.061,.43).normalize());
+const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.061,.427).normalize());
 const EYE_RADIUS=.123, EYE_DEPTH=EYE_RADIUS-.0093, EYE_W=.055, EYE_H=.038;
 const sockets=eyesB.map((origin,k)=>{
   const normal=eyeDirs[k], across=new V3(0,1,0).cross(normal).normalize();
-  across.applyAxisAngle(normal,Math.sign(origin.x)*.24);
+  across.applyAxisAngle(normal,Math.sign(origin.x)*.255);
   const up=new V3().crossVectors(normal,across);
   return {
     normal,across,up,
@@ -469,6 +469,10 @@ const skin={};
   const nn=new V3();
   for(let i=0;i<P.count;i++){
     p.fromBufferAttribute(P,i); W[i]=headW(p);
+    // Ease the forehead into the upper bill and round the back of the crown.
+    p.z+=.01*ss(.822,.96,p.z)*ss(.48,.562,p.y)*ss(.639,.585,p.y);
+    p.y-=.004*ss(.512,.646,p.y)*ss(.457,.665,p.z);
+    p.z+=.01*ss(.68,.473,p.z)*ss(.37,.535,p.y)*ss(.25,.39,p.z);
     const radii=sockets.map(s=>s.radius(p)), r=Math.min(...radii);
     if(r<2.16){
       const socket=sockets[radii.indexOf(r)];
@@ -984,14 +988,15 @@ uniform sampler2D hornGrain;
     c.lerp(horn,ridge*(.039+.062*ss(.016,.151,z)));
     // The pale cutting edge catches light along the seam. Its
     // underside fades into the pink of the lower plate.
-    const pearl=.435+.169*(vnoise(4*w,16*t)-.5);
-    c.lerp(bevel,pearl*edge).lerp(crease,.568*recess*ss(.204,.155,z));
+    const wear=vnoise(85*z,14*w)-.5;
+    const pearl=.435+.169*(vnoise(4*w,16*t)-.5)+.13*wear*mid;
+    c.lerp(bevel,pearl*edge).lerp(crease,(.568-mid*(.194+.192*wear))*recess*ss(.204,.155,z));
     c.lerp(rose,.29*lower*ss(-.23,-.96,h));
     // Light passes through both jaws where they thin to a shared point.
     c.lerp(horn,.43*ss(.161,.222,z));
     const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
     const nostrilY=h-.667;
-    billSurface.push((z-.021+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
+    billSurface.push((z-.027+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
     const seat=ss(-.02,.024,sdf(p));
     const grain=.053*(vnoise(133*u+z*2,t*7)-.5)+.052*(vnoise(u*53,t*39)-.5);
     // The thinner horn near the top of the lower jaw lets more light through.
@@ -1332,7 +1337,7 @@ const eyeMat=new THREE.ShaderMaterial({
       vec2 side=q+vec2(.208,-.052);
       side.x-=1.24*side.y*side.y;
       side*=vec2(1.74,.73);
-      c+=vec3(.064,.071,.082)*exp(-dot(side,side)*543.);
+      c+=vec3(.104,.115,.132)*exp(-dot(side,side)*475.);
       vec2 bounce=q+vec2(.016,.112);
       c+=vec3(.009,.008,.007)*exp(-153.*dot(bounce,bounce));
       gl_FragColor=vec4(c,1.);
@@ -1376,7 +1381,7 @@ sockets.forEach(socket=>{
   // Shape the inner edge against the cornea and tuck the outer edge
   // under the surrounding dark feathers. A row of small, connected
   // beads follows the rim without narrowing the front of the aperture.
-  const shadow=col('#955e59'), pink=col('#da918d'), pearl=col('#fff4f0');
+  const shadow=col('#975e5a'), pink=col('#da8b88'), pearl=col('#fff4f0');
   const rim=[
     // radius, elevation, pink, feather blend
     [.805,-.005,0,0],[.805,-.004,0,0],
@@ -1390,14 +1395,16 @@ sockets.forEach(socket=>{
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
     // Space the beads by arc length around the oval. Let the width
     // and fullness vary slowly between the upper and lower lids.
-    const phase=34*(a-.087*Math.sin(2*a))+.77*Math.sin(5*a)+.35*Math.sin(11*a)+.43*Math.sin(3*a+.53);
+    // Sample noise on a circle so the spacing and fullness wrap at the seam.
+    const spacing=vnoise(7*cos,7*sin)-.5, fullness=vnoise(5*sin,5*cos)-.5;
+    const phase=35*(a-.083*Math.sin(2*a))+.54*Math.sin(5*a)+1.38*spacing;
     const swell=.019*Math.sin(5*a-.8)+.013*Math.cos(9*a)+.008*Math.cos(3*a);
     // Round tops with shallow valleys. The pink between beads stays continuous.
     const bead=Math.max(0,1-((r-1.048)/.109)**2-.45*(1-Math.cos(phase)));
-    const height=.00091+.00021*Math.cos(13*a)+.00019*Math.sin(6*a);
+    const height=.00068*(1+.83*fullness+.18*Math.sin(6*a));
     const relief=ss(.88,1.16,r)*ss(1.35,1.19,r);
     const inside=ss(1.12,.894,r);
-    const radius=r-.038*inside+(.009*Math.cos(phase)+swell-.022*cos*cos)*relief;
+    const radius=r-.038*inside+(.006*Math.cos(phase)+swell+.018*fullness-.022*cos*cos)*relief;
     const x=EYE_W*radius*cos, y=EYE_H*radius*sin;
     const p=socket.point(x,y);
     // Continue at nearly constant depth outside the cornea. Following
@@ -1409,14 +1416,18 @@ sockets.forEach(socket=>{
     // Shade the ends of the beaded rim where they meet the feathers.
     const c=shadow.clone().lerp(pink,blush*(.926-.062*sin+.042*Math.cos(3*a+.9)-.037*cos*cos));
     // The iris is in shade just inside the rim, where lid meets cornea.
-    c.multiplyScalar((.858+.155*bead+.039*Math.sin(15*a)) * ss(.833,.941,r));
+    c.multiplyScalar((.851+.089*bead+.075*fullness+.031*Math.sin(15*a)) * ss(.833,.941,r));
     // The rounded bead tops catch the window light above the eye.
     const gleam=Math.max(0,1-((r-1.07)/.07)**2-.87*(1-Math.cos(phase+.28)));
-    c.lerp(pearl,.132*gleam**3*(.69+.31*sin)*(.77+.23*Math.sin(13*a)));
+    c.lerp(pearl,.115*gleam**3*(.69+.31*sin)*(.76+.54*spacing));
     // Let a few pale cheek barbs reach up under the lower lid.
     const down=ss(.13,-.59,sin)*(.41+.59*temple);
     const fringe=vnoise(cos*26,sin*28);
-    c.lerp(FACE_K,feather).lerp(BELLY,down*ss(1.15,1.468,r+.149*(fringe-.5))*(.085+.142*fringe));
+    // The cheek rises behind the eye. Match its pale tips along the
+    // outside of the fold where the rim sinks into the face feathers.
+    const cheek=ss(.08,-.51,sin)*ss(.23,.93,temple);
+    const tips=ss(1.157,1.284,r+.069*(fringe-.5));
+    c.lerp(FACE_K,feather).lerp(BELLY,tips*(.82*cheek+.116*down));
     // Keep the rim above both rotating lids even at the widest section.
     const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
     const surface=Math.max(edge+h-.0015*ss(.902,.846,r),lid-.009*ss(.953,.84,r));
