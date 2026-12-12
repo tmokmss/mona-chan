@@ -505,6 +505,7 @@ function loft(rows,sides,sample,material,parent){
   g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   g.computeVertexNormals();
   parent.add(new THREE.Mesh(g,material));
+  return g;
 }
 
 // Interpolate a table of control sections with a uniform cubic B-spline.
@@ -550,13 +551,28 @@ function section(table,u){
     [.731,-.961,1,0,0],[.408,-1.009,1,0,0],[0,-1.016,1,0,0],[-.408,-1.009,1,0,0]
   ];
   const coral=col('#dc4852'), rose=col('#d07b7b'), horn=col('#f3bfa4');
-  const bevel=col('#e8a99b'), crease=col('#c27b75'), nostril=col('#542c29');
+  const bevel=col('#e8a99b'), crease=col('#c27b75');
   const scale=META.beak.height/.274;
   const mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,roughness:.45,specularIntensity:.33,clearcoat:.06,clearcoatRoughness:.46,
     emissive:0x81484a,emissiveIntensity:.27
   });
-  loft(146,240,(t,u)=>{
+  // Place the nostril in the same surface coordinates on either side.
+  const nostrilUV=[];
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader=`attribute vec2 nostrilUV;
+varying vec2 vNostrilUV;
+`+shader.vertexShader.replace('#include <color_vertex>',
+      '#include <color_vertex>\n  vNostrilUV = nostrilUV;');
+    shader.fragmentShader=`varying vec2 vNostrilUV;
+`+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  float oval = dot(vNostrilUV, vNostrilUV);
+  float opening = 1.0 - smoothstep(0.49, 1.12, oval);
+  vec3 recess = mix(vec3(.083,.027,.021), vec3(.039,.010,.008), smoothstep(-.68,.68,vNostrilUV.y));
+  diffuseColor.rgb = mix(diffuseColor.rgb, recess, opening * .84);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .88, opening);');
+  };
+  const billGeometry=loft(100,144,(t,u)=>{
     const [z,top,gape,bottom,wu,wl]=section(profile,t);
     const [w,h,lower,edge,recess]=section(cross,Math.abs(2*u-1));
     const root=ss(.109,-.049,z), ivory=ss(.144,.232,z);
@@ -580,21 +596,15 @@ function section(table,u){
     const lip=ss(-.069,.075,z)*(1-.49*ivory);
     const c=coral.clone().lerp(rose,lower).lerp(horn,ivory*(.83+.17*lower)+.31*ridge*(1-ivory));
     c.lerp(bevel,edge*.63*lip).lerp(crease,recess*.22*lip);
-    // Recess each nostril just ahead of the forehead feather line.
-    const naresY=h-.662, naresZ=z-.027+0.050*naresY;
-    const pit=(naresZ/.007)**2+(naresY/.096)**2;
-    const inside=ss(1.03,.40,pit), lipShade=ss(1.56,.79,pit)-inside;
-    const depth=.007*inside-.0012*lipShade;
-    p.x-=Math.sign(x)*.74*depth;
-    p.y-=.58*depth;
-    p.z-=.29*depth;
-    c.multiplyScalar(1-.075*lipShade).lerp(nostril,.89*inside);
+    const nostrilY=h-.632;
+    nostrilUV.push((z-.017+.032*nostrilY)/.007,nostrilY/.082);
     const fringe=(vnoise(u*69,6+t*27)-.5)*.006;
     const seat=ss(.001,.034,sdf(p)+fringe);
     const grain=.052*(vnoise(u*89+z*2.4,t*4)-.5)+.024*(vnoise(u*37,t*17)-.5);
     c.multiplyScalar(.87+.13*seat+grain);
     return [p.sub(NP),c];
   },mat,headG);
+  billGeometry.setAttribute('nostrilUV',new THREE.Float32BufferAttribute(nostrilUV,2));
 }
 
 /* Slender tarsi and anisodactyl feet. The cut across the top of the wood
