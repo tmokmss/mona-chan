@@ -94,7 +94,7 @@ class FacePaint:
 
     def __init__(self):
         self.sources = {}
-        for name in face.VIEWS:
+        for name in ("front", "left", "right"):
             rgb = np.asarray(Image.open(score.HERE / "target" / f"face-{name}.png").convert("RGB"), float)
             # Only borrow plumage. Fill the interiors of the pink eye
             # rings too, including the dark pupils and catchlights.
