@@ -687,10 +687,11 @@ float grain=mix(texture2D(uGrain,mantle*2.16).r,texture2D(uGrain,wing*2.48).r,fl
 grain=mix(grain,texture2D(uGrain,breast*vec2(2.50,4.33)).r,chest);
 grain=mix(grain,texture2D(uGrain,side*3.35).r,cheek);
 grain=mix(grain,texture2D(uGrain,cap*3.68).r,crown*face);
-// Under the lower plate the short feathers fan out from the chin.
+// Spread the chin feathers towards the breast without letting
+// neighbouring barbs cross at the centre of the throat.
 float chin=smoothstep(.86,.94,p0.z)*(1.-smoothstep(.072,.177,abs(p0.x)))
-  *smoothstep(.16,.26,p0.y)*(1.-smoothstep(.34,.42,p0.y));
-vec2 down=vec2(p0.x+.47*(p0.y-.28)*tanh(22.*p0.x),p0.y-.23*abs(p0.x));
+  *smoothstep(.085,.168,p0.y)*(1.-smoothstep(.34,.42,p0.y));
+vec2 down=vec2(p0.x*(1.+4.*(max(.12,p0.y)-.28)),p0.y-.23*abs(p0.x));
 grain=mix(grain,texture2D(uGrain,down*vec2(5.16,7.38)).r,chin);
 float streak=grain-.5;
 // Sample the head per fragment. Interpolated vertex colours lose the
@@ -775,17 +776,26 @@ lip*=seamLight;
 fold*=seamLight;
 pigment=mix(pigment,slate*1.078,.96*roll*fan);
 pigment*=1.+folded*(.44*fleck+.26*ridge+.174*lip-.255*fold+roll*(.016*vane-.053*seam));
-// The chin is a short white patch separate from the cheeks. Follow
-// the jaw upwards at the ends, with a few longer tufts at the edge.
-float middle=1.-smoothstep(.078,.146,x+.018*streak);
-float jaw=y-.249-.039*smoothstep(.019,.116,x)+.065*streak+.031*fleck;
-float whiteChin=smoothstep(-.031,.067,jaw);
-float throat=smoothstep(.71,.867,z)*smoothstep(.09,.20,y+.028*streak)*(1.-smoothstep(.315,.38,y));
+// Fan the pale chin down from the shallow notch under the jaw.
+// It extends farther down the centre of the throat than at the sides.
+float middle=1.-smoothstep(.096,.158,x+.018*streak);
+float jaw=y-.191-.05*smoothstep(.022,.134,x)+.092*streak+.038*fleck;
+float whiteChin=smoothstep(-.055,.054,jaw);
+float throat=smoothstep(.71,.867,z)*smoothstep(.083,.156,y+.028*streak)*(1.-smoothstep(.315,.38,y));
 vec3 ash=vec3(.146,.147,.153)*(1.+.77*fleck);
-float shade=1.-smoothstep(.0,.026,abs(jaw+.008));
-vec3 neck=mix(ash*(1.-.38*shade),vec3(.821,.782,.714),whiteChin);
+float shade=1.-smoothstep(.0,.038,abs(jaw+.011));
+float ivory=mix(.69,1.,smoothstep(.18,.29,y));
+vec3 neck=mix(ash*(1.-.48*shade),vec3(.724,.683,.629)*ivory,whiteChin);
 pigment=mix(pigment,neck,throat*middle);
-light+=vec3(.122,.118,.113)*chin*whiteChin;
+// A soft shadow falls directly under the edge of the lower plate.
+float underBill=1.-smoothstep(.015,.166,.322-y-.22*x);
+light*=1.-.32*chin*whiteChin*underBill;
+// At grazing angles more of the fine pale barbs catch the light.
+float sheen=1.-abs(dot(n,normalize(vV)));
+light+=vec3(.63,.61,.59)*chin*whiteChin*sheen;
+// A little occlusion where the two feather tracts overlap.
+float crease=4.*middle*(1.-middle)*throat*smoothstep(.872,.935,z);
+pigment*=1.-.39*crease;
 // Leave the dark border only at the bottom of the cheek.
 float underEar=throat*(1.-middle)*(1.-smoothstep(.216,.245,y+.044*streak));
 pigment=mix(pigment,ash,.82*underEar);
@@ -798,6 +808,8 @@ float border=(1.-smoothstep(.001,.024,abs(hem+.013)))*smoothstep(.17,.45,pigment
 vec3 sideNeck=vec3(.152,.151,.158)*(1.+.47*fleck);
 pigment=mix(pigment,sideNeck,neckGrey*region);
 pigment*=1.-.34*region*border*(1.-smoothstep(.315,.415,y));
+// Bounce some of the light from the breast back onto the cheeks.
+light+=vec3(.165,.162,.157)*region*smoothstep(.32,.64,pigment.r)*smoothstep(.82,.95,z);
 // Soft light from the breast reaches into the deep fold under the jaw.
 light+=vec3(.113,.109,.10)*throat*(1.-whiteChin);
 // A little bounce from the cream flanks on the underside of the wing.
