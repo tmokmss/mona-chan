@@ -302,6 +302,17 @@ const sockets=eyesB.map((origin,k)=>{
   const up=new V3().crossVectors(normal,across);
   return {
     normal,across,up,
+    // The lid margin and the nearest down move together on the
+    // cornea. Ease the displacement to zero across the temple.
+    fold(x,y,r){
+      const pull=ss(1.88,1.19,r);
+      const dx=-0.139*x*pull;
+      const line=0.012+0.79*(x+dx)**2-0.301*(x+dx)*Math.sign(normal.x);
+      const dy=(line-y)*0.488*pull;
+      const z=(u,v)=>Math.sqrt(Math.max(.0005,EYE_RADIUS**2-u*u-v*v));
+      const dz=z(x+dx,y+dy)-z(x,y);
+      return up.clone().multiplyScalar(dy).addScaledVector(normal,dz).addScaledVector(across,dx);
+    },
     radius(p){
       const d=p.clone().sub(origin);
       return d.dot(normal)<-.11?Infinity:Math.hypot(d.dot(across)/EYE_W,d.dot(up)/EYE_H);
@@ -464,7 +475,7 @@ function tintCoat(p,c){
 const AO_K=0.55;
 function aoAt(p,n){ let o=0; const q=new V3(); for(let i=1;i<=5;i++){ const h=0.05*i; q.copy(p).addScaledVector(n,h); o+=(h-Math.max(0,sdf(q)))/Math.pow(2,i); } return 1-AO_K*Math.min(1,Math.max(0,o*4)); }
 const skinGeo=skinSrc.geometry.clone();
-const skin={};
+const skin={}, eyeFolds=[];
 {
   // Read the atlas once for vertex colours. Only the GPU needs it after setup.
   const im=skinSrc.material.map.image, canvas=document.createElement('canvas');
@@ -495,6 +506,10 @@ const skin={};
       const socket=sockets[radii.indexOf(r)];
       W[i]=THREE.MathUtils.lerp(W[i],1,ss(2.16,1.49,r));
       socket.recess(p,r);
+      if(r<1.88){
+        const offset=p.clone().sub(socket.point(0,0));
+        eyeFolds.push([i*3,socket.fold(offset.dot(socket.across),offset.dot(socket.up),r)]);
+      }
     }
     // Let the jaw enter the cheek below the eye.
     const heel=ss(.824,.942,p.z)*ss(.234,.305,p.y)*ss(.462,.331,p.y);
@@ -575,6 +590,14 @@ function skinNeck(amount,tuck=0){
     _q.set(N0[i3]+(_r.x-N0[i3])*w,N0[i3+1]+(_r.y-N0[i3+1])*w,N0[i3+2]+(_r.z-N0[i3+2])*w).normalize();
     N[i3]=_q.x; N[i3+1]=_q.y; N[i3+2]=_q.z;
   }
+  // Fold in head space after the neck blend so a tilt cannot
+  // separate the feather tips from the moving rim.
+  if(drowsy.value>0){
+    for(const [i,d] of eyeFolds){
+      _r.copy(d).applyQuaternion(q).multiplyScalar(drowsy.value);
+      P[i]+=_r.x; P[i+1]+=_r.y; P[i+2]+=_r.z;
+    }
+  }
   skinGeo.attributes.position.needsUpdate=true; skinGeo.attributes.normal.needsUpdate=true;
 }
 skinGeo.setAttribute('color',skinGeo.attributes.dcol);   // the skin under the down uses the painted vertex colours, so nothing of the raw texture shows through gaps as dark specks
@@ -647,7 +670,7 @@ function plumageGrain(){
 const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* down shells */
-const shellU={uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
@@ -663,14 +686,18 @@ vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*
 const SVS=`attribute vec2 browCoord; varying vec2 vBrow;
 attribute float headWeight; attribute float cheekMask; attribute float billGap;
 varying vec3 vCheek;
-attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;uniform float uFluff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){
 vCheek=vec3(headWeight,cheekMask,billGap);vRest=rest;vSm=sm;vBrow=browCoord;
-vec3 p=position+normal*uOff*uLayer*sm*bk;
+// Raise the inner down to meet the longer contour feathers without
+// spreading the outer layers into separate bands.
+float coat=(1.-smoothstep(.06,.35,rest.y))*smoothstep(-.36,.23,rest.z);
+float off=uOff+(.017/uLayer-.018)*coat*uFluff;
+vec3 p=position+normal*off*uLayer*sm*bk;
 // Keep the tiny forehead tips close to the horn even at full puff.
 if(uLayer>.99 && vBrow.y>.85) p=position+normal*.0051;
 vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const SFS=LIGHT_GLSL+`
+const SFS=LIGHT_GLSL+`uniform float uFluff;
 varying vec2 vBrow;
 varying vec3 vCheek;
 // Smooth intersection of the inner margin and the curved end of a vane.
@@ -693,6 +720,17 @@ if(uLayer>.99 && vBrow.y>.9){
   float fringe=(1.-smoothstep(.054,.073,x))*smoothstep(-.022,-.008,dz);
   a=fringe*(1.-smoothstep(tip-.0036,tip+.0036,dz))
     *smoothstep(.12,.45,abs(dot(n,normalize(vV))));
+}
+if(uFluff>0. && uLayer>.2){
+  // At grazing angles soften the contour with staggered, fine
+  // filaments. Use rest coordinates to keep them on the bird.
+  float coat=(1.-smoothstep(.06,.35,vRest.y))*smoothstep(-.36,.23,vRest.z);
+  vec2 flow=vec2(vRest.x*(1.+.42*vRest.y),vRest.y+.34*vRest.z);
+  float strand=texture2D(uGrain,flow*vec2(3.42,2.59)).r;
+  float tufts=(h-.5)/.16;
+  float edge=1.-smoothstep(.04,.47,abs(dot(n,normalize(vV))));
+  float alpha=1.-smoothstep(.08,.74,uLayer+.42*(strand-.5)+.28*tufts);
+  a=mix(a,alpha,uFluff*coat*(.28+.72*edge));
 }
 if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill); // same lights as the feather cards, so down and feathers match
@@ -917,6 +955,7 @@ float chestDown=smoothstep(.43,.72,z)*smoothstep(-.15,.003,y)*(1.-smoothstep(.19
 float lobe=texture2D(uGrain,vec2(p0.x+.39*y,y-.44*x)*.67).g-.5;
 float silver=smoothstep(.012,.27,lobe+.46*barb+.21*streak);
 pigment*=1.+chestDown*(.114*silver-.077);
+scale+=uFluff*.33*(1.-face);
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib);
 light+=transmittedLight(n,uKey,pigment);
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
@@ -924,17 +963,26 @@ gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
-const FVS=`attribute vec3 icol2;attribute float lift;uniform float uEdge;
+const FVS=`uniform float uFluff; varying float vFluff; attribute vec3 icol2;attribute float lift;uniform float uEdge;
 varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
-void main(){mat4 m=modelMatrix*instanceMatrix;vec4 wp=m*vec4(position,1.0);
+void main(){mat4 m=modelMatrix*instanceMatrix;vec3 p=position;
+// The second matrix column carries the feather length. Curl just
+// the longer contour vanes back into the coat as the body fills.
+vFluff=uFluff*uEdge*smoothstep(.09,.15,length(instanceMatrix[1].xyz));
+p.z-=vFluff*0.067*position.y*position.y;
+vec4 wp=m*vec4(p,1.0);
 // Soft feathers scatter light along the surface underneath them.
 vec3 raised=normalize(mat3(m)*normal);
 vec3 base=normalize(m[2].xyz*cos(lift)+m[1].xyz*sin(lift));
 vN=normalize(mix(raised,base,.73*uEdge));
 vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const FFS=LIGHT_GLSL+`uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
+const FFS=LIGHT_GLSL+`varying float vFluff; uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
 void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));
 float coverage=t.a*mix(1.,smoothstep(.06,.31,fv),uEdge);
+if(vFluff>0.){
+  float tip=0.76*smoothstep(.37,1.,vUv.y);
+  coverage*=mix(1.,(1.-tip)*smoothstep(.11,.38,fv),vFluff);
+}
 if(coverage<mix(.5,.11,uEdge))discard;
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
 // The folded wings expose the backs of the raised vanes. Let the
@@ -1533,57 +1581,89 @@ const ringMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.804})
 const lids=[], upperLids=[];
 const upperLidMat=lidMat.clone();
 upperLidMat.color.set(0xc9b4b8);
-// Both lids roll over the globe as in a blink. Near sleep they meet
-// on a shallow arc and the surrounding down covers the bright rim.
-// Measure x from the socket centre toward the temple on both eyes.
-const drowsy={value:0}, lidRise=.051;
-const lidCurve=`
-  float lidCurve(float x){
-    return .13*(1.-min(1.,x*x/.0026))+.43*x/${EYE_RADIUS};
-  }`;
-for(const mat of [lidMat,upperLidMat,ringMat]){
-  mat.onBeforeCompile=shader=>{
-    shader.uniforms.drowsy=drowsy;
-    shader.uniforms.grain=shellU.uGrain;
-    shader.uniforms.lidSide={value:mat===ringMat?0:mat===lidMat?-1:1};
-    shader.vertexShader=`uniform float drowsy, lidSide;
-attribute vec2 socketCoord;
+// Only the lower lid crosses the eye during a nap. The rounded
+// margin rolls just under the upper beads at the end of its travel.
+const drowsy={value:0}, lidRoll={value:0}, lidRise=0.138;
+lidMat.onBeforeCompile=shader=>{
+  shader.uniforms.lidRoll=lidRoll;
+  shader.uniforms.drowsy=drowsy;
+  shader.uniforms.grain=shellU.uGrain;
+  shader.vertexShader=`uniform float drowsy;
 varying vec2 vLid;
-${lidCurve}
+attribute float templeX;
 `+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-  vLid=socketCoord;
-  if(drowsy>0. && lidSide!=0.){
-    float bend=lidCurve(vLid.x), a=bend*drowsy;
-    vLid.y=lidSide*position.z-${EYE_RADIUS}*bend;
-    // A little clearance keeps the cornea behind the curved lids.
-    transformed.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*position.yz*(1.+.010*drowsy);
+  vLid=vec2(templeX,position.z);
+  if(drowsy>0.){
+    float x=templeX/${EYE_W};
+    float a=(0.049*x*x+0.118*x)*drowsy;
+    transformed.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*position.yz;
   }`);
-    shader.fragmentShader=`uniform float drowsy;
+  shader.fragmentShader=`uniform float drowsy, lidRoll;
 uniform sampler2D grain;
 varying vec2 vLid;
-${lidCurve}
-`+shader.fragmentShader.replace('#include <opaque_fragment>',`
+`+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
   if(drowsy>0.){
     vec2 p=vLid;
-    p.y+=${EYE_RADIUS}*lidCurve(p.x);
-    vec2 uv=vec2(p.x+.54*p.y,p.y-.26*p.x);
-    float tip=texture2D(grain,uv*4.).r-.5;
-    float lint=texture2D(grain,uv.yx*3.).r-.5;
-    float corner=smoothstep(.037,.056,abs(p.x));
-    float rim=p.y+.020*tip+.008*lint;
-    float brow=smoothstep(.005,.044,rim+.028*corner-.19*p.x);
-    float cover=smoothstep(.020,.053,length(vec2(p.x,.86*p.y)));
-    float cheek=smoothstep(.005,.037,-rim+.012*corner);
-    vec3 down=mix(vec3(.785,.73,.676),vec3(.013,.012,.016),brow);
-    float seam=1.-smoothstep(.0015,.0107,abs(p.y)+.002*lint+.009*corner);
-    vec3 skin=mix(vec3(.62,.504,.445),vec3(.39,.32,.287),smoothstep(-.005,.005,p.y));
-    vec3 value=mix(skin*(.83+.29*lint),down,max(cheek,brow))*(1.+.82*tip);
-    value=mix(value,vec3(.009,.006,.009),seam);
-    outgoingLight=mix(outgoingLight,value,drowsy*(1.-.12*cover*(1.-brow)));
+    // Keep the contact shadow at the upper rim as the skin rolls.
+    p.y-=${EYE_RADIUS}*sin(lidRoll);
+    float corner=smoothstep(.024,.049,abs(p.x));
+    float fine=texture2D(grain,vec2(p.x+.32*p.y,p.y)*4.).r-.5;
+    float fold=texture2D(grain,vec2(3.2*p.y+.04*p.x,2.5*p.x)).r-.5;
+    float pore=texture2D(grain,vec2(6.*p.y,4.2*p.x)).g-.5;
+    float wrinkle=texture2D(grain,vec2(1.38*p.x+.22*p.y,1.81*p.y)).g-.5;
+    float d=abs(p.y)+.00065*corner;
+    float slit=1.-smoothstep(.0009,0.0058-.0038*corner,d+.0016*fine);
+    float upper=1.-smoothstep(-.010,.0,p.y+.003*fine+.0023*pore);
+    float roll=exp(-42000.*(d-.008)*(d-.008));
+    vec3 lid=vec3(.213,.213,.219)*(1.+.42*fine+.43*fold+.39*pore+.36*wrinkle);
+    lid*=1.-.52*upper-.17*corner;
+    lid*=1.-.21*smoothstep(.021,.039,p.y+.004*fine);
+    lid=mix(lid,vec3(.37,.192,.197),.39*upper);
+    lid*=.58+.46*smoothstep(.0,.009,d)+.195*roll;
+    // A broad reflection broken by fine folds on the warm grey skin.
+    float ridge=texture2D(grain,vec2(p.x-.43*p.y,.83*p.y)*1.68).g-.5;
+    vec2 spot=(p-vec2(-.002,.016))*vec2(57.,135.);
+    lid+=vec3(.058,.05,.046)*exp(-dot(spot,spot)*.65);
+    lid+=vec3(1.,.955,.926)*0.132*exp(-dot(spot,spot))*max(.0,.51+2.4*pore+.14*fold+2.5*wrinkle+1.23*ridge);
+    lid=mix(lid,vec3(.491,.237,.225),0.6*exp(-80000.*(p.y-.005)*(p.y-.005)));
+    lid=mix(lid,vec3(.032,.014,.018),slit*(1.-.37*corner)*smoothstep(.075,.145,lidRoll));
+    diffuseColor.rgb=mix(diffuseColor.rgb,lid,drowsy);
+  }`).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+  roughnessFactor=mix(roughnessFactor,.46,drowsy);`);
+};
+ringMat.onBeforeCompile=shader=>{
+  shader.uniforms.drowsy=drowsy;
+  shader.vertexShader=`uniform float drowsy;
+attribute vec3 fold;
+attribute vec3 rim;
+varying vec3 vRim;
+varying vec2 vFeather;
+`+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+  transformed+=drowsy*fold;
+  vRim=rim;
+  vFeather=vec2(transformed.x+transformed.z-.34*transformed.y,transformed.y+.17*transformed.z);`);
+  shader.uniforms.grain=shellU.uGrain;
+  shader.fragmentShader=`uniform float drowsy;
+varying vec3 vRim;
+varying vec2 vFeather;
+uniform sampler2D grain;
+`+shader.fragmentShader.replace('#include <opaque_fragment>',`
+  if(drowsy>0.){
+    float stray=texture2D(grain,3.5*vFeather).r-.5;
+    // Let the cap shade the upper beads. Only the feathered edge
+    // outside the bead centres blends into the face.
+    float shade=smoothstep(-.8,.78,vRim.z);
+    vec3 skin=mix(outgoingLight,vec3(.54,.292,.31),.18);
+    skin=mix(vec3(dot(skin,vec3(.299,.587,.114))),skin,0.794);
+    skin*=(.63+.49*shade)*(.88+.46*vRim.y);
+    vec3 edge=mix(vec3(.031,.025,.027),vec3(.779,.737,.684),smoothstep(-.327,.725,vRim.z+.22*stray));
+    float tips=smoothstep(1.048,1.203,vRim.x+.12*stray);
+    skin+=vec3(.064,.049,.047)*shade*(1.-.61*vRim.y);
+    edge*=.93+1.23*stray;
+    outgoingLight=mix(outgoingLight,mix(skin,edge,tips),drowsy);
   }
   #include <opaque_fragment>`);
-  };
-}
+};
 sockets.forEach(socket=>{
   const {normal,across,up}=socket;
   const pivot=new THREE.Group();
@@ -1599,11 +1679,11 @@ sockets.forEach(socket=>{
   for(let i=0;i<lidGeo.attributes.position.count;i++){
     const z=lidGeo.attributes.position.getZ(i);
     const x=lidGeo.attributes.position.getX(i);
-    lidCoords.push(x*side,0);
+    lidCoords.push(x*side);
     const c=rimShadow.clone().lerp(lidSkin,ss(.001,.014,z));
     lidColors.push(c.r,c.g,c.b);
   }
-  lidGeo.setAttribute('socketCoord',new THREE.Float32BufferAttribute(lidCoords,2));
+  lidGeo.setAttribute('templeX',new THREE.Float32BufferAttribute(lidCoords,1));
   lidGeo.setAttribute('color',new THREE.Float32BufferAttribute(lidColors,3));
   const lid=new THREE.Mesh(lidGeo,lidMat);
   lid.rotation.x=Math.PI;
@@ -1627,7 +1707,7 @@ sockets.forEach(socket=>{
     [1.199,-.0014,.38,.76],[1.257,-.0092,0,1],
     [1.46,-.016,0,1],[1.56,-.024,0,1],[1.56,-.024,0,1]
   ];
-  const margin=[];
+  const margin=[],trim=[];
   const ring=loft(48,360,(t,u)=>{
     const [r,h,blush,feather]=section(rim,t);
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
@@ -1669,13 +1749,18 @@ sockets.forEach(socket=>{
     // Keep the rim above both rotating lids even at the widest section.
     const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
     const surface=Math.max(edge+h-.0015*ss(.902,.846,r),lid-.009*ss(.953,.84,r));
-    margin.push(x*side,y-lidRise*EYE_RADIUS);
+    // Keep the pink beads just clear of the rising lid.
+    const move=socket.fold(x,y,r);
+    move.addScaledVector(normal,(.00028+.00013*bead)*ss(.889,1.02,r)*ss(1.38,1.21,r));
+    margin.push(move.x,move.y,move.z);
+    trim.push(r,bead,-sin+.24*temple);
     // Roll the lid out over the globe at the temple.
     const roll=ss(.858,1.126,r)*ss(1.385,1.175,r);
     const curl=(.0016+.0035*temple)*cos*cos*roll;
     return [p.addScaledVector(normal,surface+curl+height*bead*bead).sub(NP),c];
   },ringMat,headG);
-  ring.setAttribute('socketCoord',new THREE.Float32BufferAttribute(margin,2));
+  ring.setAttribute('rim',new THREE.Float32BufferAttribute(trim,3));
+  ring.setAttribute('fold',new THREE.Float32BufferAttribute(margin,3));
 });
 
 /* ---------- plant the feathers ----------
@@ -1960,11 +2045,13 @@ function updateBlink(dt){
   }
   const c=blink.closed;
   const mix=sleep?.blinkMix??0;
-  drowsy.value=mix*ss(.75,.99,c);
-  const lower=THREE.MathUtils.lerp(1.84,Math.PI/2+.014+lidRise,mix);
-  const upper=THREE.MathUtils.lerp(1.33,Math.PI/2+.014-lidRise,mix);
+  drowsy.value=mix*ss(.6,.96,c);
+  // The fold forms only once the rising edge touches the top rim.
+  lidRoll.value=.194*mix*ss(.91,1,c);
+  const lower=THREE.MathUtils.lerp(1.84,Math.PI/2+lidRise,mix);
+  const upper=1.33*(1-mix);
   for(let i=0;i<lids.length;i++){
-    lids[i].rotation.x=Math.PI-lower*c;
+    lids[i].rotation.x=Math.PI-lower*c-lidRoll.value;
     upperLids[i].rotation.x=-Math.PI+upper*c;
   }
 }
@@ -2028,6 +2115,7 @@ function frame(){
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
   env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
   for(const l of layers) l.update(dt,env);
+  shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
   wmat.opacity=Math.min(0.55,env.wind*0.7);
   if(env.wind>0){
