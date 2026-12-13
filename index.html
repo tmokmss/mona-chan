@@ -670,7 +670,7 @@ function plumageGrain(){
 const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* down shells */
-const shellU={uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
@@ -686,14 +686,18 @@ vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*
 const SVS=`attribute vec2 browCoord; varying vec2 vBrow;
 attribute float headWeight; attribute float cheekMask; attribute float billGap;
 varying vec3 vCheek;
-attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;uniform float uFluff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){
 vCheek=vec3(headWeight,cheekMask,billGap);vRest=rest;vSm=sm;vBrow=browCoord;
-vec3 p=position+normal*uOff*uLayer*sm*bk;
+// Raise the inner down to meet the longer contour feathers without
+// spreading the outer layers into separate bands.
+float coat=(1.-smoothstep(.06,.35,rest.y))*smoothstep(-.36,.23,rest.z);
+float off=uOff+(.017/uLayer-.018)*coat*uFluff;
+vec3 p=position+normal*off*uLayer*sm*bk;
 // Keep the tiny forehead tips close to the horn even at full puff.
 if(uLayer>.99 && vBrow.y>.85) p=position+normal*.0051;
 vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const SFS=LIGHT_GLSL+`
+const SFS=LIGHT_GLSL+`uniform float uFluff;
 varying vec2 vBrow;
 varying vec3 vCheek;
 // Smooth intersection of the inner margin and the curved end of a vane.
@@ -716,6 +720,17 @@ if(uLayer>.99 && vBrow.y>.9){
   float fringe=(1.-smoothstep(.054,.073,x))*smoothstep(-.022,-.008,dz);
   a=fringe*(1.-smoothstep(tip-.0036,tip+.0036,dz))
     *smoothstep(.12,.45,abs(dot(n,normalize(vV))));
+}
+if(uFluff>0. && uLayer>.2){
+  // At grazing angles soften the contour with staggered, fine
+  // filaments. Use rest coordinates to keep them on the bird.
+  float coat=(1.-smoothstep(.06,.35,vRest.y))*smoothstep(-.36,.23,vRest.z);
+  vec2 flow=vec2(vRest.x*(1.+.42*vRest.y),vRest.y+.34*vRest.z);
+  float strand=texture2D(uGrain,flow*vec2(3.42,2.59)).r;
+  float tufts=(h-.5)/.16;
+  float edge=1.-smoothstep(.04,.47,abs(dot(n,normalize(vV))));
+  float alpha=1.-smoothstep(.08,.74,uLayer+.42*(strand-.5)+.28*tufts);
+  a=mix(a,alpha,uFluff*coat*(.28+.72*edge));
 }
 if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill); // same lights as the feather cards, so down and feathers match
@@ -940,6 +955,7 @@ float chestDown=smoothstep(.43,.72,z)*smoothstep(-.15,.003,y)*(1.-smoothstep(.19
 float lobe=texture2D(uGrain,vec2(p0.x+.39*y,y-.44*x)*.67).g-.5;
 float silver=smoothstep(.012,.27,lobe+.46*barb+.21*streak);
 pigment*=1.+chestDown*(.114*silver-.077);
+scale+=uFluff*.33*(1.-face);
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib);
 light+=transmittedLight(n,uKey,pigment);
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
@@ -947,17 +963,26 @@ gl_FragColor=vec4(c,uLayer<0.2?1.0:a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
-const FVS=`attribute vec3 icol2;attribute float lift;uniform float uEdge;
+const FVS=`uniform float uFluff; varying float vFluff; attribute vec3 icol2;attribute float lift;uniform float uEdge;
 varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
-void main(){mat4 m=modelMatrix*instanceMatrix;vec4 wp=m*vec4(position,1.0);
+void main(){mat4 m=modelMatrix*instanceMatrix;vec3 p=position;
+// The second matrix column carries the feather length. Curl just
+// the longer contour vanes back into the coat as the body fills.
+vFluff=uFluff*uEdge*smoothstep(.09,.15,length(instanceMatrix[1].xyz));
+p.z-=vFluff*0.067*position.y*position.y;
+vec4 wp=m*vec4(p,1.0);
 // Soft feathers scatter light along the surface underneath them.
 vec3 raised=normalize(mat3(m)*normal);
 vec3 base=normalize(m[2].xyz*cos(lift)+m[1].xyz*sin(lift));
 vN=normalize(mix(raised,base,.73*uEdge));
 vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const FFS=LIGHT_GLSL+`uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
+const FFS=LIGHT_GLSL+`varying float vFluff; uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
 void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));
 float coverage=t.a*mix(1.,smoothstep(.06,.31,fv),uEdge);
+if(vFluff>0.){
+  float tip=0.76*smoothstep(.37,1.,vUv.y);
+  coverage*=mix(1.,(1.-tip)*smoothstep(.11,.38,fv),vFluff);
+}
 if(coverage<mix(.5,.11,uEdge))discard;
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
 // The folded wings expose the backs of the raised vanes. Let the
@@ -2083,6 +2108,7 @@ function frame(){
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
   env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
   for(const l of layers) l.update(dt,env);
+  shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
   wmat.opacity=Math.min(0.55,env.wind*0.7);
   if(env.wind>0){
