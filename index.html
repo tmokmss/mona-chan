@@ -640,6 +640,11 @@ function plumageGrain(){
   return t;
 }
 
+// The forehead and the two faces of the upper bill share a straight
+// seam on each side. The drop and forward slope give a 93° point
+// in the oblique overhead view.
+const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
+
 /* down shells */
 const shellU={uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
@@ -654,18 +659,41 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
   return vec3(1.,.99,.97)*.21*pale*through*smoothstep(.02,.61,-n.y);
 }
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
-const SVS=`attribute float headWeight; attribute float cheekMask; varying vec2 vCheek;
+const SVS=`attribute vec2 browCoord; varying vec2 vBrow;
+attribute float headWeight; attribute float cheekMask; attribute float billGap;
+varying vec3 vCheek;
 attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
-void main(){vCheek=vec2(headWeight,cheekMask);vRest=rest;vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+void main(){
+vCheek=vec3(headWeight,cheekMask,billGap);vRest=rest;vSm=sm;vBrow=browCoord;
+vec3 p=position+normal*uOff*uLayer*sm*bk;
+// Keep the tiny forehead tips close to the horn even at full puff.
+if(uLayer>.99 && vBrow.y>.85) p=position+normal*.0051;
+vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const SFS=LIGHT_GLSL+`
-varying vec2 vCheek;
+varying vec2 vBrow;
+varying vec3 vCheek;
 // Smooth intersection of the inner margin and the curved end of a vane.
 float featherEnd(float gap,float end,float radius){
   float d=max(radius-abs(gap-end),0.);
   return min(gap,end)-.25*d*d/radius;
 }
 varying vec3 vRest; uniform sampler2D uCoat; uniform sampler2D uGrain; uniform float uLayer;uniform sampler2D uTex;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;uniform vec2 uRep;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
-void main(){float h=mix(0.5,texture2D(uTex,vUv*uRep).r,0.16);float th=uLayer*0.85+0.05;float a=smoothstep(th-0.25,th+0.25,h)*(1.0-0.45*uLayer);vec3 n=normalize(vN);a*=mix(1.0,smoothstep(0.12,0.45,abs(dot(n,normalize(vV)))),smoothstep(0.3,0.6,uLayer));if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
+void main(){float h=mix(0.5,texture2D(uTex,vUv*uRep).r,0.16);float th=uLayer*0.85+0.05;float a=smoothstep(th-0.25,th+0.25,h)*(1.0-0.45*uLayer);vec3 n=normalize(vN);a*=mix(1.0,smoothstep(0.12,0.45,abs(dot(n,normalize(vV)))),smoothstep(0.3,0.6,uLayer));
+// Carry the outermost down over the hard seam. Vary the reach of
+// the tufts and finer barbs along the grain, fading before the nares.
+if(uLayer>.99 && vBrow.y>.9){
+  float x=abs(vBrow.x), z=vBrow.y-${billPeak.z};
+  vec2 flow=vec2(vBrow.x*(1.+3.4*z),z);
+  float tuft=texture2D(uGrain,flow*1.15).r-.5;
+  float barb=texture2D(uGrain,flow*2.81).r-.5;
+  float tip=.0017+.0035*(1.-smoothstep(0.,.007,x))
+    +.010*barb+.014*tuft;
+  float dz=z-${browSlope*billDrop}*x;
+  float fringe=(1.-smoothstep(.054,.073,x))*smoothstep(-.022,-.008,dz);
+  a=fringe*(1.-smoothstep(tip-.0036,tip+.0036,dz))
+    *smoothstep(.12,.45,abs(dot(n,normalize(vV))));
+}
+if((a<0.02&&uLayer>0.2)||vSm<0.5)discard;   // the base layer is solid: holes in it showed the darker skin as specks
 vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill); // same lights as the feather cards, so down and feathers match
 // Change the direction of the fine down gradually. It runs from the
 // bill to the nape on the crown and fans down across the breast.
@@ -715,11 +743,6 @@ float rightBrow=smoothstep(.018,.10,-p0.x)*smoothstep(.83,.904,z)
   *smoothstep(.39,.445,y)*(1.-smoothstep(.512,.57,y));
 float plumes=smoothstep(.51,.681,fluff+.59*streak);
 pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips+.298*rightBrow*plumes);
-// Let the cheek's pale down overlap the tapered lower corners of the mask.
-float cheekEdge=y+.064*streak-.15*(x-.15);
-float cheekTip=smoothstep(.794,.889,z)*smoothstep(.09,.147,x)
-  *smoothstep(.307,.379,y)*(1.-smoothstep(.38,.431,cheekEdge));
-pigment=mix(pigment,vec3(.78,.755,.704),(.431+.25*(fluff-.5))*cheekTip);
 // Follow the folded flights back to their cream edge. The curves are
 // in the same coordinates as the sculpted fans in plumage.py.
 float d=y+.177-.341*z-.104*z*z;
@@ -787,15 +810,23 @@ float shade=1.-smoothstep(.0,.038,abs(jaw+.011));
 float ivory=mix(.69,1.,smoothstep(.18,.29,y));
 vec3 neck=mix(ash*(1.-.48*shade),vec3(.724,.683,.629)*ivory,whiteChin);
 pigment=mix(pigment,neck,throat*middle);
-// A soft shadow falls directly under the edge of the lower plate.
+// The projected mask leaves a dark wash below each eye. Bring
+// white cheek barbs up to the lid, leaving short black tips at the lores.
+float nearJaw=smoothstep(.23,.288,y);
+float cheekEdge=.443-.046*smoothstep(.846,.941,z)+.044*streak+.037*(fluff-.5);
+float cheekTip=smoothstep(.765,.827,z)*smoothstep(.083,.129,x)
+  *nearJaw*(1.-smoothstep(cheekEdge-.014,cheekEdge+.012,y));
+vec3 downWhite=vec3(.858,.833,.790);
+pigment=mix(pigment,max(pigment,downWhite),.90*cheekTip);
+// Keep the falloff toward the breast below the white chin.
 float underBill=1.-smoothstep(.015,.166,.322-y-.22*x);
-light*=1.-.32*chin*whiteChin*underBill;
+light*=1.-.32*chin*whiteChin*underBill*(1.-nearJaw);
 // At grazing angles more of the fine pale barbs catch the light.
 float sheen=1.-abs(dot(n,normalize(vV)));
 light+=vec3(.63,.61,.59)*chin*whiteChin*sheen;
 // A little occlusion where the two feather tracts overlap.
 float crease=4.*middle*(1.-middle)*throat*smoothstep(.872,.935,z);
-pigment*=1.-.39*crease;
+pigment*=1.-mix(.39,.14,whiteChin*nearJaw)*crease;
 // Leave the dark border only at the bottom of the cheek.
 float underEar=throat*(1.-middle)*(1.-smoothstep(.216,.245,y+.044*streak));
 pigment=mix(pigment,ash,.82*underEar);
@@ -810,6 +841,12 @@ pigment=mix(pigment,sideNeck,neckGrey*region);
 pigment*=1.-.34*region*border*(1.-smoothstep(.315,.415,y));
 // Bounce some of the light from the breast back onto the cheeks.
 light+=vec3(.165,.162,.157)*region*smoothstep(.32,.64,pigment.r)*smoothstep(.82,.95,z);
+// The pale tracts share reflected light. Confine the shadow to
+// barbs touching the jaw instead of darkening the entire chin.
+float paleDown=max(cheekTip,.76*chin*whiteChin*nearJaw);
+light+=paleDown*.46*max(vec3(.84,.83,.81)-light,vec3(0.));
+float contact=1.-smoothstep(.003,.032,vCheek.z+.009*streak);
+light*=1.-.48*contact*paleDown;
 // Soft light from the breast reaches into the deep fold under the jaw.
 light+=vec3(.113,.109,.10)*throat*(1.-whiteChin);
 // A little bounce from the cream flanks on the underside of the wing.
@@ -942,11 +979,6 @@ function section(table,u){
   return table[i].map((_,k)=>(a*table[i][k]+b*table[i+1][k]+c*table[i+2][k]+d*table[i+3][k])/6);
 }
 
-// The forehead and the two faces of the upper bill share a straight
-// seam on each side. The drop and forward slope give a 93° point
-// in the oblique overhead view.
-const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
-
 /* The upper jaw rounds over its cutting edge. Below the edge the lower
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
@@ -992,12 +1024,18 @@ const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
   const billSurface=[];
   mat.onBeforeCompile=shader=>{
     shader.uniforms.hornGrain={value:downTex};
+    shader.uniforms.browOrigin={value:billPeak.clone().sub(NP)};
+    shader.uniforms.browRise={value:browSlope*billDrop};
     shader.vertexShader=`attribute vec4 billSurface;
+uniform vec3 browOrigin;
+varying vec3 vBrow;
 varying vec2 vHorn;
 varying vec4 vBillSurface;
 `+shader.vertexShader.replace('#include <color_vertex>',
-      '#include <color_vertex>\n  vBillSurface = billSurface; vHorn = vec2(position.x + .46*position.y, position.z-.7*position.y);');
+      '#include <color_vertex>\n  vBrow = position - browOrigin; vBillSurface = billSurface;\n  vHorn = vec2(position.x + .46*position.y, position.z-.7*position.y);');
     shader.fragmentShader=`varying vec4 vBillSurface;
+varying vec3 vBrow;
+uniform float browRise;
 varying vec2 vHorn;
 uniform sampler2D hornGrain;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
@@ -1020,6 +1058,11 @@ uniform sampler2D hornGrain;
   float edge = 1. - smoothstep(.04, .61, facing);
   outgoingLight *= 1. - .095*edge*vBillSurface.w;
   outgoingLight += vec3(.96,.71,.58)*.028*vBillSurface.z*facing;
+  // The tiny forehead feathers cast a soft shadow over the horn.
+  float x = abs(vBrow.x);
+  float dz = vBrow.z-browRise*x;
+  float brow = (1.-smoothstep(.054,.074,x))*smoothstep(-.052,-.037,vBrow.y);
+  outgoingLight *= 1.-.46*brow*(1.-smoothstep(0.,.014,dz));
   #include <opaque_fragment>`);
   };
   const billGeometry=loft(108,160,(t,u)=>{
@@ -1099,6 +1142,25 @@ uniform sampler2D hornGrain;
     P.setY(i,P.getY(i)+fit*(edgeY-.16*d-y));
   }
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
+
+  // Bake the distance to the back of the mandibles once. Only the
+  // white down near the gape receives this narrow contact shadow.
+  const reach=.05, gap=new Float32Array(skin.W.length).fill(reach);
+  const heel=[], q=new V3();
+  for(let j=0;j<P.count;j++){
+    q.fromBufferAttribute(P,j).add(NP);
+    // The bill is symmetric, so both cheeks can share one half.
+    if(q.x>=0 && q.y<.46 && q.z<1.02) heel.push(q.clone());
+  }
+  for(const i of skin.idx){
+    q.fromArray(skin.P0,i*3);
+    q.x=Math.abs(q.x);
+    if(q.x>.20 || q.z<.82 || q.y<.24 || q.y>.46) continue;
+    let d=reach*reach;
+    for(const v of heel) d=Math.min(d,q.distanceToSquared(v));
+    gap[i]=Math.sqrt(d);
+  }
+  skinGeo.setAttribute('billGap',new THREE.BufferAttribute(gap,1));
 }
 
 /* Scaled tarsi and anisodactyl feet. The cut across the top of the wood
@@ -1131,8 +1193,8 @@ const contacts=[], toeHinges=[];
       const S=T.clone().cross(up).normalize(), N=new V3().crossVectors(S,T);
       for(let j=0;j<sides;j++){
         const a=j*Math.PI*2/sides, top=Math.cos(a);
-        const [w,h,c]=paint(t,top);
-        const q=p.clone().addScaledVector(S,Math.sin(a)*w).addScaledVector(N,top*h);
+        const [w,h,c,offset=0]=paint(t,top);
+        const q=p.clone().addScaledVector(S,Math.sin(a)*w).addScaledVector(N,top*h+offset);
         if(grounded) q.y=Math.max(q.y,woodY(q.z)+.0003);
         pos.push(q.x,q.y,q.z);
         colors.push(c.r,c.g,c.b);
@@ -1166,17 +1228,17 @@ const contacts=[], toeHinges=[];
     const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
       const u=t*17.5+.13*sg+.36*Math.sin(t*10);
       const fold=scale(u,n), lip=scale(u+.24,n);
-      // Taper the shank into the original pad without moving the toes.
-      const r=.023+.003*ss(.73,.88,t)+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
+      // Widen the slim shank only at the hock and the foot pad.
+      const r=.017+.002*ss(.73,.88,t)+.005*bump(t-.343,.101)+.012*bump(t-.931,.081);
       const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
       c.multiplyScalar(.48+.46*ss(.26,.66,t));
-      const w=(r-.00080*fold+.00040*lip)*ss(1,.945,t);
-      return [w,w*1.05,c];
+      const w=(r-.00060*fold+.00032*lip)*ss(1,.945,t);
+      return [w,w*1.10,c];
     });
     bird.add(tarsus);
     const padMat=new THREE.MeshStandardMaterial({color:coral.clone().lerp(light,.2),roughness:.81});
     const pad=new THREE.Mesh(new THREE.SphereGeometry(1,28,18),padMat);
-    pad.scale.set(.042,.030,.043);
+    pad.scale.set(.034,.030,.043);
     pad.position.copy(F);
     pad.position.z+=.007;
     bird.add(pad);
@@ -1193,6 +1255,8 @@ const contacts=[], toeHinges=[];
     ]){
       const len=Math.hypot(dx,dz), end=1+claw/len;
       const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.082),0);
+      // Use the original pad depth for the path over the rail. Scale
+      // the toe section separately so the grip stays fixed.
       const radius=u=>r*(1.09-.35*u+.15*knuckles(u));
       // The pads rest on the rail between flexed joints. Beyond the
       // last pad the claw turns steeply back into contact with the wood.
@@ -1211,7 +1275,7 @@ const contacts=[], toeHinges=[];
       for(let i=0;i<=24;i++){
         const u=i/24*end, root=point(i/24);
         const nailEnd=ss(1,end,u);
-        const blur=THREE.MathUtils.lerp(.035,.014,nailEnd);
+        const blur=THREE.MathUtils.lerp(.027,.014,nailEnd);
         const weight=THREE.MathUtils.lerp(.74,.72,nailEnd);
         contacts.push({x:root.x,z:root.z-PC.z,spread:blur*blur,weight});
       }
@@ -1222,7 +1286,11 @@ const contacts=[], toeHinges=[];
         const w=(1-v)*radius(u)*(1-.068*fold)+v*r*.55*taper**.72;
         const c=coral.clone().lerp(light,.355+.22*n).lerp(sole,.34*fold+.36*ss(0,-.76,n));
         c.lerp(nail,v*(.51+.49*ss(1,end,u))).multiplyScalar(.63+.31*ss(0,.74,u)-.35*ss(1,end,u));
-        return [w,w*.98,c];
+        // Reduce each section about its sole so the pads and claws
+        // meet the same points on the curved rail.
+        const width=w*THREE.MathUtils.lerp(.69,.88,v);
+        const height=w*.98*THREE.MathUtils.lerp(.80,.88,v);
+        return [width,height,c,height-w*.98];
       },true);
       const hinge=new THREE.Group();
       hinge.position.copy(F);
@@ -1632,13 +1700,18 @@ const tailDefs=[];
 // edges. Work on the rest pose after planting to preserve all roots.
 {
   const normal=new V3(0,browSlope,1).normalize(), p=new V3();
+  const brow=new Float32Array(skin.W.length*2);
   for(const i of skin.idx){
     p.fromArray(skin.P0,i*3);
     if(p.z<=.85||p.y<=.48||Math.abs(p.x)>=.082) continue;
     const fit=ss(.082,.074,Math.abs(p.x))*ss(.85,.913,p.z)*ss(.48,.516,p.y)*ss(.637,.58,p.y);
     const distance=normal.dot(p)-normal.dot(billPeak);
     p.addScaledVector(normal,-fit*distance).toArray(skin.P0,i*3);
+    // Use the fitted, unposed coordinates so the tips turn with the face.
+    brow[2*i]=p.x;
+    brow[2*i+1]=p.z;
   }
+  skinGeo.setAttribute('browCoord',new THREE.BufferAttribute(brow,2));
 }
 
 // Settle the painted plumage into a perching posture after planting.
