@@ -282,6 +282,15 @@ function headW(p){
   if(t>1-k) return 1-(1-t)**2/(2*k*(1-k));
   return (t-k/2)/(1-k);
 }
+// Let the cheek turn as a unit, easing back into the angular neck
+// weights across the shoulder. Keep the original ramp for puffing and
+// feather placement so the chest still fills out independently.
+function turnWeight(p,w){
+  const side=ss(.032,.148,Math.abs(p.x))*ss(.998,.89,p.z);
+  const radius=Math.hypot((p.z-.751)*.847,p.y-.406)+.038*ss(.374,.483,p.y);
+  return w+(1-w)*side*ss(.466,.015,radius);
+}
+const CHEEK_EDGE=.95;
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
 // A shallow oval cut on the slope between the temple and the brow.
 const eyeDirs=eyesB.map(e=>new V3(Math.sign(e.x),-.061,.427).normalize());
@@ -469,9 +478,13 @@ const skin={};
   };
 
   const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=new Float32Array(P.count), sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3();
-  const nn=new V3();
+  const nn=new V3(), neckGrey=new THREE.Color(.162,.16,.17);
+  const loft=new Float32Array(P.count*3), idx=[], cheekMask=new Float32Array(P.count);
   for(let i=0;i<P.count;i++){
-    p.fromBufferAttribute(P,i); W[i]=headW(p);
+    p.fromBufferAttribute(P,i);
+    const w=headW(p);
+    W[i]=turnWeight(p,w);
+    cheekMask[i]=ss(.38,.477,p.z)*ss(.091,.171,Math.abs(p.x))*ss(.161,.212,p.y)*ss(.543,.476,p.y);
     // Ease the forehead into the upper bill and round the back of the crown.
     p.z+=.01*ss(.822,.96,p.z)*ss(.48,.562,p.y)*ss(.639,.585,p.y);
     p.y-=.004*ss(.512,.646,p.y)*ss(.457,.665,p.z);
@@ -495,6 +508,9 @@ const skin={};
     // A little negative space where the underside of the jaw meets the neck.
     p.z-=.010*ss(.73,.898,p.z)*ss(.023,.19,p.y)*ss(.34,.191,p.y);
     P.setXYZ(i,p.x,p.y,p.z);
+    const delta=loftAt(p,w);
+    delta.toArray(loft,i*3);
+    if(W[i]>1e-3||delta.lengthSq()>0) idx.push(i);
     sm[i]=ss(1.055,1.225,r);
     bk[i]=ss(.13,.24,p.distanceTo(BILL_ROOT))*(1-.66*ss(.14,.42,p.y))*(1-.84*ss(-.32,-.71,p.z))*ss(1.13,1.48,r);
     nn.fromBufferAttribute(skinGeo.attributes.normal,i);
@@ -521,22 +537,19 @@ const skin={};
     // moving feather tips where it meets the grey mantle.
     const neck=p.z-1.83*p.x*p.x+.094*(flecks-.5);
     c.lerp(FACE_K,.33*ss(.418,.507,neck)*ss(.47,.535,p.y)*ss(.636,.525,p.z));
+    // The moving feathers sample this skin colour at both ends.
+    const grey=cheekMask[i]*ss(.041,.111,c.r)*ss(CHEEK_EDGE+.02,CHEEK_EDGE-.015,W[i]);
+    c.lerp(neckGrey,grey);
     cols[i*3]=c.r; cols[i*3+1]=c.g; cols[i*3+2]=c.b;
   }
   // Store the coordinates before neck skinning so the fine grain turns
   // with the bird and stays attached when the shells inflate.
+  skinGeo.setAttribute('headWeight',new THREE.BufferAttribute(W,1));
+  skinGeo.setAttribute('cheekMask',new THREE.BufferAttribute(cheekMask,1));
   skinGeo.setAttribute('rest',skinSrc.geometry.attributes.position);
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
-  // The soft undercoat fills out below the moving contour feathers.
-  // Precompute the same displacement at the surface and at each hinge.
-  const loft=new Float32Array(P.count*3), idx=[];
-  for(let i=0;i<P.count;i++){
-    const delta=loftAt(p.fromBufferAttribute(P,i),W[i]);
-    delta.toArray(loft,i*3);
-    if(W[i]>1e-3||delta.lengthSq()>0) idx.push(i);
-  }
   Object.assign(skin,{idx,W,loft,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
 }
 function loftAt(p,weight){
@@ -641,9 +654,11 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
   return vec3(1.,.99,.97)*.21*pale*through*smoothstep(.02,.61,-n.y);
 }
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
-const SVS=`attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
-void main(){vRest=rest;vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+const SVS=`attribute float headWeight; attribute float cheekMask; varying vec2 vCheek;
+attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
+void main(){vCheek=vec2(headWeight,cheekMask);vRest=rest;vSm=sm;vec3 p=position+normal*uOff*uLayer*sm*bk;vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const SFS=LIGHT_GLSL+`
+varying vec2 vCheek;
 // Smooth intersection of the inner margin and the curved end of a vane.
 float featherEnd(float gap,float end,float radius){
   float d=max(radius-abs(gap-end),0.);
@@ -774,6 +789,15 @@ light+=vec3(.122,.118,.113)*chin*whiteChin;
 // Leave the dark border only at the bottom of the cheek.
 float underEar=throat*(1.-middle)*(1.-smoothstep(.216,.245,y+.044*streak));
 pigment=mix(pigment,ash,.82*underEar);
+// The cheek ends where the skin stops turning with the head. Scatter
+// the last few white barbs and keep a thin shadow under them.
+float region=vCheek.y*smoothstep(.041,.111,pigment.r);
+float hem=vCheek.x-${CHEEK_EDGE}+.029*streak+.019*fleck;
+float neckGrey=1.-smoothstep(-.012,.015,hem);
+float border=(1.-smoothstep(.001,.024,abs(hem+.013)))*smoothstep(.17,.45,pigment.r);
+vec3 sideNeck=vec3(.152,.151,.158)*(1.+.47*fleck);
+pigment=mix(pigment,sideNeck,neckGrey*region);
+pigment*=1.-.34*region*border*(1.-smoothstep(.315,.415,y));
 // Soft light from the breast reaches into the deep fold under the jaw.
 light+=vec3(.113,.109,.10)*throat*(1.-whiteChin);
 // A little bounce from the cream flanks on the underside of the wing.
@@ -1267,9 +1291,12 @@ class FeatherLayer{
     defs.forEach((d,i)=>{
       const s=new V3().crossVectors(d.t,d.n).normalize(), i3=i*3;
       this.R.set([d.root.x,d.root.y,d.root.z],i3); this.T.set([d.t.x,d.t.y,d.t.z],i3);
-      if(o.neck) loftAt(d.root,d.sw).toArray(this.loft,i3);
+      if(o.neck){
+        loftAt(d.root,d.sw).toArray(this.loft,i3);
+        this.SW[i]=turnWeight(d.root,d.sw);
+      }
       this.N.set([d.n.x,d.n.y,d.n.z],i3); this.S.set([s.x,s.y,s.z],i3);
-      this.W[i]=d.w; this.SW[i]=d.sw||0; this.L[i]=d.L; this.rest[i]=this.th[i]=d.rest; this.pg[i]=d.puff;
+      this.W[i]=d.w; this.L[i]=d.L; this.rest[i]=this.th[i]=d.rest; this.pg[i]=d.puff;
       this.K[i]=d.k; this.Cd[i]=2*Math.sqrt(d.k)*(d.zeta||0.3); this.ig[i]=d.inG; this.rv[i]=rnd();
       m.setColorAt(i,d.color); const c2=d.color2||d.color; col2[i*3]=c2.r; col2[i*3+1]=c2.g; col2[i*3+2]=c2.b;
     });
@@ -1536,7 +1563,7 @@ const bodyDefs=[], headDefs=[];
     }
     const eyeDistance=Math.min(...sockets.map(s=>s.radius(p)));
     if(eyeDistance<1.73) continue;
-    const head=headW(p)>=0.95;
+    const head=headW(p)>=CHEEK_EDGE;
     // Reserve the last draws for the finer head down. The tail beyond
     // the folded primaries has its own layer of long moving feathers.
     if(!head&&(k>=6000||p.z<-0.51)) continue;
