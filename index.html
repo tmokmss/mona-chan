@@ -1571,6 +1571,24 @@ const tailDefs=[];
   }
 }
 
+// Fit the forehead around the upper bill after planting, so the
+// feather distribution stays fixed. Recess the centre over the ridge
+// and let the short feathers on either side reach towards the nostrils.
+{
+  const p=new V3();
+  for(const i of skin.idx){
+    p.fromArray(skin.P0,i*3);
+    if(p.z<.85||p.y<.48||Math.abs(p.x)>.094) continue;
+    const x=Math.hypot(p.x,.005);
+    const crest=(.025-.21*x)*ss(.089,.043,x);
+    const fringe=.007*ss(.034,.066,x)*ss(.094,.071,x);
+    const seat=(crest-fringe)*ss(.85,.94,p.z)*ss(.48,.529,p.y)*ss(.635,.58,p.y);
+    p.y-=.55*seat;
+    p.z-=.8*seat;
+    p.toArray(skin.P0,i*3);
+  }
+}
+
 // Settle the painted plumage into a perching posture after planting.
 // The distance field and wing markings stay in their neutral frame.
 // Lift the tail root with the folded primaries, narrowing the belly
