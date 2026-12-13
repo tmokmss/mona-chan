@@ -497,8 +497,6 @@ const skin={};
     P.setXYZ(i,p.x,p.y,p.z);
     sm[i]=ss(1.055,1.225,r);
     bk[i]=ss(.13,.24,p.distanceTo(BILL_ROOT))*(1-.66*ss(.14,.42,p.y))*(1-.84*ss(-.32,-.71,p.z))*ss(1.13,1.48,r);
-    // Separate the painted down from the bare skin at the new upper edge.
-    bk[i]=Math.max(bk[i],.088*ss(.86,.93,p.z)*ss(.414,.46,p.y)*ss(.12,.08,dx));
     nn.fromBufferAttribute(skinGeo.attributes.normal,i);
     // Keep the baked head on the skin and moving feather cards.
     const base=texAt(U.getX(i),U.getY(i));
@@ -701,11 +699,6 @@ float rightBrow=smoothstep(.018,.10,-p0.x)*smoothstep(.83,.904,z)
   *smoothstep(.39,.445,y)*(1.-smoothstep(.512,.57,y));
 float plumes=smoothstep(.51,.681,fluff+.59*streak);
 pigment=mix(pigment,vec3(.72,.689,.63),.395*lore*tips+.298*rightBrow*plumes);
-// Extend the pale forehead barbs right up to the sloping bill edge.
-float roots=smoothstep(.873,.93,z)*smoothstep(.422,.478,y+.066*streak)
-  *(1.-smoothstep(.064,.112,x+.031*streak));
-float browWhite=smoothstep(-.044,.015,p0.x+.062*streak);
-pigment=mix(pigment,vec3(.824,.792,.742),roots*mix(.09+.75*plumes,.99,browWhite));
 // Let the cheek's pale down overlap the tapered lower corners of the mask.
 float cheekEdge=y+.064*streak-.15*(x-.15);
 float cheekTip=smoothstep(.794,.889,z)*smoothstep(.09,.147,x)
@@ -913,10 +906,10 @@ function section(table,u){
   return table[i].map((_,k)=>(a*table[i][k]+b*table[i+1][k]+c*table[i+2][k]+d*table[i+3][k])/6);
 }
 
-// The two edges from the crown of the bill to the gape share a plane
-// with the forehead. The drop and rake give a 93° apex from above.
-const billPeak=new V3(0,.5616,.9422), billDrop=1.251, browSlope=.164;
-const browZ=y=>billPeak.z+browSlope*(billPeak.y-y);
+// The forehead and the two faces of the upper bill share a straight
+// seam on each side. The drop and forward slope give a 93° point
+// in the oblique overhead view.
+const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* The upper jaw rounds over its cutting edge. Below the edge the lower
    jaw has a broad heel under the cheek and narrows into the shared tip. */
@@ -955,12 +948,6 @@ const browZ=y=>billPeak.z+browSlope*(billPeak.y-y);
   const coral=col('#d1464d'), rose=col('#dc7676'), horn=col('#ffdcce');
   const bevel=col('#ffbfa6'), crease=col('#9c5442');
   const scale=META.beak.height/.278;
-  // Use the same downturn for the end of the ridge and the gape.
-  const downturn=z=>.009*ss(.13,.224,z);
-  const [tipZ,,tipGape]=section(profile,1);
-  const tipY=tipGape-downturn(tipZ);
-  const ridgeSlope=(billPeak.y-BILL_ROOT.y-scale*tipY)/(BILL_ROOT.z+scale*tipZ-billPeak.z);
-  const crest=section(cross,0)[1];
   const mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,roughness:.406,specularIntensity:.491,clearcoat:.134,clearcoatRoughness:.31,
     emissive:0x903d42,emissiveIntensity:.12
@@ -987,7 +974,7 @@ uniform sampler2D hornGrain;
   float lip = smoothstep(.68,1.26,oval)*(1.-smoothstep(1.26,3.1,oval));
   diffuseColor.rgb *= 1.+.48*lip*vBillSurface.y;
   diffuseColor.rgb = mix(diffuseColor.rgb, recess, opening * .81);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor + .04*(1.-vBillSurface.w) + .17*fine*(grain-.5), .88, opening);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor + .17*fine*(grain-.5), .88, opening);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vBillSurface.z;')
       .replace('#include <opaque_fragment>',`
   // Soften reflections on the curved lower jaw. A little light
@@ -1013,7 +1000,7 @@ uniform sampler2D hornGrain;
     const x=(u<.5?1:-1)*w*width*(1-.43*inset);
     const mid=ss(.046,.125,z)*ss(.20,.14,z);
     // Rise gently at the gape and turn the cutting edge down at the tip.
-    const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-downturn(z);
+    const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-.009*ss(.13,.224,z);
     // Raise the centre of the heel towards the chin and draw the sides
     // back beneath the cheek feathers. Both blend out before the tip.
     const centre=Math.max(0,1-Math.hypot(x,.004)/.125);
@@ -1022,35 +1009,22 @@ uniform sampler2D hornGrain;
     // tip, where the upper ridge turns over the end of the lower plate.
     const keel=THREE.MathUtils.lerp(h,-Math.sqrt(Math.max(0,1-w*w)),
       ss(-.42,-.98,h)*ss(.048,.157,z)*.28);
-    const y=gape+(h>=0?h*(top-gape):keel*(gape-bottom))+bend+.0186*notch;
+    // A low ridge along the upper mandible, rounded into the
+    // forehead at the root and tapering away before the point.
+    const culmen=ss(.015,.102,z)*ss(.21,.162,z)*ss(.31,0,w);
+    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0186*notch;
     // Sweep the sides of the upper jaw back from the tapered plate.
     // Leave the central ridge and the full width of the heel in place.
     const zz=z-root*w*w*(.023+.026*jaw)
       -.001*jaw*ss(.046,.140,z)*ss(.222,.15,z)
       -.013*ss(.014,.057,z)*ss(.15,.056,z)*ss(-.07,.45,h)*w*w;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
-    if(h>.004){
-      // The culmen runs straight from the forehead to the shared tip.
-      // Retain the rolled lip and the tiny cap where the jaws meet.
-      const ridgeY=billPeak.y-ridgeSlope*(p.z-billPeak.z);
-      const gapY=BILL_ROOT.y+scale*(gape+bend);
-      const fall=(ridgeY-gapY)*(1-h/crest);
-      const upperY=ridgeY-fall;
-      const depth=p.z-browZ(upperY);
-      // At depth zero, fall = (1 - browSlope * ridgeSlope) * billDrop * |x|.
-      // Round the section progressively as it leaves that straight edge.
-      const baseX=fall/(billDrop*(1-browSlope*ridgeSlope));
-      const f=THREE.MathUtils.clamp(depth/.165,0,1);
-      const upperX=THREE.MathUtils.lerp((u<.5?1:-1)*baseX,p.x,f*(2-f));
-      const blend=ss(-.028,-.006,depth)*ss(.004,.071,h)*ss(.222,.213,z);
-      p.x=THREE.MathUtils.lerp(p.x,upperX,blend);
-      p.y=THREE.MathUtils.lerp(p.y,upperY,blend);
-    }
     // The translucent keratin lightens towards the tip and cutting edge.
     const ivory=ss(.06,.24,z), ridge=ss(.387,0,w)*(1-lower);
     const c=coral.clone().lerp(rose,lower);
     c.lerp(horn,ivory*(.747-.663*lower));
-    // The central ridge catches a narrow highlight along the horn.
+    // The central ridge catches a narrow highlight as the horn
+    // rises out of the forehead and rolls over the tip.
     c.lerp(horn,ridge*(.039+.062*ss(.016,.151,z)));
     // The pale cutting edge catches light along the seam. Its
     // underside fades into the pink of the lower plate.
@@ -1058,20 +1032,11 @@ uniform sampler2D hornGrain;
     const pearl=.435+.169*(vnoise(4*w,16*t)-.5)+.13*wear*mid;
     c.lerp(bevel,pearl*edge).lerp(crease,(.568-mid*(.194+.192*wear))*recess*ss(.204,.155,z));
     c.lerp(rose,.29*lower*ss(-.23,-.96,h));
-    // Blend the translucent horn into the pale feathers at the root.
-    const upper=ss(.004,.12,h);
-    const fromBrow=p.z-browZ(p.y);
-    const rim=ss(.043,0,fromBrow);
-    c.lerp(rose,.28*upper).lerp(horn,.38*upper*rim*ss(.69,1,h));
-    const blush=ss(.016,.16,fromBrow)*ss(.95,.06,w);
-    c.lerp(horn,.21*blush*upper);
-    c.multiplyScalar(1-.075*upper*rim*rim);
     // Light passes through both jaws where they thin to a shared point.
     c.lerp(horn,.43*ss(.161,.222,z));
     const bounce=lower*(.08+.27*ss(-.45,-.93,h)+.055*ivory);
-    // Measure each nostril from the feather line on its own side.
-    const nostrilY=h-.59, nostrilZ=fromBrow-.017;
-    billSurface.push((nostrilZ+.023*nostrilY)/.0062,nostrilY/.062,bounce,lower);
+    const nostrilY=h-.667;
+    billSurface.push((z-.027+.07*nostrilY)/.00532,nostrilY/.069,bounce,lower);
     const seat=ss(-.02,.024,sdf(p));
     const grain=.053*(vnoise(133*u+z*2,t*7)-.5)+.052*(vnoise(u*53,t*39)-.5);
     // The thinner horn near the top of the lower jaw lets more light through.
@@ -1085,6 +1050,18 @@ uniform sampler2D hornGrain;
     return [p.sub(NP),c];
   },mat,headG);
 
+  // Fit a narrow strip at the root after computing normals so the
+  // curved horn keeps its highlights. Stop short of both nostrils.
+  const P=billGeometry.attributes.position;
+  for(let i=0;i<P.count;i++){
+    const x=Math.abs(P.getX(i)), y=P.getY(i)+NP.y;
+    if(x>=.077||y<=.504) continue;
+    const edgeY=billPeak.y-billDrop*x;
+    const edgeZ=billPeak.z+browSlope*billDrop*x;
+    const d=P.getZ(i)+NP.z-edgeZ;
+    const fit=ss(.077,.074,x)*ss(.504,.512,y)*ss(-.028,-.008,d)*ss(.028,.007,d);
+    P.setY(i,P.getY(i)+fit*(edgeY-.16*d-y));
+  }
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
 }
 
@@ -1612,20 +1589,16 @@ const tailDefs=[];
   }
 }
 
-// Seat the short down on the same plane up to both gape corners.
-// Do this after planting so the feather roots elsewhere stay fixed.
+// Project the short forehead feathers onto the plane through both
+// edges. Work on the rest pose after planting to preserve all roots.
 {
-  const p=new V3();
+  const normal=new V3(0,browSlope,1).normalize(), p=new V3();
   for(const i of skin.idx){
-    p.fromArray(skin.P0,3*i);
-    if(p.y<.395||p.z<.82) continue;
-    const x=Math.abs(p.x), delta=billPeak.y-p.y;
-    const fit=ss(.82,.912,p.z)*ss(.395,.416,p.y)*ss(.64,.6,p.y)
-      *ss(-.047,-.009,delta-billDrop*x)*ss(.143,.12,x);
-    const plane=browZ(p.y);
-    const flatten=ss(.41,.438,p.y)*ss(.638,.587,p.y)*ss(.145,.10,x);
-    p.z+=Math.max(fit,p.z>plane?flatten:0)*(plane-p.z);
-    p.toArray(skin.P0,i*3);
+    p.fromArray(skin.P0,i*3);
+    if(p.z<=.85||p.y<=.48||Math.abs(p.x)>=.082) continue;
+    const fit=ss(.082,.074,Math.abs(p.x))*ss(.85,.913,p.z)*ss(.48,.516,p.y)*ss(.637,.58,p.y);
+    const distance=normal.dot(p)-normal.dot(billPeak);
+    p.addScaledVector(normal,-fit*distance).toArray(skin.P0,i*3);
   }
 }
 
