@@ -1155,8 +1155,8 @@ const contacts=[], toeHinges=[];
       const S=T.clone().cross(up).normalize(), N=new V3().crossVectors(S,T);
       for(let j=0;j<sides;j++){
         const a=j*Math.PI*2/sides, top=Math.cos(a);
-        const [w,h,c]=paint(t,top);
-        const q=p.clone().addScaledVector(S,Math.sin(a)*w).addScaledVector(N,top*h);
+        const [w,h,c,offset=0]=paint(t,top);
+        const q=p.clone().addScaledVector(S,Math.sin(a)*w).addScaledVector(N,top*h+offset);
         if(grounded) q.y=Math.max(q.y,woodY(q.z)+.0003);
         pos.push(q.x,q.y,q.z);
         colors.push(c.r,c.g,c.b);
@@ -1190,17 +1190,17 @@ const contacts=[], toeHinges=[];
     const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
       const u=t*17.5+.13*sg+.36*Math.sin(t*10);
       const fold=scale(u,n), lip=scale(u+.24,n);
-      // Taper the shank into the original pad without moving the toes.
-      const r=.023+.003*ss(.73,.88,t)+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
+      // Widen the slim shank only at the hock and the foot pad.
+      const r=.017+.002*ss(.73,.88,t)+.005*bump(t-.343,.101)+.012*bump(t-.931,.081);
       const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
       c.multiplyScalar(.48+.46*ss(.26,.66,t));
-      const w=(r-.00080*fold+.00040*lip)*ss(1,.945,t);
-      return [w,w*1.05,c];
+      const w=(r-.00060*fold+.00032*lip)*ss(1,.945,t);
+      return [w,w*1.10,c];
     });
     bird.add(tarsus);
     const padMat=new THREE.MeshStandardMaterial({color:coral.clone().lerp(light,.2),roughness:.81});
     const pad=new THREE.Mesh(new THREE.SphereGeometry(1,28,18),padMat);
-    pad.scale.set(.042,.030,.043);
+    pad.scale.set(.034,.030,.043);
     pad.position.copy(F);
     pad.position.z+=.007;
     bird.add(pad);
@@ -1217,6 +1217,8 @@ const contacts=[], toeHinges=[];
     ]){
       const len=Math.hypot(dx,dz), end=1+claw/len;
       const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.082),0);
+      // Use the original pad depth for the path over the rail. Scale
+      // the toe section separately so the grip stays fixed.
       const radius=u=>r*(1.09-.35*u+.15*knuckles(u));
       // The pads rest on the rail between flexed joints. Beyond the
       // last pad the claw turns steeply back into contact with the wood.
@@ -1235,7 +1237,7 @@ const contacts=[], toeHinges=[];
       for(let i=0;i<=24;i++){
         const u=i/24*end, root=point(i/24);
         const nailEnd=ss(1,end,u);
-        const blur=THREE.MathUtils.lerp(.035,.014,nailEnd);
+        const blur=THREE.MathUtils.lerp(.027,.014,nailEnd);
         const weight=THREE.MathUtils.lerp(.74,.72,nailEnd);
         contacts.push({x:root.x,z:root.z-PC.z,spread:blur*blur,weight});
       }
@@ -1246,7 +1248,11 @@ const contacts=[], toeHinges=[];
         const w=(1-v)*radius(u)*(1-.068*fold)+v*r*.55*taper**.72;
         const c=coral.clone().lerp(light,.355+.22*n).lerp(sole,.34*fold+.36*ss(0,-.76,n));
         c.lerp(nail,v*(.51+.49*ss(1,end,u))).multiplyScalar(.63+.31*ss(0,.74,u)-.35*ss(1,end,u));
-        return [w,w*.98,c];
+        // Reduce each section about its sole so the pads and claws
+        // meet the same points on the curved rail.
+        const width=w*THREE.MathUtils.lerp(.69,.88,v);
+        const height=w*.98*THREE.MathUtils.lerp(.80,.88,v);
+        return [width,height,c,height-w*.98];
       },true);
       const hinge=new THREE.Group();
       hinge.position.copy(F);
