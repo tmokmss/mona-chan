@@ -906,6 +906,11 @@ function section(table,u){
   return table[i].map((_,k)=>(a*table[i][k]+b*table[i+1][k]+c*table[i+2][k]+d*table[i+3][k])/6);
 }
 
+// The forehead and the two faces of the upper bill share a straight
+// seam on each side. The drop and forward slope give a 93° point
+// in the oblique overhead view.
+const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
+
 /* The upper jaw rounds over its cutting edge. Below the edge the lower
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
@@ -1044,6 +1049,19 @@ uniform sampler2D hornGrain;
     c.multiplyScalar(.60+.40*seat+grain-warmth);
     return [p.sub(NP),c];
   },mat,headG);
+
+  // Fit a narrow strip at the root after computing normals so the
+  // curved horn keeps its highlights. Stop short of both nostrils.
+  const P=billGeometry.attributes.position;
+  for(let i=0;i<P.count;i++){
+    const x=Math.abs(P.getX(i)), y=P.getY(i)+NP.y;
+    if(x>=.077||y<=.504) continue;
+    const edgeY=billPeak.y-billDrop*x;
+    const edgeZ=billPeak.z+browSlope*billDrop*x;
+    const d=P.getZ(i)+NP.z-edgeZ;
+    const fit=ss(.077,.074,x)*ss(.504,.512,y)*ss(-.028,-.008,d)*ss(.028,.007,d);
+    P.setY(i,P.getY(i)+fit*(edgeY-.16*d-y));
+  }
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
 }
 
@@ -1571,21 +1589,16 @@ const tailDefs=[];
   }
 }
 
-// Fit the forehead around the upper bill after planting, so the
-// feather distribution stays fixed. Recess the centre over the ridge
-// and let the short feathers on either side reach towards the nostrils.
+// Project the short forehead feathers onto the plane through both
+// edges. Work on the rest pose after planting to preserve all roots.
 {
-  const p=new V3();
+  const normal=new V3(0,browSlope,1).normalize(), p=new V3();
   for(const i of skin.idx){
     p.fromArray(skin.P0,i*3);
-    if(p.z<.85||p.y<.48||Math.abs(p.x)>.094) continue;
-    const x=Math.hypot(p.x,.006);
-    const falloff=ss(.094,.067,x)*ss(.85,.94,p.z)*ss(.48,.529,p.y)*ss(.635,.58,p.y);
-    // A single slope from the rounded peak avoids a step in profile.
-    const seat=(.021-.262*x)*falloff;
-    p.y-=.55*seat;
-    p.z-=.8*seat;
-    p.toArray(skin.P0,i*3);
+    if(p.z<=.85||p.y<=.48||Math.abs(p.x)>=.082) continue;
+    const fit=ss(.082,.074,Math.abs(p.x))*ss(.85,.913,p.z)*ss(.48,.516,p.y)*ss(.637,.58,p.y);
+    const distance=normal.dot(p)-normal.dot(billPeak);
+    p.addScaledVector(normal,-fit*distance).toArray(skin.P0,i*3);
   }
 }
 
