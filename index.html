@@ -1034,15 +1034,15 @@ uniform sampler2D hornGrain;
   float dz = vBrow.z-browRise*x;
   if(x<.078 && vBrow.y>-.058 && dz<.030){
     float feather = (1.-smoothstep(.064,.078,x))*smoothstep(-.058,-.045,vBrow.y);
-    vec2 flow = vec2(vBrow.x*(1.+3.2*vBrow.z),vBrow.z);
+    vec2 flow = vec2(vBrow.x*(1.+3.4*vBrow.z),vBrow.z);
     float tuft = texture2D(browGrain,flow*1.15).r-.5;
-    float barb = texture2D(browGrain,flow*3.26).r-.5;
-    float tip = .002+.0048*(1.-smoothstep(0.,.008,x))
-      +.016*max(0.,barb)+.009*tuft;
+    float barb = texture2D(browGrain,flow*2.8).r-.5;
+    float tip = .0011+.0028*(1.-smoothstep(0.,.007,x))
+      +.012*max(0.,barb)+.009*tuft;
     float gap = dz-feather*max(0.,tip);
     if(gap<0.) discard;
     // The feather shadow softens over a wider band than the fine tips.
-    outgoingLight *= 1.-.50*feather*(1.-smoothstep(-.003,.014,gap+.20*tip));
+    outgoingLight *= 1.-.48*feather*(1.-smoothstep(-.002,.013,gap+.22*tip));
   }
   #include <opaque_fragment>`);
   };
