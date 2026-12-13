@@ -65,6 +65,7 @@ button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#f
       <button id="bFuku">ふくら雀</button>
       <button id="bShake">ぶるぶる</button>
       <button id="bHop">ぴょん (向き変え)</button>
+      <button id="bSleep" aria-pressed="false">寝る</button>
       <button id="bPet" aria-pressed="false">なでるモード</button>
       <label class="chk"><input type="checkbox" id="idle" checked> 首かしげ</label>
     </div>
@@ -558,10 +559,10 @@ function loftAt(p,weight){
 }
 /* the neck bends: vertices follow the head rotation by their head weight */
 const _q=new V3(), _r=new V3();
-function skinNeck(amount){
+function skinNeck(amount,tuck=0){
   const q=headG.quaternion, P=skinGeo.attributes.position.array, N=skinGeo.attributes.normal.array, {idx,W,P0,N0,loft}=skin;
   // Settle the head between the shoulders as the breast fills out.
-  headG.position.set(NP.x,NP.y-.037-.054*amount,NP.z-.012-.036*amount);
+  headG.position.set(NP.x,NP.y-.037-.054*amount-.032*tuck,NP.z-.012-.036*amount-.066*tuck);
   for(const i of idx){
     const i3=i*3, w=W[i];
     P[i3]=P0[i3]+loft[i3]*amount;
@@ -1532,6 +1533,57 @@ const ringMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.804})
 const lids=[], upperLids=[];
 const upperLidMat=lidMat.clone();
 upperLidMat.color.set(0xc9b4b8);
+// Both lids roll over the globe as in a blink. Near sleep they meet
+// on a shallow arc and the surrounding down covers the bright rim.
+// Measure x from the socket centre toward the temple on both eyes.
+const drowsy={value:0}, lidRise=.051;
+const lidCurve=`
+  float lidCurve(float x){
+    return .13*(1.-min(1.,x*x/.0026))+.43*x/${EYE_RADIUS};
+  }`;
+for(const mat of [lidMat,upperLidMat,ringMat]){
+  mat.onBeforeCompile=shader=>{
+    shader.uniforms.drowsy=drowsy;
+    shader.uniforms.grain=shellU.uGrain;
+    shader.uniforms.lidSide={value:mat===ringMat?0:mat===lidMat?-1:1};
+    shader.vertexShader=`uniform float drowsy, lidSide;
+attribute vec2 socketCoord;
+varying vec2 vLid;
+${lidCurve}
+`+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+  vLid=socketCoord;
+  if(drowsy>0. && lidSide!=0.){
+    float bend=lidCurve(vLid.x), a=bend*drowsy;
+    vLid.y=lidSide*position.z-${EYE_RADIUS}*bend;
+    // A little clearance keeps the cornea behind the curved lids.
+    transformed.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*position.yz*(1.+.010*drowsy);
+  }`);
+    shader.fragmentShader=`uniform float drowsy;
+uniform sampler2D grain;
+varying vec2 vLid;
+${lidCurve}
+`+shader.fragmentShader.replace('#include <opaque_fragment>',`
+  if(drowsy>0.){
+    vec2 p=vLid;
+    p.y+=${EYE_RADIUS}*lidCurve(p.x);
+    vec2 uv=vec2(p.x+.54*p.y,p.y-.26*p.x);
+    float tip=texture2D(grain,uv*4.).r-.5;
+    float lint=texture2D(grain,uv.yx*3.).r-.5;
+    float corner=smoothstep(.037,.056,abs(p.x));
+    float rim=p.y+.020*tip+.008*lint;
+    float brow=smoothstep(.005,.044,rim+.028*corner-.19*p.x);
+    float cover=smoothstep(.020,.053,length(vec2(p.x,.86*p.y)));
+    float cheek=smoothstep(.005,.037,-rim+.012*corner);
+    vec3 down=mix(vec3(.785,.73,.676),vec3(.013,.012,.016),brow);
+    float seam=1.-smoothstep(.0015,.0107,abs(p.y)+.002*lint+.009*corner);
+    vec3 skin=mix(vec3(.62,.504,.445),vec3(.39,.32,.287),smoothstep(-.005,.005,p.y));
+    vec3 value=mix(skin*(.83+.29*lint),down,max(cheek,brow))*(1.+.82*tip);
+    value=mix(value,vec3(.009,.006,.009),seam);
+    outgoingLight=mix(outgoingLight,value,drowsy*(1.-.12*cover*(1.-brow)));
+  }
+  #include <opaque_fragment>`);
+  };
+}
 sockets.forEach(socket=>{
   const {normal,across,up}=socket;
   const pivot=new THREE.Group();
@@ -1543,12 +1595,15 @@ sockets.forEach(socket=>{
   const globe=new THREE.Mesh(eyeGeo,eyeMat);
   pivot.add(globe);
   const lidGeo=new THREE.SphereGeometry(R+.0009,40,20,0,2*Math.PI,0,Math.PI/2).rotateX(Math.PI/2);
-  const lidColors=[], rimShadow=col('#3a2226'), lidSkin=col('#99666a');
+  const side=Math.sign(normal.x), lidCoords=[], lidColors=[], rimShadow=col('#3a2226'), lidSkin=col('#99666a');
   for(let i=0;i<lidGeo.attributes.position.count;i++){
     const z=lidGeo.attributes.position.getZ(i);
+    const x=lidGeo.attributes.position.getX(i);
+    lidCoords.push(x*side,0);
     const c=rimShadow.clone().lerp(lidSkin,ss(.001,.014,z));
     lidColors.push(c.r,c.g,c.b);
   }
+  lidGeo.setAttribute('socketCoord',new THREE.Float32BufferAttribute(lidCoords,2));
   lidGeo.setAttribute('color',new THREE.Float32BufferAttribute(lidColors,3));
   const lid=new THREE.Mesh(lidGeo,lidMat);
   lid.rotation.x=Math.PI;
@@ -1572,7 +1627,8 @@ sockets.forEach(socket=>{
     [1.199,-.0014,.38,.76],[1.257,-.0092,0,1],
     [1.46,-.016,0,1],[1.56,-.024,0,1],[1.56,-.024,0,1]
   ];
-  loft(48,360,(t,u)=>{
+  const margin=[];
+  const ring=loft(48,360,(t,u)=>{
     const [r,h,blush,feather]=section(rim,t);
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
     // Space the beads by arc length around the oval. Let the width
@@ -1613,11 +1669,13 @@ sockets.forEach(socket=>{
     // Keep the rim above both rotating lids even at the widest section.
     const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
     const surface=Math.max(edge+h-.0015*ss(.902,.846,r),lid-.009*ss(.953,.84,r));
+    margin.push(x*side,y-lidRise*EYE_RADIUS);
     // Roll the lid out over the globe at the temple.
     const roll=ss(.858,1.126,r)*ss(1.385,1.175,r);
     const curl=(.0016+.0035*temple)*cos*cos*roll;
     return [p.addScaledVector(normal,surface+curl+height*bead*bead).sub(NP),c];
   },ringMat,headG);
+  ring.setAttribute('socketCoord',new THREE.Float32BufferAttribute(margin,2));
 });
 
 /* ---------- plant the feathers ----------
@@ -1792,12 +1850,13 @@ const showWind=()=>{ const w=+windEl.value; $('windV').textContent=w===0?'無風
 const showDir=()=>$('wdirV').textContent=dirNames[Math.round(wdirEl.value/45)%8];
 puffEl.addEventListener('input',showPuff); windEl.addEventListener('input',showWind); wdirEl.addEventListener('input',showDir);
 $('bFuku').addEventListener('click',()=>{ puffEl.value=puffEl.value<0.8?1:0.15; showPuff(); });
-$('bShake').addEventListener('click',()=>{ if(shake.t<0) shake.t=0; });
-$('bHop').addEventListener('click',()=>{ if(hop.t<0){ hop.t=0; hop.from=bird.rotation.y; } });
+$('bSleep').addEventListener('click',()=>setSleep(!sleep?.on));
+$('bShake').addEventListener('click',()=>{ setSleep(false); if(shake.t<0) shake.t=0; });
+$('bHop').addEventListener('click',()=>{ setSleep(false); if(hop.t<0){ hop.t=0; hop.from=bird.rotation.y; } });
 $('bPet').addEventListener('click',e=>{
   petMode=!petMode; e.currentTarget.setAttribute('aria-pressed',petMode); controls.enabled=!petMode;
   stage.classList.toggle('pet',petMode);
-  $('hint').textContent=petMode?'ドラッグでなでる · 頭から尾へ = 整う、逆 = 乱れる':'ドラッグで回転 · ホイールやピンチでズーム';
+  showHint();
   if(!petMode) cursor.visible=false;
 });
 
@@ -1813,13 +1872,18 @@ const hitAt=ev=>{
   return ray.intersectObjects([skinMesh],false)[0]||null;
 };
 const cv=renderer.domElement;
-cv.addEventListener('pointerdown',ev=>{ if(!petMode) return; petting=true; prevHit=null; cv.setPointerCapture(ev.pointerId); });
+cv.addEventListener('pointerdown',ev=>{
+  if(!petMode) return;
+  if(sleep?.on && hitAt(ev)) setSleep(false);
+  petting=true; prevHit=null; cv.setPointerCapture(ev.pointerId);
+});
 cv.addEventListener('pointerup',ev=>{ petting=false; prevHit=null; if(cv.hasPointerCapture(ev.pointerId)) cv.releasePointerCapture(ev.pointerId); });
 cv.addEventListener('pointerleave',()=>{ if(!petting) cursor.visible=false; });
 cv.addEventListener('pointermove',ev=>{
   if(!petMode) return;
   const h=hitAt(ev);
   if(!h){ cursor.visible=false; prevHit=null; return; }
+  if(petting && sleep?.on) setSleep(false);
   const n=h.face.normal.clone().transformDirection(h.object.matrixWorld);
   cursor.visible=true; cursor.position.copy(h.point).addScaledVector(n,0.06);
   cursor.quaternion.setFromUnitVectors(new V3(0,0,1),n);
@@ -1834,23 +1898,80 @@ cv.addEventListener('pointermove',ev=>{
 
 /* ---------- animation ---------- */
 const clock=new THREE.Clock(), Y=new V3(0,1,0);
-const blink={t:-1,next:2,twice:false};
-function updateBlink(dt){
-  if(blink.t<0&&env.time>blink.next){ blink.t=0; blink.twice=rnd()<0.25; }
-  let c=0;
-  if(blink.t>=0){
-    blink.t+=dt; const d=0.16, k=blink.t/d;
-    c=k<0.4?k/0.4:k<1?1-(k-0.4)/0.6:0;
-    if(k>=1){ if(blink.twice){ blink.twice=false; blink.t=0; } else { blink.t=-1; blink.next=env.time+1.5+rnd()*4.5; } }
+const blink={t:-1,next:2,twice:false,closed:0};
+// Keep sleep separate from the user's puff and idle preferences. Each
+// transition starts at the current pose, even if interrupted mid-blink.
+let sleep=null;
+function showHint(){
+  $('hint').textContent=sleep?.on
+    ? (petMode?'おやすみ中 · なでると起きます':'おやすみ中 · もう一度「寝る」で起きます')
+    : (petMode?'ドラッグでなでる · 頭から尾へ = 整う、逆 = 乱れる':'ドラッグで回転 · ホイールやピンチでズーム');
+}
+function setSleep(on){
+  if(on === (sleep?.on ?? false)) return;
+  const start={blinkMix:sleep?.blinkMix??0,closed:blink.closed,fluff:sleep?.fluff??0,tuck:sleep?.tuck??0,
+    yaw:head.y,pitch:head.p,roll:head.r};
+  sleep={on,t:0,start,blinkMix:start.blinkMix,fluff:start.fluff,tuck:start.tuck};
+  blink.t=-1;
+  $('bSleep').setAttribute('aria-pressed',on);
+  showHint();
+}
+function updateSleep(dt){
+  const {start,on}=sleep;
+  sleep.t+=dt;
+  const t=sleep.t, lerp=THREE.MathUtils.lerp;
+  sleep.blinkMix=lerp(start.blinkMix,1,ss(0,.32,t));
+  if(on){
+    // Two long blinks with progressively smaller openings. Most of
+    // each rotating hemisphere is hidden until the last quarter turn.
+    const close=lerp(start.closed,.72,ss(0,.35,t));
+    blink.closed=lerp(close,1,ss(.35,.82,t))
+      -.21*(ss(.94,1.36,t)-ss(1.58,2.10,t))
+      -.13*(ss(2.27,2.66,t)-ss(2.8,3.44,t));
+    sleep.fluff=lerp(start.fluff,1,ss(.1,2.65,t));
+    sleep.tuck=lerp(start.tuck,1,ss(.56,3.8,t));
+  } else {
+    blink.closed=start.closed*(1-ss(0,.39,t));
+    sleep.fluff=start.fluff*(1-ss(.05,.72,t));
+    sleep.tuck=start.tuck*(1-ss(.06,.69,t));
   }
+  // Release the previous glance, then settle into the shoulders.
+  // Subtract the starting tuck so rapid toggles never add two poses.
+  const hold=1-(on?ss(0,1.48,t):ss(.04,.74,t));
+  const lean=sleep.tuck-start.tuck*hold;
+  head.ty=start.yaw*hold-.21*lean;
+  head.tr=start.roll*hold+.053*lean;
+  head.tp=start.pitch*hold+.144*lean;
+  if(!on && t>=.74){
+    head.next=env.time+.65;
+    blink.next=env.time+1.8;
+    sleep=null;
+  }
+}
+function updateBlink(dt){
+  if(!sleep){
+    if(blink.t<0&&env.time>blink.next){ blink.t=0; blink.twice=rnd()<0.25; }
+    blink.closed=0;
+    if(blink.t>=0){
+      blink.t+=dt; const d=0.16, k=blink.t/d;
+      blink.closed=k<0.4?k/0.4:k<1?1-(k-0.4)/0.6:0;
+      if(k>=1){ if(blink.twice){ blink.twice=false; blink.t=0; } else { blink.t=-1; blink.next=env.time+1.5+rnd()*4.5; } }
+    }
+  }
+  const c=blink.closed;
+  const mix=sleep?.blinkMix??0;
+  drowsy.value=mix*ss(.75,.99,c);
+  const lower=THREE.MathUtils.lerp(1.84,Math.PI/2+.014+lidRise,mix);
+  const upper=THREE.MathUtils.lerp(1.33,Math.PI/2+.014-lidRise,mix);
   for(let i=0;i<lids.length;i++){
-    lids[i].rotation.x=Math.PI-1.84*c;
-    upperLids[i].rotation.x=-Math.PI+1.33*c;
+    lids[i].rotation.x=Math.PI-lower*c;
+    upperLids[i].rotation.x=-Math.PI+upper*c;
   }
 }
 function updateHead(dt){
   const t=env.time;
-  if(idleEl.checked){
+  if(sleep) updateSleep(dt);
+  else if(idleEl.checked){
     if(t>head.next){
       head.ty=(rnd()*2-1)*.68;
       head.tr=(rnd()*2-1)*(rnd()<.45?.38:.12);
@@ -1863,9 +1984,21 @@ function updateHead(dt){
 }
 function frame(){
   const dt=Math.min(clock.getDelta(),1/30)||1/60; env.time+=dt; const t=env.time;
-  let pt=+puffEl.value; if(shake.t>=0&&shake.t<0.9) pt=1;
+  updateHead(dt); updateBlink(dt);
+  const tuck=sleep?.tuck??0, fluff=sleep?.fluff??0;
+  // Leave the slider at the awake setting. The sleeping bird can
+  // fluff up independently, even if the user adjusts it mid-nap.
+  let pt=+puffEl.value;
+  if(fluff>0) pt=THREE.MathUtils.lerp(pt,Math.max(pt,.92),fluff);
+  if(shake.t>=0&&shake.t<0.9) pt=1;
   puffCur+=(pt-puffCur)*(1-Math.exp(-dt/(shake.t>=0?0.12:0.3)));
-  env.puff=puffCur+0.025*Math.sin(t*2*Math.PI*1.5);           // breathing
+  // Breathe from the hips, leaving the feet planted. A small shift of
+  // balance comes and goes over several breaths.
+  const breath=Math.sin(t*2*Math.PI/1.8);
+  env.puff=puffCur+THREE.MathUtils.lerp(.025*Math.sin(t*2*Math.PI*1.5),.05*breath,fluff);
+  pose.scale.y=1.018+.011*tuck*breath;
+  pose.rotation.x=PITCH-.009*tuck*breath;
+  pose.rotation.z=.023*tuck*Math.sin(t*2.1)*ss(.15,.95,Math.sin(t*.78));
   let extraRoll=0;
   if(shake.t>=0){
     shake.t+=dt; const st=shake.t-0.28;
@@ -1886,10 +2019,9 @@ function frame(){
     shadePerch();
     if(s>=1){ hop.t=-1; bird.position.y=0; }
   }
-  updateHead(dt); updateBlink(dt);
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
-  skinNeck(env.loft);
+  skinNeck(env.loft,tuck);
   scene.updateMatrixWorld();
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
