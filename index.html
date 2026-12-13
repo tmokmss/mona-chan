@@ -1112,7 +1112,8 @@ const contacts=[], toeHinges=[];
     const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
       const u=t*17.5+.13*sg+.36*Math.sin(t*10);
       const fold=scale(u,n), lip=scale(u+.24,n);
-      const r=.026+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
+      // Taper the shank into the original pad without moving the toes.
+      const r=.023+.003*ss(.73,.88,t)+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
       const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
       c.multiplyScalar(.48+.46*ss(.26,.66,t));
       const w=(r-.00080*fold+.00040*lip)*ss(1,.945,t);
