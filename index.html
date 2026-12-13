@@ -906,6 +906,11 @@ function section(table,u){
   return table[i].map((_,k)=>(a*table[i][k]+b*table[i+1][k]+c*table[i+2][k]+d*table[i+3][k])/6);
 }
 
+// The forehead and the two faces of the upper bill share a straight
+// seam on each side. The drop and forward slope give a 93° point
+// in the oblique overhead view.
+const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
+
 /* The upper jaw rounds over its cutting edge. Below the edge the lower
    jaw has a broad heel under the cheek and narrows into the shared tip. */
 {
@@ -1044,6 +1049,19 @@ uniform sampler2D hornGrain;
     c.multiplyScalar(.60+.40*seat+grain-warmth);
     return [p.sub(NP),c];
   },mat,headG);
+
+  // Fit a narrow strip at the root after computing normals so the
+  // curved horn keeps its highlights. Stop short of both nostrils.
+  const P=billGeometry.attributes.position;
+  for(let i=0;i<P.count;i++){
+    const x=Math.abs(P.getX(i)), y=P.getY(i)+NP.y;
+    if(x>=.077||y<=.504) continue;
+    const edgeY=billPeak.y-billDrop*x;
+    const edgeZ=billPeak.z+browSlope*billDrop*x;
+    const d=P.getZ(i)+NP.z-edgeZ;
+    const fit=ss(.077,.074,x)*ss(.504,.512,y)*ss(-.028,-.008,d)*ss(.028,.007,d);
+    P.setY(i,P.getY(i)+fit*(edgeY-.16*d-y));
+  }
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
 }
 
@@ -1112,7 +1130,8 @@ const contacts=[], toeHinges=[];
     const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
       const u=t*17.5+.13*sg+.36*Math.sin(t*10);
       const fold=scale(u,n), lip=scale(u+.24,n);
-      const r=.026+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
+      // Taper the shank into the original pad without moving the toes.
+      const r=.023+.003*ss(.73,.88,t)+.007*bump(t-.343,.101)+.010*bump(t-.931,.081);
       const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
       c.multiplyScalar(.48+.46*ss(.26,.66,t));
       const w=(r-.00080*fold+.00040*lip)*ss(1,.945,t);
@@ -1567,6 +1586,19 @@ const tailDefs=[];
     const t=dir.clone().applyAxisAngle(up,-g*.078).normalize(), n=up.clone().addScaledVector(t,-up.dot(t)).normalize();
     const c=new THREE.Color('#302f33').multiplyScalar(.87+.26*rnd()), c2=new THREE.Color('#2b2a2d');
     tailDefs.push({root,t,n,L:.475-.058*g*g-.038*Math.exp(-((g/.32)**2)),w:.072,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
+  }
+}
+
+// Project the short forehead feathers onto the plane through both
+// edges. Work on the rest pose after planting to preserve all roots.
+{
+  const normal=new V3(0,browSlope,1).normalize(), p=new V3();
+  for(const i of skin.idx){
+    p.fromArray(skin.P0,i*3);
+    if(p.z<=.85||p.y<=.48||Math.abs(p.x)>=.082) continue;
+    const fit=ss(.082,.074,Math.abs(p.x))*ss(.85,.913,p.z)*ss(.48,.516,p.y)*ss(.637,.58,p.y);
+    const distance=normal.dot(p)-normal.dot(billPeak);
+    p.addScaledVector(normal,-fit*distance).toArray(skin.P0,i*3);
   }
 }
 
