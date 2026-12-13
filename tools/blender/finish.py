@@ -82,7 +82,7 @@ def project(pts, nrm, views):
     return acc / denom[:, None], details / denom
 
 class FacePaint:
-    """Project the three close-ups onto the uninflated head, before shell lighting.
+    """Project the face close-ups onto the uninflated head, before shell lighting.
 
     The drawings differ in scale and crown height. Register at the eye
     centres and fit crown and throat separately (pixels per body unit).
@@ -94,7 +94,7 @@ class FacePaint:
 
     def __init__(self):
         self.sources = {}
-        for name in ("front", "left", "right"):
+        for name in ("front", "left", "right", "top"):
             rgb = np.asarray(Image.open(score.HERE / "target" / f"face-{name}.png").convert("RGB"), float)
             # Only borrow plumage. Fill the interiors of the pink eye
             # rings too, including the dark pupils and catchlights.
@@ -104,7 +104,13 @@ class FacePaint:
             # Do not stretch the white background into the nape where
             # the profile turns away. Ease to black above the cheek.
             row = np.arange(len(rgb))[:, None]
-            eye_y = 284 if name == "front" else self.PROFILES[name][1]
+            # The overhead view contains only the dark cap at its edges.
+            if name == "top":
+                eye_y = len(rgb)
+            elif name == "front":
+                eye_y = 284
+            else:
+                eye_y = self.PROFILES[name][1]
             undercoat = 30 + 92*smooth(eye_y+25, eye_y+96, row)
             inside = smooth(4, 20, ndi.distance_transform_edt(mask))
             value = undercoat + (rgb.mean(axis=2)-undercoat)*inside
@@ -157,6 +163,20 @@ class FacePaint:
         frontal = (1-smooth(width, width+.060, abs(x))) * smooth(.73, .867, z)
         profile = profile + (29-profile)*(1-smooth(.054, .135, abs(x)))*brow
         value = profile + (front-profile)*frontal
+
+        # Look down onto the crown. The bill seam reaches farther back
+        # in the drawing, especially at the central point. Ease that
+        # correction away towards the nape and either side of the bill.
+        u = 512 - 1610*x
+        v = 512 - 1620*(z-.855)
+        v += 48*smooth(.085, 0, abs(x))*smooth(.805, .923, z)
+        # Hand off to the side views above the temples. The white
+        # streaks seen from overhead stop short of the right eye.
+        cap = smooth(.546, .582, y)*smooth(.61, .72, z)
+        cap *= smooth(.175, .106, abs(x))
+        if cap.any():
+            use = cap > 0
+            value[use] += cap[use]*(self.sample("top", u[use], v[use])-value[use])
 
         # Neutralise the light in the drawings and put the markings in
         # the same cool black, grey and warm ivory as the rest of the coat.
