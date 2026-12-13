@@ -1579,10 +1579,10 @@ const tailDefs=[];
   for(const i of skin.idx){
     p.fromArray(skin.P0,i*3);
     if(p.z<.85||p.y<.48||Math.abs(p.x)>.094) continue;
-    const x=Math.hypot(p.x,.005);
-    const crest=(.025-.21*x)*ss(.089,.043,x);
-    const fringe=.007*ss(.034,.066,x)*ss(.094,.071,x);
-    const seat=(crest-fringe)*ss(.85,.94,p.z)*ss(.48,.529,p.y)*ss(.635,.58,p.y);
+    const x=Math.hypot(p.x,.006);
+    const falloff=ss(.094,.067,x)*ss(.85,.94,p.z)*ss(.48,.529,p.y)*ss(.635,.58,p.y);
+    // A single slope from the rounded peak avoids a step in profile.
+    const seat=(.021-.262*x)*falloff;
     p.y-=.55*seat;
     p.z-=.8*seat;
     p.toArray(skin.P0,i*3);
