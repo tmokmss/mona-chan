@@ -69,7 +69,8 @@ function faceNormal(P,a,b,c){
 // on the dynamic neck. A rigid half-turn is not a triangle inversion.
 function inverted(mesh,bind){
   const p=mesh.attributes.position.array,n=mesh.attributes.normal.array;
-  const I=mesh.index.array,q=headG.quaternion;
+  // Include the replacement flank, which shares the body vertex buffer.
+  const I=bind&&env.reaching?bind.cut.array:mesh.index.array,q=headG.quaternion;
   let count=0;
   for(let i=0;i<I.length;i+=3){
     const a=3*I[i],b=3*I[i+1],c=3*I[i+2];
@@ -193,8 +194,20 @@ function sample(){
   const distance=site?Math.min(site.sample(tip(upperJaw)),site.sample(tip(lowerJaw))):null;
   const bodyFlips=inverted(skinGeo,neck.bind);
   const neckFlips=env.reaching?inverted(neck.geo):0;
+  let wingFlips=0;
+  if(env.reaching){
+    const seen=new Set();
+    for(const root of body.children){
+      if(!root.isGroup || root===headG || root===neck.group || !root.position.x) continue;
+      root.traverseVisible(o=>{
+        if(!o.isMesh || seen.has(o.geometry) || !o.geometry.index) return;
+        seen.add(o.geometry);
+        wingFlips+=inverted(o.geometry);
+      });
+    }
+  }
   trace.push({frame:tick,site:site?.name??null,side:site?Math.sign(preen.contact.hit.x):0,
-    distance,bodyFlips,neckFlips,overlap:env.reaching?overlap(neck.bind):0,
+    distance,bodyFlips,neckFlips,wingFlips,overlap:env.reaching?overlap(neck.bind):0,
     jaw:env.jaw,rotation:headG.quaternion.toArray()});
 }
 function advance(n){
@@ -389,7 +402,7 @@ def diagnose(trace):
         return round(float(np.median(a)), 4) if len(a) else None
 
     distances = [f['distance'] for f in trace if f['distance'] is not None]
-    flips = [f['bodyFlips'] + f['neckFlips'] for f in trace]
+    flips = [f['bodyFlips'] + f['neckFlips'] + f['wingFlips'] for f in trace]
     timing = dict(targets=dict(run_s=.375, check_s=.25, turn_deg_s=[750, 850],
                                nibble_hz=6.7, longest_site='under-wing'),
                   runs=len(runs), run_s=median(runs), check_s=median(checks),
