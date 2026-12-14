@@ -214,6 +214,84 @@ function inspectWings(name){
 }
 window.inspectWings=inspectWings;
 
+// Render head / occluder IDs through the real skinned meshes, feather
+// cutouts and translucent down. The moving collar and wings occlude the
+// head. Count only the skull side of the seam, its plumage and facial parts.
+function headMeter(){
+  const w=201,h=171,views={
+    front:[0,4,2.08,0,.01,.38],quarter:[42,6,2.16,.05,.015,.345],
+    side:[-90,5,2.3,0,.025,.11],back:[-164,16,2.46,0,-.074,.203]
+  };
+  const cameras=Object.values(views).map(([az,el,size,x,y,z])=>{
+    const a=az*Math.PI/180,b=el*Math.PI/180,origin=new V3(x,y,z);
+    const c=new THREE.PerspectiveCamera(2*Math.atan(size/13)*180/Math.PI,w/h,.016,100);
+    c.position.set(Math.sin(a)*Math.cos(b),Math.sin(b),Math.cos(a)*Math.cos(b))
+      .multiplyScalar(6.5).add(origin);
+    c.lookAt(origin);
+    return c;
+  });
+  const width=w*cameras.length, target=new THREE.WebGLRenderTarget(width,h);
+  const pixels=new Uint8Array(4*width*h),cache=new Map();
+  const label=Float32Array.from(bindCollar().skullSide);
+  skinGeo.setAttribute('skullID',new THREE.BufferAttribute(label,1));
+  function matte(o){
+    let parent=o;
+    while(parent && parent!==headG) parent=parent.parent;
+    const kind=o.geometry===skinGeo?'skin':parent?'head':'occluder';
+    const src=o.material,key=kind+src.uuid;
+    if(cache.has(key)) return cache.get(key);
+    const mat=src.clone();
+    if(src.isShaderMaterial) mat.uniforms=src.uniforms;
+    mat.customProgramCacheKey=()=>key;
+    mat.onBeforeCompile=(shader,r)=>{
+      src.onBeforeCompile(shader,r);
+      if(kind==='skin'){
+        shader.vertexShader='attribute float skullID; varying float vSkull;\n'+
+          shader.vertexShader.replace(/void\s+main\s*\([^)]*\)\s*{/, '$& vSkull=skullID;');
+        shader.fragmentShader='varying float vSkull;\n'+shader.fragmentShader;
+      }
+      const id=kind==='skin'?'step(.5,vSkull)':kind==='head'?'1.':'0.';
+      const f=shader.fragmentShader,i=f.lastIndexOf('}');
+      shader.fragmentShader=f.slice(0,i)+'\n gl_FragColor.rgb=vec3('+id+');\n'+f.slice(i);
+    };
+    cache.set(key,mat);
+    return mat;
+  }
+  return ()=>{
+    const old=renderer.getRenderTarget(),auto=renderer.autoClear,restore=[];
+    try{
+      scene.traverseVisible(o=>{
+        if(!o.isMesh) return;
+        // Three caches bounds on first draw for depth sorting. Avoid
+        // changing which frame the separate pose captures measure.
+        restore.push([o,o.material,o.geometry.boundingSphere]);
+        o.material=matte(o);
+      });
+      renderer.autoClear=false;
+      renderer.setRenderTarget(target);
+      renderer.clear();
+      cameras.forEach((c,i)=>{
+        target.viewport.set(i*w,0,w,h);
+        renderer.setRenderTarget(target);
+        renderer.render(scene,c);
+      });
+      renderer.readRenderTargetPixels(target,0,0,width,h,pixels);
+    }finally{
+      for(const [o,mat,sphere] of restore){
+        o.material=mat;
+        o.geometry.boundingSphere=sphere;
+      }
+      renderer.setRenderTarget(old);
+      renderer.autoClear=auto;
+    }
+    const counts=cameras.map(()=>0);
+    for(let i=0;i<width*h;i++) if(pixels[4*i]>127) counts[Math.floor(i%width/w)]++;
+    return Object.fromEntries(Object.keys(views).map((v,i)=>[v,counts[i]]));
+  };
+}
+let measureHead,restArea;
+
+
 function sample(){
   const site=preen?.contact?.site;
   const distance=site?Math.min(site.sample(tip(upperJaw)),site.sample(tip(lowerJaw))):null;
@@ -231,13 +309,16 @@ function sample(){
       });
     }
   }
-  trace.push({frame:tick,site:site?.name??null,side:site?Math.sign(preen.contact.hit.x):0,
+  trace.push({frame:tick,head_pixels:measureHead(),site:site?.name??null,side:site?Math.sign(preen.contact.hit.x):0,
     distance,bodyFlips,neckFlips,wingFlips,overlap:env.reaching?overlap(neck.bind):0,
     jaw:env.jaw,rotation:headG.quaternion.toArray()});
 }
 function advance(n){
   if(n<tick) throw Error('Replay poses in chronological order');
-  if(!tick) preenButton.click();
+  if(!tick){
+    if(window.auditMotion){measureHead=headMeter();restArea=measureHead();}
+    preenButton.click();
+  }
   while(tick<n){frame();tick++;if(window.auditMotion) sample();}
 }
 window.preenPose=name=>{advance(poseFrames[name]);return landmarks();};
@@ -245,6 +326,7 @@ window.preenSchedule=poseFrames;
 window.finishPreen=()=>{
   while((preen||shake.t>=0)&&tick<3600) advance(tick+1);
   if(preen||shake.t>=0) throw Error('Preening did not finish');
+  trace[0].rest_pixels=restArea;
   return trace;
 };
 """
@@ -449,6 +531,36 @@ def diagnose(trace):
     return timing, mechanics
 
 
+def visibility(trace, poses):
+    """Normalise each view by its own unposed projected head area."""
+    rest = trace[0].pop('rest_pixels')
+    if not all(rest.values()):
+        raise ValueError(f'Empty rest head mask: {rest}')
+    limit = .25
+    for row in trace:
+        row['visible'] = {v: round(row['head_pixels'][v]/ref, 5) for v, ref in rest.items()}
+
+    def minima(rows):
+        result = {}
+        for view in rest:
+            worst = min(rows, key=lambda f: f['visible'][view])
+            count = sum(f['visible'][view] < limit for f in rows)
+            result[view] = dict(minimum=worst['visible'][view], frame=worst['frame'],
+                                below_limit=count, passed=count == 0)
+        return result
+
+    for pose in poses.values():
+        pose['visible'] = trace[pose['frame']-1]['visible']
+    spans = []
+    for site, group in groupby(trace, key=lambda f: (f['site'], f['side'])):
+        rows = list(group)
+        spans.append(dict(site=site[0] or 'transition', side=site[1], start=rows[0]['frame'],
+                          end=rows[-1]['frame'], cameras=minima(rows)))
+    worst = minima(trace)
+    return dict(limit=limit, rest_pixels=rest, cameras=worst,
+                passed=all(d['passed'] for d in worst.values()), spans=spans)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--html', type=Path, default=HERE.parents[1] / 'index.html')
@@ -462,6 +574,7 @@ def main():
     total = round(sum(p['score'] for p in poses.values()) / len(poses), 2)
     report = dict(total=total, poses=poses)
     if trace:
+        report['visibility'] = visibility(trace, poses)
         report['timing'], report['mechanics'] = diagnose(trace)
         (args.out / 'preen-motion.json').write_text(json.dumps(trace))
     text = json.dumps(report, indent=2, allow_nan=False)
@@ -469,6 +582,8 @@ def main():
     print(text)
     if args.vlm:
         ask_vlm(args.out, poses)
+    if trace and not report['visibility']['passed']:
+        raise SystemExit('Head visibility below 25% in the review cameras. See preen.json.')
 
 
 if __name__ == '__main__':
