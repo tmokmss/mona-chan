@@ -1066,7 +1066,7 @@ vec3 raised=normalize(mat3(m)*normal);
 vec3 base=normalize(m[2].xyz*cos(lift)+m[1].xyz*sin(lift));
 vN=normalize(mix(raised,base,.73*uEdge));
 vV=normalize(cameraPosition-wp.xyz);vC=mix(instanceColor,icol2,uv.y);vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const FFS=LIGHT_GLSL+`varying float vFluff; uniform float uEdge;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
+const FFS=LIGHT_GLSL+`varying float vFluff; uniform float uEdge;uniform float uFan;uniform sampler2D uMap;uniform vec3 uKey;uniform vec3 uRim;uniform vec3 uFill;varying vec2 vUv;varying vec3 vN;varying vec3 vC;varying vec3 vV;
 void main(){vec4 t=texture2D(uMap,vUv);vec3 n=normalize(vN);float fv=abs(dot(n,normalize(vV)));
 float coverage=t.a*mix(1.,smoothstep(.06,.31,fv),uEdge);
 if(vFluff>0.){
@@ -1079,6 +1079,11 @@ vec3 light=softLight(n,normalize(vV),uKey,uRim,uFill);
 // light through the thin feather so the mantle stays the same colour.
 if(dot(n,vV)<0.0) light=mix(light,softLight(-n,normalize(vV),uKey,uRim,uFill),0.26);
 light+=transmittedLight(n,uKey,vC);
+if(uFan>0.){
+  float shaft=abs(vUv.x-.5);
+  float sheen=.42+.17*cos(shaft*11.)+.56*(1.-smoothstep(.004,.026,shaft));
+  light*=1.+uFan*sheen;
+}
 gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(.35,.6,fv),mix(1.,smoothstep(.09,.91,coverage),uEdge));   // no rim on cards seen near edge-on: it sparkled like dust
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
@@ -1579,12 +1584,13 @@ function attachment(t,u,v,w){
 }
 class FeatherLayer{
   constructor(parent,defs,tex,o){
+    this.rectrix=!!o.rectrix;
     const n=this.n=defs.length; this.parent=parent; this.wg=o.wind; this.contour=o.contour; this.pettable=o.pet!==false;
     const geo=new THREE.PlaneGeometry(1,1,2,6); geo.translate(0,0.5,0);
     const P=geo.attributes.position;
     for(let i=0;i<P.count;i++){ const x=P.getX(i), y=P.getY(i); P.setZ(i,-o.bend*y*y-o.cup*x*x); }
     geo.computeVertexNormals();
-    const mat=new THREE.ShaderMaterial({uniforms:{...shellU,uMap:{value:tex},uEdge:{value:o.edge??1}},vertexShader:FVS,fragmentShader:FFS,side:THREE.DoubleSide});   // lit like the down shells, so feathers and down are one colour
+    const mat=new THREE.ShaderMaterial({uniforms:{...shellU,uMap:{value:tex},uEdge:{value:o.edge??1},uFan:{value:0}},vertexShader:FVS,fragmentShader:FFS,side:THREE.DoubleSide});   // lit like the down shells, so feathers and down are one colour
     const m=this.mesh=new THREE.InstancedMesh(geo,mat,n);
     // Draw the soft edges over the down, retaining depth for the next vane.
     // The long black tail feathers keep their opaque silhouettes.
@@ -1619,6 +1625,10 @@ class FeatherLayer{
     const e=this.parent.matrixWorld.elements, arr=this.mesh.instanceMatrix.array;
     const {R,T,N,S,pw,pv,tw,sw}=this, Wd=env.wind*this.wg, wv=env.windV, tt=env.time, sub=2, h=dt/sub, m=this.blend.elements;
     const decay=Math.exp(-dt/env.rufTau);
+    // Slide the stacked vanes over the rump and expose the broad inner
+    // webs as the outermost pair diverges, including partial openings.
+    const fan=this.rectrix ? Math.min(1,bones.Tail0.quaternion.angleTo(restRotation)/.772) : 0;
+    this.mesh.material.uniforms.uFan.value=fan;
     for(let i=0;i<this.n;i++){
       const i3=i*3;
       let lx=R[i3], ly=R[i3+1], lz=R[i3+2], Tx=T[i3],Ty=T[i3+1],Tz=T[i3+2],Nx=N[i3],Ny=N[i3+1],Nz=N[i3+2],Sx=S[i3],Sy=S[i3+1],Sz=S[i3+2];
@@ -1634,6 +1644,10 @@ class FeatherLayer{
         a=Tx;b=Ty;c=Tz; Tx=m[0]*a+m[4]*b+m[8]*c; Ty=m[1]*a+m[5]*b+m[9]*c; Tz=m[2]*a+m[6]*b+m[10]*c;
         a=Nx;b=Ny;c=Nz; Nx=m[0]*a+m[4]*b+m[8]*c; Ny=m[1]*a+m[5]*b+m[9]*c; Nz=m[2]*a+m[6]*b+m[10]*c;
         a=Sx;b=Sy;c=Sz; Sx=m[0]*a+m[4]*b+m[8]*c; Sy=m[1]*a+m[5]*b+m[9]*c; Sz=m[2]*a+m[6]*b+m[10]*c;
+      }
+      if(fan){
+        const rise=fan*(.092-.012*Math.abs(R[i3])/.061);
+        lx+=Nx*rise; ly+=Ny*rise+.03*fan; lz+=Nz*rise+.052*fan;
       }
       if(this.contour && env.loft>0){
         lx+=env.loft*this.loft[i3];
@@ -1672,9 +1686,11 @@ class FeatherLayer{
       if(th<-0.2){th=-0.2;om*=-0.2;} else if(th>1.35){th=1.35;om*=-0.2;}
       if(ph<-0.7){ph=-0.7;op*=-0.2;} else if(ph>0.7){ph=0.7;op*=-0.2;}
       this.th[i]=th; this.om[i]=om; this.ph[i]=ph; this.op[i]=op;
-      const c=Math.cos(ph), sn=Math.sin(ph), ct=Math.cos(th), st=Math.sin(th);
+      const elevation=th-.075*fan;
+      const c=Math.cos(ph), sn=Math.sin(ph), ct=Math.cos(elevation), st=Math.sin(elevation);
       const t1x=Tx*c+Sx*sn, t1y=Ty*c+Sy*sn, t1z=Tz*c+Sz*sn, s1x=Sx*c-Tx*sn, s1y=Sy*c-Ty*sn, s1z=Sz*c-Tz*sn;
-      const w=this.W[i], L=this.L[i], o=i*16;
+      const w=this.W[i]*(1+1.27*fan), o=i*16;
+      const L=fan ? this.L[i]*(1+.21*fan)+fan*.064*Math.exp(-((R[i3]/.023)**2)) : this.L[i];
       arr[o]=s1x*w; arr[o+1]=s1y*w; arr[o+2]=s1z*w; arr[o+3]=0;
       arr[o+4]=(t1x*ct+Nx*st)*L; arr[o+5]=(t1y*ct+Ny*st)*L; arr[o+6]=(t1z*ct+Nz*st)*L; arr[o+7]=0;
       arr[o+8]=(Nx*ct-t1x*st)*L; arr[o+9]=(Ny*ct-t1y*st)*L; arr[o+10]=(Nz*ct-t1z*st)*L; arr[o+11]=0;
@@ -2166,7 +2182,7 @@ const tailDefs=[];
 const layers=[
   new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,contour:true}),
   new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
-  new FeatherLayer(body,tailDefs,featherTexture(true),{bend:.03,cup:.045,wind:30,edge:0}),
+  new FeatherLayer(body,tailDefs,featherTexture(true),{bend:.03,cup:.045,wind:30,edge:0,rectrix:true}),
 ];
 
 /* ---------- wind streaks ---------- */
@@ -2453,9 +2469,9 @@ function rangePose(name){
   }else if(name==='chin'||name==='stand'){
     balance(name==='chin');
   }else if(name==='fan'||name==='flick'){
-    bones.Pygostyle.rotation.x=name==='fan' ? .22 : .46;
+    bones.Pygostyle.rotation.x=name==='fan' ? -.355 : .46;
     if(name==='fan') for(let i=0;i<12;i++)
-      bones['Tail'+i].quaternion.setFromAxisAngle(new V3(0,.91,-.414).normalize(),-.52*(i-5.5)/5.5);
+      bones['Tail'+i].quaternion.setFromAxisAngle(new V3(0,.91,-.414).normalize(),-.772*(i-5.5)/5.5);
   }
 }
 if(new URLSearchParams(location.search).get('dev')==='1'){

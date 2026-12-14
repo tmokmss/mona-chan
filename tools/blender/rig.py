@@ -59,7 +59,7 @@ class Rig:
             self.bone('Hand'+side, 'Ulna'+side, w, [sign*.291, -.104, -.073])
             self.bone('SecondaryCoverts'+side, 'Ulna'+side, e, [sign*.31, .013, -.108])
             self.bone('PrimaryCoverts'+side, 'Hand'+side, w, [sign*.34, .017, .126])
-        self.bone('Pygostyle', 'Trunk', [0, -.225, -.415], [0, -.304, -.596])
+        self.bone('Pygostyle', 'Trunk', [0, -.259, -.56], [0, -.304, -.596])
         for i in range(12):
             g = (i-5.5)/5.5
             self.bone(f'Tail{i}', 'Pygostyle', [g*.062, -.311, -.595], [g*.096, -.538, -1.065])
@@ -181,12 +181,11 @@ class Rig:
         faces[onwing] = remap[faces[onwing]]
         pts = points[source]
         skin, mantle, down = self.mantle(pts)
-        fan = ease(-.43, -.71, pts[:, 2])
+        fan = ease(-.595, -.82, pts[:, 2])  # caudal to the folded wing seam
         tail = fan > 0
-        g = np.clip(pts[tail, 0]/.092, -1, 1)*5.5+5.5
-        f = ease(-.58, -.82, pts[tail, 2])
-        rectrices = {f'Tail{i}': f*np.maximum(0, 1-abs(g-i)) for i in range(12)}
-        skin[tail] = self.pack(dict(Trunk=1-fan[tail], Pygostyle=fan[tail]-f, **rectrices))
+        # The closed rump/core travels with the pygostyle. Only the
+        # individual vanes span the fan, never a membrane between them.
+        skin[tail] = self.pack(dict(Trunk=1-fan[tail], Pygostyle=fan[tail]))
         wings = []
         for side, sign in SIDES:
             tris = faces[onwing & (sign*x > 0)]
