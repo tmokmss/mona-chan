@@ -4,6 +4,7 @@ All distances are in GLB units. Diagnostic limits are review prompts, not
 measurements of the bird. See rig.json for the sampling schedule and units.
 The checker uses the same dependencies as score.py and never edits the page.
 """
+
 import argparse
 import base64
 import io
@@ -17,31 +18,76 @@ from playwright.sync_api import sync_playwright
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
-
 from score import GL_ARGS, HERE, prep, still_pose
 
 SIZE = 640
 CAMERAS = ('front', 'side', 'back')
-LABELS = dict(turnL='Turn left', turnR='Turn right', breast='Bow to breast',
-              droop='Wing droop', lift='Wing lift', spread='Spread',
-              chin='Foot to chin', stand='One foot', fan='Tail fan', flick='Tail flick')
+LABELS = {
+    'turnL': 'Turn left',
+    'turnR': 'Turn right',
+    'breast': 'Bow to breast',
+    'droop': 'Wing droop',
+    'lift': 'Wing lift',
+    'spread': 'Spread',
+    'chin': 'Foot to chin',
+    'stand': 'One foot',
+    'fan': 'Tail fan',
+    'flick': 'Tail flick',
+}
 # (action, 60 Hz ticks since last sample, name). Empty names only advance time.
 MOTIONS = [
-    ('reset', 90, ''), ('glance', 40, 'glance'), ('tilt', 40, 'tilt'), ('level', 40, ''),
-    ('blink', 3, 'blink_rise'), ('', 2, 'blink'), ('', 5, 'blink_return'), ('', 30, ''),
-    ('bYawn', 40, 'yawn_open'), ('', 27, 'yawn'), ('', 50, 'yawn_close'), ('', 75, ''),
-    ('bSleep', 90, 'drowsy'), ('', 210, 'sleep'), ('bSleep', 20, 'wake'), ('', 100, ''),
-    ('bFuku', 100, 'puff'), ('wind', 60, 'wind'), ('calm', 35, ''), ('pet', 2, 'pet'),
-    ('bFuku', 120, ''), ('bShake', 25, 'shake_start'), ('', 6, 'shake_left'),
-    ('', 2, 'shake_right'), ('', 17, 'shake_end'), ('', 95, ''),
-    ('bHop', 6, 'hop_up'), ('', 7, 'hop_turn'), ('', 7, 'hop_down'), ('', 53, 'land')
+    ('reset', 90, ''),
+    ('glance', 40, 'glance'),
+    ('tilt', 40, 'tilt'),
+    ('level', 40, ''),
+    ('blink', 2, 'blink_rise'),
+    ('', 2, 'blink'),
+    ('', 3, 'blink_return'),
+    ('', 33, ''),
+    ('bYawn', 40, 'yawn_open'),
+    ('', 27, 'yawn'),
+    ('', 50, 'yawn_close'),
+    ('', 75, ''),
+    ('bSleep', 90, 'drowsy'),
+    ('', 210, 'sleep'),
+    ('bSleep', 20, 'wake'),
+    ('', 100, ''),
+    ('bFuku', 100, 'puff'),
+    ('wind', 60, 'wind'),
+    ('calm', 35, ''),
+    ('pet', 2, 'pet'),
+    ('bFuku', 120, ''),
+    ('bShake', 25, 'shake_start'),
+    ('', 7, 'shake_left'),
+    ('', 2, 'shake_right'),
+    ('', 16, 'shake_end'),
+    ('', 95, ''),
+    ('bHop', 6, 'hop_up'),
+    ('', 7, 'hop_turn'),
+    ('', 7, 'hop_down'),
+    ('', 53, 'land'),
 ]
 # Local angular excursion from bind, except for skull orientation in trunk space.
-LIMITS = {'Neck': 95, 'Humerus': 145, 'Ulna': 160, 'Hand': 155, 'Femur': 125,
-          'Tibiotarsus': 145, 'Tarsus': 155, 'Pad': 160, 'Toe': 110, 'Claw': 95,
-          'Pygostyle': 40, 'Tail': 65, 'Trunk': 26, 'Pelvis': 35, 'Skull': 180,
-          'UpperBill': 15, 'Mandible': 26}
-FLAT_LENGTH, FLAT_RMS, CREASE, DEPTH, VOLUME = .32, .00165, 36, .025, 15
+LIMITS = {
+    'Neck': 95,
+    'Humerus': 145,
+    'Ulna': 160,
+    'Hand': 155,
+    'Femur': 125,
+    'Tibiotarsus': 145,
+    'Tarsus': 155,
+    'Pad': 160,
+    'Toe': 110,
+    'Claw': 95,
+    'Pygostyle': 40,
+    'Tail': 65,
+    'Trunk': 26,
+    'Pelvis': 35,
+    'Skull': 180,
+    'UpperBill': 15,
+    'Mandible': 26,
+}
+FLAT_LENGTH, FLAT_RMS, CREASE, DEPTH, VOLUME = 0.32, 0.00165, 36, 0.025, 15
 
 
 def array(text, dtype='<f4', cols=3):
@@ -49,7 +95,7 @@ def array(text, dtype='<f4', cols=3):
 
 
 def unit(v):
-    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1.e-12)
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1.0e-12)
 
 
 def profile(xy, height):
@@ -57,7 +103,7 @@ def profile(xy, height):
     if len(xy) < 4:
         return []
     dist = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
-    s = np.arange(0, dist[-1], height/200)
+    s = np.arange(0, dist[-1], height / 200)
     if len(s) < 20:
         return []
     path = np.stack([np.interp(s, dist, x) for x in xy.T], axis=1)
@@ -65,32 +111,43 @@ def profile(xy, height):
     flags = []
     # Fit lines with perpendicular residuals. A long shallow arc alone
     # isn't a slab: the slope must also stay nearly constant throughout.
-    k = round(200*FLAT_LENGTH)
+    k = round(200 * FLAT_LENGTH)
     if len(path) >= k:
         windows = np.lib.stride_tricks.sliding_window_view(path, k, axis=0)
-        centered = windows-windows.mean(axis=2, keepdims=True)
-        val, axes = np.linalg.eigh(centered@centered.transpose(0, 2, 1)/k)
-        rms = np.sqrt(np.maximum(0, val[:, 0]))/height
+        centered = windows - windows.mean(axis=2, keepdims=True)
+        val, axes = np.linalg.eigh(centered @ centered.transpose(0, 2, 1) / k)
+        rms = np.sqrt(np.maximum(0, val[:, 0])) / height
         along = np.einsum('ij,ijk->ik', axes[:, :, 0], centered)
-        variation = np.abs(np.diff(along[:, ::9], axis=1)).max(axis=1)/height
-        good = (rms < FLAT_RMS) & (variation < .0056)
-        for sl, in ndi.find_objects(ndi.label(good)[0]):
-            i, j = sl.start, sl.stop+k-2
-            flags.append(dict(kind='flat', fraction=round((j-i)/200, 3),
-                              rms=round(float(rms[sl].min()), 5), xy=path[[i, j]].round(1).tolist()))
-    u = unit(path[8:]-path[:-8])
-    angle = np.degrees(np.arccos(np.clip((u[8:]*u[:-8]).sum(axis=1), -1, 1)))
-    for sl, in ndi.find_objects(ndi.label(angle > CREASE)[0]):
-        i = sl.start+int(np.argmax(angle[sl]))
-        flags.append(dict(kind='crease', angle=round(float(angle[i]), 1),
-                          xy=path[[i, i+8, i+16]].round(1).tolist()))
+        variation = np.abs(np.diff(along[:, ::9], axis=1)).max(axis=1) / height
+        good = (rms < FLAT_RMS) & (variation < 0.0056)
+        for (sl,) in ndi.find_objects(ndi.label(good)[0]):
+            i, j = sl.start, sl.stop + k - 2
+            flags.append(
+                {
+                    'kind': 'flat',
+                    'fraction': round((j - i) / 200, 3),
+                    'rms': round(float(rms[sl].min()), 5),
+                    'xy': path[[i, j]].round(1).tolist(),
+                }
+            )
+    u = unit(path[8:] - path[:-8])
+    angle = np.degrees(np.arccos(np.clip((u[8:] * u[:-8]).sum(axis=1), -1, 1)))
+    for (sl,) in ndi.find_objects(ndi.label(angle > CREASE)[0]):
+        i = sl.start + int(np.argmax(angle[sl]))
+        flags.append(
+            {
+                'kind': 'crease',
+                'angle': round(float(angle[i]), 1),
+                'xy': path[[i, i + 8, i + 16]].round(1).tolist(),
+            }
+        )
     return flags
 
 
 def project(p, matrix):
     h = np.asarray(matrix).reshape(4, 4)
-    q = p@h[:3]+h[3]
-    return (q[:, :2]/q[:, 3:]+[1, -1])*[SIZE/2, -SIZE/2]
+    q = p @ h[:3] + h[3]
+    return (q[:, :2] / q[:, 3:] + [1, -1]) * [SIZE / 2, -SIZE / 2]
 
 
 def outline(points, edges, eligible, matrix, height):
@@ -102,31 +159,34 @@ def outline(points, edges, eligible, matrix, height):
     for axis in (0, 1):
         a, b = xy[edges].transpose(1, 0, 2)
         lo = np.ceil(np.minimum(a[:, axis], b[:, axis])).astype(int)
-        n = np.ceil(np.maximum(a[:, axis], b[:, axis])).astype(int)-lo
+        n = np.ceil(np.maximum(a[:, axis], b[:, axis])).astype(int) - lo
         j = np.repeat(np.arange(len(edges)), n)
-        x = lo[j]+np.arange(len(j))-(n.cumsum()-n)[j]
-        r = (x-a[j, axis])/(b[j, axis]-a[j, axis])
-        y = (1-r)*a[j, 1-axis]+r*b[j, 1-axis]
+        x = lo[j] + np.arange(len(j)) - (n.cumsum() - n)[j]
+        r = (x - a[j, axis]) / (b[j, axis] - a[j, axis])
+        y = (1 - r) * a[j, 1 - axis] + r * b[j, 1 - axis]
         x -= x.min()
         for sign in (-1, 1):
-            vals = np.full(x.max()+1, -np.inf)
-            np.maximum.at(vals, x, y*sign)
-            coords = np.column_stack((np.arange(len(vals))+lo.min(), vals*sign))
+            vals = np.full(x.max() + 1, -np.inf)
+            np.maximum.at(vals, x, y * sign)
+            coords = np.column_stack((np.arange(len(vals)) + lo.min(), vals * sign))
             if axis:
                 coords = coords[:, ::-1]
             # Cropping avoids mistaking the closing seam itself for a flat flank.
-            winner = np.zeros(len(vals),int)
-            idx = vals[x]==y*sign
-            winner[x[idx]]=j[idx]
+            winner = np.zeros(len(vals), int)
+            idx = vals[x] == y * sign
+            winner[x[idx]] = j[idx]
             use = np.isfinite(vals) & eligible[winner]
-            jump = np.abs(np.diff(vals))>.04*height
+            jump = np.abs(np.diff(vals)) > 0.04 * height
             use[1:] &= ~jump
             use[:6] = use[-6:] = False
-            for sl, in ndi.find_objects(ndi.label(use)[0]):
+            for (sl,) in ndi.find_objects(ndi.label(use)[0]):
                 for flag in profile(coords[sl], height):
-                    if not any(f['kind']==flag['kind'] and
-                               np.linalg.norm(np.mean(f['xy'], axis=0)-np.mean(flag['xy'], axis=0)) < height*.055
-                               for f in flags):
+                    if not any(
+                        f['kind'] == flag['kind']
+                        and np.linalg.norm(np.mean(f['xy'], axis=0) - np.mean(flag['xy'], axis=0))
+                        < height * 0.055
+                        for f in flags
+                    ):
                         flags.append(flag)
     return flags
 
@@ -134,6 +194,7 @@ def outline(points, edges, eligible, matrix, height):
 class Region:
     """Close each cut loop with a centroid fan. Use the same topology for
     every pose. Independently translating or rotating a region preserves volume."""
+
     def __init__(self, faces, rest, sheet=False):
         self.f = faces
         self.sheet = sheet
@@ -143,11 +204,11 @@ class Region:
         # Weld UV duplicates for boundary detection only.
         verts = np.unique(faces.ravel())
         _, welded = np.unique(rest[verts].round(5), axis=0, return_inverse=True)
-        edges = np.vstack([faces[:, [i, (i+1)%3]] for i in range(3)])
+        edges = np.vstack([faces[:, [i, (i + 1) % 3]] for i in range(3)])
         ids = welded.ravel()[np.searchsorted(verts, edges)]
-        key = np.min(ids, axis=1)*len(rest)+np.max(ids, axis=1)
+        key = np.min(ids, axis=1) * len(rest) + np.max(ids, axis=1)
         _, first, count = np.unique(key, return_index=True, return_counts=True)
-        boundary = first[count==1]
+        boundary = first[count == 1]
         graph = {}
         for i in boundary:
             for v in ids[i]:
@@ -167,50 +228,53 @@ class Region:
 
     def measure(self, p):
         a, b, c = p[self.f].transpose(1, 0, 2)
-        cross = np.cross(b-a, c-a)
+        cross = np.cross(b - a, c - a)
         area = np.linalg.norm(cross, axis=1)
         if self.sheet:
             return cross, area, None
         six = np.einsum('ij,ij->', a, cross)
         for edges in self.loops:
             a, b = p[edges].transpose(1, 0, 2)
-            six += np.cross(b, a).sum(axis=0)@a.mean(axis=0)
-        return cross, area, abs(float(six/6))
+            six += np.cross(b, a).sum(axis=0) @ a.mean(axis=0)
+        return cross, area, abs(float(six / 6))
 
 
 class BodyField:
     """Sample mona-sdf.bin in sculpt coordinates. Transport the query with
     the nearest trunk patch and subtract its grid bias. Restrict queries
     to the trunk side of the neck and tail cuts (no self-test on the head)."""
+
     def __init__(self, folder, trunk, source):
-        meta = json.loads((folder/'mona.json').read_text())['sdf']
+        meta = json.loads((folder / 'mona.json').read_text())['sdf']
         self.origin, self.step = np.array(meta['origin']), meta['step']
-        self.grid = np.fromfile(folder/'mona-sdf.bin', np.int8).reshape(meta['size'][::-1])*meta['unit']
-        blob = (folder/'mona.glb').read_bytes()
+        self.grid = np.fromfile(folder / 'mona-sdf.bin', np.int8).reshape(meta['size'][::-1]) * meta['unit']
+        blob = (folder / 'mona.glb').read_bytes()
         length = struct.unpack_from('<I', blob, 12)[0]
-        doc = json.loads(blob[20:20+length])
+        doc = json.loads(blob[20 : 20 + length])
         pos = doc['meshes'][0]['primitives'][0]['attributes']['POSITION']
         acc = doc['accessors'][pos]
-        offset = 28+length+doc['bufferViews'][acc['bufferView']]['byteOffset']+acc.get('byteOffset', 0)
-        raw = np.frombuffer(blob, '<f4', acc['count']*3, offset).reshape(-1, 3)
+        offset = (
+            28 + length + doc['bufferViews'][acc['bufferView']]['byteOffset'] + acc.get('byteOffset', 0)
+        )
+        raw = np.frombuffer(blob, '<f4', acc['count'] * 3, offset).reshape(-1, 3)
         self.trunk = np.unique(trunk)
         self.base = raw[source[self.trunk]]
         self.bias = self.sample(self.base)
 
     def sample(self, points):
-        xyz = (points-self.origin)/self.step
+        xyz = (points - self.origin) / self.step
         return ndi.map_coordinates(self.grid, xyz.T[::-1], order=1, mode='nearest')
 
     def distances(self, surface, probes):
         skin = surface[self.trunk]
-        dist, idx = cKDTree(skin).query(probes)
-        delta = probes-skin[idx]
+        _, idx = cKDTree(skin).query(probes)
+        delta = probes - skin[idx]
         ref = self.base[idx]
-        sd = self.sample(ref+delta)-self.bias[idx]
+        sd = self.sample(ref + delta) - self.bias[idx]
         # Beyond the neck socket or the tail root, a negative value would
         # measure a probe against the original head or tail.
-        cap = (probes[:, 1]+.72*probes[:, 2]-.686)/1.232
-        return np.maximum(np.maximum(sd,cap),-.45-probes[:, 2])
+        cap = (probes[:, 1] + 0.72 * probes[:, 2] - 0.686) / 1.232
+        return np.maximum(np.maximum(sd, cap), -0.45 - probes[:, 2])
 
 
 class Review:
@@ -223,7 +287,7 @@ class Review:
             wt = array(g['weights'], cols=4)
             self.joints.append(joint)
             self.weights.append(wt)
-            faces[name] = array(g['index'], '<u4').astype(int)+len(source)
+            faces[name] = array(g['index'], '<u4').astype(int) + len(source)
             source.extend(g.get('source') or range(len(joint)))
             owners.extend(np.array(self.bones)[joint[np.arange(len(wt)), wt.argmax(axis=1)]])
         self.joints = np.vstack(self.joints)
@@ -232,113 +296,127 @@ class Review:
         self.rest = rest = self.positions(neutral)
         wing_id = np.zeros(len(rest), int)
         for sign, side in enumerate('LR', 1):
-            wing_id[topo['geometry']['Flank'+side]['source']] = sign
+            wing_id[topo['geometry']['Flank' + side]['source']] = sign
         body = faces['Plumage']
         side_id = wing_id[body[:, 0]]
-        shell = np.vstack((body[side_id==0], faces['FlankL'], faces['FlankR']))
+        shell = np.vstack((body[side_id == 0], faces['FlankL'], faces['FlankR']))
         self.source = np.array(source)
         w = array(topo['mantle'], cols=1).ravel()[self.source[shell]].mean(axis=1)
         z = rest[shell, 2].mean(axis=1)
         self.shell = shell
-        self.height = np.ptp(rest[np.unique(shell[z>-.43]), 1])
-        parts = {'head': shell[w>.94], 'neck':shell[(w>.5)&(w<=.94)],
-                 'trunk':shell[(w<=.5)&(z>=-.46)], 'tail':shell[z<-.46]}
+        self.height = np.ptp(rest[np.unique(shell[z > -0.43]), 1])
+        parts = {
+            'head': shell[w > 0.94],
+            'neck': shell[(w > 0.5) & (w <= 0.94)],
+            'trunk': shell[(w <= 0.5) & (z >= -0.46)],
+            'tail': shell[z < -0.46],
+        }
         legs = faces['Feet']
         self.probes = {}
         for sign, side in enumerate('LR', 1):
-            panel = body[side_id==sign]
-            parts['wing'+side] = np.vstack((panel, faces['Lining'+side]))
-            parts['flights'+side] = faces['Flights'+side]
-            parts['leg'+side] = legs[np.sign(rest[legs[:, 0], 0])==(1 if side=='L' else -1)]
-            self.probes['wing'+side] = np.unique(panel)
-            self.probes['flights'+side] = np.unique(faces['Flights'+side])
+            panel = body[side_id == sign]
+            parts['wing' + side] = np.vstack((panel, faces['Lining' + side]))
+            parts['flights' + side] = faces['Flights' + side]
+            parts['leg' + side] = legs[np.sign(rest[legs[:, 0], 0]) == (1 if side == 'L' else -1)]
+            self.probes['wing' + side] = np.unique(panel)
+            self.probes['flights' + side] = np.unique(faces['Flights' + side])
             # The proximal bones should be inside. Check them separately
             # for *exposure*, never penalize them for being buried.
-            ids = np.unique(parts['leg'+side])
-            self.probes['foot'+side] = np.array([i for i in ids if
-                owners[i].startswith(('Tarsus','Pad','Toe','Claw'))])
+            ids = np.unique(parts['leg' + side])
+            self.probes['foot' + side] = np.array(
+                [i for i in ids if owners[i].startswith(('Tarsus', 'Pad', 'Toe', 'Claw'))]
+            )
         self.probes['head'] = np.unique(parts['head'])
-        self.regions = {name:Region(f, rest, name.startswith('flights')) for name, f in parts.items()}
-        self.reference = {k:g.measure(rest) for k,g in self.regions.items()}
+        self.regions = {name: Region(f, rest, name.startswith('flights')) for name, f in parts.items()}
+        self.reference = {k: g.measure(rest) for k, g in self.regions.items()}
         self.inv = np.linalg.pinv(self.vertex_frames(neutral))
-        self.field = BodyField(folder, np.vstack([parts['trunk'],parts['neck']]), self.source)
-        self.depth0 = self.clearance(rest,neutral)
+        self.field = BodyField(folder, np.vstack([parts['trunk'], parts['neck']]), self.source)
+        self.depth0 = self.clearance(rest, neutral)
         # Use the continuous contour through the collar and rump, then
         # restrict reported runs to the body, away from the cut ends.
-        self.edges = np.unique(np.sort(np.vstack([shell[:, [i,(i+1)%3]] for i in range(3)]), axis=1), axis=0)
-        body = np.zeros(len(rest),bool)
-        body[shell[(w<.94)&(z>-.43)]]=True
-        self.eligible=body[self.edges].all(axis=1)
+        self.edges = np.unique(
+            np.sort(np.vstack([shell[:, [i, (i + 1) % 3]] for i in range(3)]), axis=1), axis=0
+        )
+        body = np.zeros(len(rest), bool)
+        body[shell[(w < 0.94) & (z > -0.43)]] = True
+        self.eligible = body[self.edges].all(axis=1)
 
     def positions(self, sample):
         return np.vstack([array(sample['vertices'][k]) for k in self.surfaces]).astype(float)
 
     def vertex_frames(self, sample):
-        b = np.asarray(sample['transforms']).reshape(-1,4,4).transpose(0,2,1)[:, :3, :3]
+        b = np.asarray(sample['transforms']).reshape(-1, 4, 4).transpose(0, 2, 1)[:, :3, :3]
         return np.einsum('ij,ijkl->ikl', self.weights, b[self.joints])
 
-    def clearance(self,p,sample):
-        groups = {name:p[ids] for name,ids in self.probes.items()}
+    def clearance(self, p, sample):
+        groups = {name: p[ids] for name, ids in self.probes.items()}
         groups['bill'] = array(sample['bill'])
-        groups['knee'] = np.array([sample['points']['Tibiotarsus'+s] for s in 'LR'])
+        groups['knee'] = np.array([sample['points']['Tibiotarsus' + s] for s in 'LR'])
         d = self.field.distances(p, np.vstack(list(groups.values())))
         return dict(zip(groups, np.split(d, np.cumsum([len(v) for v in groups.values()])[:-1])))
 
     def review(self, name, data):
         p = self.positions(data)
-        transform = self.vertex_frames(data)@self.inv
+        transform = self.vertex_frames(data) @ self.inv
         stats, flags, markers = {}, [], []
         for label, part in self.regions.items():
-            if label.startswith('flights') and 'Flights'+label[-1] not in data['visible']:
+            if label.startswith('flights') and 'Flights' + label[-1] not in data['visible']:
                 continue
             base, area0, vol0 = self.reference[label]
             normal, area, volume = part.measure(p)
             # Compare the oriented face with the transported neutral normal,
             # so turning a rigid part through 180 degrees is not a flip.
             f = part.f
-            expected = sum(np.einsum('ijk,ik->ij', transform[f[:,i]], base) for i in range(3))
-            valid = area0>1e-9
-            flipped = ((normal*expected).sum(axis=1)<0)&valid
-            collapsed = (area<.02*area0)&valid
-            dv = None if vol0 is None else 100*(volume/vol0-1)
-            stats[label] = dict(triangles=len(f), inverted=int(flipped.sum()),
-                                collapsed=int(collapsed.sum()), excluded=int((~valid).sum()),
-                                inverted_area_pct=round(100*float(area0[flipped].sum()/area0.sum()),4),
-                                volume_change_pct=None if dv is None else round(dv,3),
-                                area_change_pct=round(float(100*(area.sum()/area0.sum()-1)),3))
+            expected = sum(np.einsum('ijk,ik->ij', transform[f[:, i]], base) for i in range(3))
+            valid = area0 > 1e-9
+            flipped = ((normal * expected).sum(axis=1) < 0) & valid
+            collapsed = (area < 0.02 * area0) & valid
+            dv = None if vol0 is None else 100 * (volume / vol0 - 1)
+            stats[label] = {
+                'triangles': len(f),
+                'inverted': int(flipped.sum()),
+                'collapsed': int(collapsed.sum()),
+                'excluded': int((~valid).sum()),
+                'inverted_area_pct': round(100 * float(area0[flipped].sum() / area0.sum()), 4),
+                'volume_change_pct': None if dv is None else round(dv, 3),
+                'area_change_pct': round(float(100 * (area.sum() / area0.sum() - 1)), 3),
+            }
             if flipped.any() or collapsed.any():
-                flags.append('fold '+label)
-                marks = f[flipped|collapsed]
+                flags.append('fold ' + label)
+                marks = f[flipped | collapsed]
                 markers.append(('fold', p[marks].mean(axis=1)))
-            if dv is not None and abs(dv)>VOLUME:
-                flags.append('volume '+label)
-                markers.append(('volume',p[np.unique(f)].mean(axis=0, keepdims=True)))
+            if dv is not None and abs(dv) > VOLUME:
+                flags.append('volume ' + label)
+                markers.append(('volume', p[np.unique(f)].mean(axis=0, keepdims=True)))
 
-        clearance = self.clearance(p,data)
+        clearance = self.clearance(p, data)
         sdf = {}
-        for k,d in clearance.items():
-            if k=='knee':
-                sdf['knee_clearance'] = dict(zip('LR',d.round(5).tolist()))
-                for side,depth in zip('LR',d):
-                    if depth>0:
-                        flags.append('exposed knee '+side)
-                        markers.append(('sdf',np.array([data['points']['Tibiotarsus'+side]])))
+        for k, d in clearance.items():
+            if k == 'knee':
+                sdf['knee_clearance'] = dict(zip('LR', d.round(5).tolist()))
+                for side, depth in zip('LR', d):
+                    if depth > 0:
+                        flags.append('exposed knee ' + side)
+                        markers.append(('sdf', np.array([data['points']['Tibiotarsus' + side]])))
                 continue
-            if k.startswith(('wing','flights')) and 'Flank'+k[-1] not in data['visible']:
+            if k.startswith(('wing', 'flights')) and 'Flank' + k[-1] not in data['visible']:
                 continue
-            if k.startswith('flights') and 'Flights'+k[-1] not in data['visible']:
+            if k.startswith('flights') and 'Flights' + k[-1] not in data['visible']:
                 continue
             # A small amount of burial is present even in the closed pose.
             # Newly opened flight feathers have no exposed baseline.
             extra = np.maximum(0, -d)
             if not k.startswith('flights'):
-                extra = np.maximum(0,extra-np.maximum(0,-self.depth0[k]))
-            sdf[k] = dict(max_depth=round(float(max(0,-d.min())),5),
-                          extra_depth=round(float(extra.max()),5), over_limit=int((extra>DEPTH).sum()))
-            if extra.max()>DEPTH:
-                flags.append('contact '+k)
-                xyz = array(data['bill']) if k=='bill' else p[self.probes[k]]
-                markers.append(('sdf', xyz[extra>DEPTH]))
+                extra = np.maximum(0, extra - np.maximum(0, -self.depth0[k]))
+            sdf[k] = {
+                'max_depth': round(float(max(0, -d.min())), 5),
+                'extra_depth': round(float(extra.max()), 5),
+                'over_limit': int((extra > DEPTH).sum()),
+            }
+            if extra.max() > DEPTH:
+                flags.append('contact ' + k)
+                xyz = array(data['bill']) if k == 'bill' else p[self.probes[k]]
+                markers.append(('sdf', xyz[extra > DEPTH]))
 
         joints = {}
         for bone, a in data['angles'].items():
@@ -347,12 +425,12 @@ class Review:
             rule = next((k for k in LIMITS if bone.startswith(k)), None)
             if not rule:
                 continue
-            if bone=='Skull':
+            if bone == 'Skull':
                 a = np.degrees(Rotation.from_quat(data['head']).magnitude())
             joints[bone] = round(float(a), 3)
-            if a>LIMITS[rule]+1e-4:
-                flags.append('limit '+bone)
-                markers.append(('limit',np.array([data['points'][bone]])))
+            if a > LIMITS[rule] + 1e-4:
+                flags.append('limit ' + bone)
+                markers.append(('limit', np.array([data['points'][bone]])))
 
         views = {}
         images = []
@@ -363,125 +441,186 @@ class Review:
             bg = Image.new('RGB', im.size, '#f2ede6')
             bg.paste(im, mask=im.getchannel('A'))
             draw = ImageDraw.Draw(bg)
-            height = SIZE*self.height/data['span']
-            contour = outline(p,self.edges,self.eligible,m,height)
+            height = SIZE * self.height / data['span']
+            contour = outline(p, self.edges, self.eligible, m, height)
             # Natural straight sections of the back and the two shallow
             # thigh creases at rest are useful controls. Compare in this
             # camera, including a mid-hop camera, rather than world axes.
-            ref = outline(self.rest,self.edges,self.eligible,m,height)
+            ref = outline(self.rest, self.edges, self.eligible, m, height)
             for flag in contour:
-                before = [f for f in ref if f['kind']==flag['kind']]
+                before = [f for f in ref if f['kind'] == flag['kind']]
                 xy = np.array(flag['xy'])
-                existing = any(np.linalg.norm(np.mean(f['xy'],axis=0)-xy.mean(axis=0)) < .08*height
-                               and f.get('fraction',0)+.09>=flag.get('fraction',0)
-                               and f.get('angle',0)+8>=flag.get('angle',0) for f in before)
+                existing = any(
+                    np.linalg.norm(np.mean(f['xy'], axis=0) - xy.mean(axis=0)) < 0.08 * height
+                    and f.get('fraction', 0) + 0.09 >= flag.get('fraction', 0)
+                    and f.get('angle', 0) + 8 >= flag.get('angle', 0)
+                    for f in before
+                )
                 flag['in_rest'] = existing
                 if not existing:
-                    draw.line([tuple(pt) for pt in xy], fill=COLORS[flag['kind']],width=5)
-                    flags.append(flag['kind']+' '+view)
+                    draw.line([tuple(pt) for pt in xy], fill=COLORS[flag['kind']], width=5)
+                    flags.append(flag['kind'] + ' ' + view)
             for kind, points in markers:
-                coords = project(points,m)
-                for x,y in coords[::max(1,len(coords)//20)]:
-                    if np.isfinite(x+y):
-                        draw.ellipse((x-3,y-3,x+3,y+3),outline=COLORS[kind],width=2)
+                coords = project(points, m)
+                for x, y in coords[:: max(1, len(coords) // 20)]:
+                    if np.isfinite(x + y):
+                        draw.ellipse((x - 3, y - 3, x + 3, y + 3), outline=COLORS[kind], width=2)
             views[view] = contour
             images.append(bg)
-        result = dict(flags=list(dict.fromkeys(flags)), regions=stats, silhouette=views, sdf=sdf, angles_deg=joints,
-                      inverted=sum(s['inverted'] for s in stats.values()),
-                      collapsed=sum(s['collapsed'] for s in stats.values()),
-                      neck_residual=data['neckResidual'],blink=data['blink'],loft=data['puff'])
+        result = {
+            'flags': list(dict.fromkeys(flags)),
+            'regions': stats,
+            'silhouette': views,
+            'sdf': sdf,
+            'angles_deg': joints,
+            'inverted': sum(s['inverted'] for s in stats.values()),
+            'collapsed': sum(s['collapsed'] for s in stats.values()),
+            'neck_residual': data['neckResidual'],
+            'blink': data['blink'],
+            'loft': data['puff'],
+            'rectrix_span': data['fanWidth'],
+            'pin_error': data['pinError'],
+            'claw_to_chin': data['clawGap'],
+        }
         return result, images
 
 
-COLORS = dict(fold='#df2546', volume='#8c46bc', sdf='#ed8225', limit='#338fc9',
-              flat='#1cbb9a', crease='#f33894')
+COLORS = {
+    'fold': '#df2546',
+    'volume': '#8c46bc',
+    'sdf': '#ed8225',
+    'limit': '#338fc9',
+    'flat': '#1cbb9a',
+    'crease': '#f33894',
+}
 
 
 def font(n):
-    for name in ('DejaVuSans.ttf','Arial.ttf'):
+    for name in ('DejaVuSans.ttf', 'Arial.ttf'):
         try:
-            return ImageFont.truetype(name,n)
+            return ImageFont.truetype(name, n)
         except OSError:
             pass
     return ImageFont.load_default()
 
 
-def sheet(rows,path):
+def sheet(rows, path):
     width, height = 384, 300
-    sheet = Image.new('RGB',(width*3+40,110+height*len(rows)), '#fbf9f5')
+    sheet = Image.new('RGB', (width * 3 + 40, 110 + height * len(rows)), '#fbf9f5')
     draw = ImageDraw.Draw(sheet)
-    draw.text((14,8),'Mona    /    Rig review      •      Front    /    Left side    /    Back',
-              font=font(25),fill='#34312f')
-    for i,(tag,color) in enumerate(COLORS.items()):
-        x=16+i*188
-        draw.ellipse((x,59,x+13,72),fill=color)
-        draw.text((x+20,53),tag,font=font(18),fill='#34312f')
-    for i,(name,report,views) in enumerate(rows):
-        y=94+i*height
-        title=LABELS.get(name,name.replace('_',' ').title())
-        issues=report['flags']
-        label=f"{title}     |     {report['inverted']} inverted     |     "+(', '.join(issues) or 'No flags')
-        draw.text((14,y),label,font=font(min(16,1900//max(1,len(label)))),fill='#423a37')
-        for j,view in enumerate(views):
-            sheet.paste(view.resize((width,width),Image.Resampling.LANCZOS).crop((0,58,width,width-58)),
-                        (10+j*(width+8),y+24))
+    draw.text(
+        (14, 8),
+        'Mona    /    Rig review      •      Front    /    Left side    /    Back',
+        font=font(25),
+        fill='#34312f',
+    )
+    for i, (tag, color) in enumerate(COLORS.items()):
+        x = 16 + i * 188
+        draw.ellipse((x, 59, x + 13, 72), fill=color)
+        draw.text((x + 20, 53), tag, font=font(18), fill='#34312f')
+    for i, (name, report, views) in enumerate(rows):
+        y = 94 + i * height
+        title = LABELS.get(name, name.replace('_', ' ').title())
+        issues = report['flags']
+        label = f'{title}     |     {report["inverted"]} inverted     |     ' + (
+            ', '.join(issues) or 'No flags'
+        )
+        draw.text((14, y), label, font=font(min(16, 1900 // max(1, len(label)))), fill='#423a37')
+        for j, view in enumerate(views):
+            sheet.paste(
+                view.resize((width, width), Image.Resampling.LANCZOS).crop((0, 58, width, width - 58)),
+                (10 + j * (width + 8), y + 24),
+            )
     sheet.save(path)
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--html',type=Path,default=HERE.parents[1]/'index.html')
-    parser.add_argument('--out',type=Path,default=HERE/'out')
-    parser.add_argument('--poses',nargs='+',choices=list(LABELS),help='Only these range poses, plus rest')
-    args=parser.parse_args()
-    out=args.out.resolve()
-    out.mkdir(exist_ok=True,parents=True)
-    model=args.html.resolve().parent/'model'
-    src=still_pose(prep(args.html.read_text()))
-    src=src.replace('poseBill=makeMouth(billGeometry,','window.rigBill=billGeometry;poseBill=makeMouth(billGeometry,')
-    src=src.replace('window.__cam=camera;', (HERE/'rig_capture.js').read_text()+'\nwindow.__cam=camera;')
-    errors=[]
-    report=dict(units='GLB units, degrees, volume and area relative to rest in percent',
-                limits=dict(angle_deg=LIMITS, flat_length=FLAT_LENGTH, flat_rms=FLAT_RMS,
-                            crease_deg=CREASE, extra_depth=DEPTH, volume_pct=VOLUME),
-                samples={},errors=errors)
-    rows=[]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--html', type=Path, default=HERE.parents[1] / 'index.html')
+    parser.add_argument('--out', type=Path, default=HERE / 'out')
+    parser.add_argument(
+        '--poses', nargs='+', choices=list(LABELS), help='Only these range poses, plus rest'
+    )
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(exist_ok=True, parents=True)
+    model = args.html.resolve().parent / 'model'
+    src = still_pose(prep(args.html.read_text()))
+    src = src.replace(
+        'poseBill=makeMouth(billGeometry,', 'window.rigBill=billGeometry;poseBill=makeMouth(billGeometry,'
+    )
+    src = src.replace(
+        'window.__cam=camera;', (HERE / 'rig_capture.js').read_text() + '\nwindow.__cam=camera;'
+    )
+    errors = []
+    report = {
+        'units': 'GLB units, degrees, volume and area relative to rest in percent',
+        'method': {
+            'frames': 'At 60 Hz after a two-second settle. Empty names only advance time.',
+            'inverted': 'Face normal opposes the transported rest normal. Excludes degenerate rest faces.',
+            'collapsed': 'Less than 2% of neutral triangle area.',
+            'volume': 'Closed with centroid caps at region boundaries. Open vanes have area only.',
+            'silhouette': 'Body envelope projected without appendages. Only new or worsened runs flagged.',
+            'sdf': 'Trunk field transported by nearest patch. Extra depth discounts rest contact.',
+            'limits': 'Advisory excursions from bind. Skull orientation measured in the trunk frame.',
+            'rectrix_span': 'Lateral span across twelve posed shaft tips.',
+            'pin_error': 'Largest standing digit endpoint displacement during a one-foot pose.',
+        },
+        'limits': {
+            'angle_deg': LIMITS,
+            'flat_length': FLAT_LENGTH,
+            'flat_rms': FLAT_RMS,
+            'crease_deg': CREASE,
+            'extra_depth': DEPTH,
+            'volume_pct': VOLUME,
+        },
+        'samples': {},
+        'errors': errors,
+    }
+    rows = []
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(args=GL_ARGS)
-        pg=browser.new_page(viewport=dict(width=SIZE,height=SIZE))
-        pg.on('pageerror',lambda e:errors.append(str(e)))
-        pg.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
-        pg.route('http://mona.local/index.html*',lambda route:route.fulfill(body=src,content_type='text/html'))
-        pg.route('http://mona.local/model/*',lambda route:route.fulfill(path=model/route.request.url.split('/')[-1]))
+        browser = pw.chromium.launch(args=GL_ARGS)
+        pg = browser.new_page(viewport={'width': SIZE, 'height': SIZE})
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+        pg.route(
+            'http://mona.local/index.html*', lambda route: route.fulfill(body=src, content_type='text/html')
+        )
+        pg.route(
+            'http://mona.local/model/*',
+            lambda route: route.fulfill(path=model / route.request.url.split('/')[-1]),
+        )
         pg.goto('http://mona.local/index.html?dev=1')
-        pg.wait_for_function('()=>window.rigTopology && window.rigPose && getComputedStyle(document.querySelector("#msg")).display==="none"')
-        pg.evaluate('(n)=>{__r.setPixelRatio(1); __r.setSize(n,n,false)}',SIZE)
-        topo=pg.evaluate('rigTopology()')
-        poses=args.poses or topo['checks']
-        steps=[('',0,'rest')]+[(p,66,p) for p in poses]+([] if args.poses else MOTIONS)
-        for action,ticks,name in steps:
-            span=3.61 if name=='spread' else 3.2 if name.startswith('hop') else 2.63
-            data=pg.evaluate('args=>rigSample(...args)',[action,ticks,SIZE if name else 0,span])
+        pg.wait_for_function(
+            '()=>window.rigTopology && window.rigPose && getComputedStyle(document.querySelector("#msg")).display==="none"'
+        )
+        pg.evaluate('(n)=>{__r.setPixelRatio(1); __r.setSize(n,n,false)}', SIZE)
+        topo = pg.evaluate('rigTopology()')
+        poses = args.poses or topo['checks']
+        steps = [('', 0, 'rest')] + [(p, 66, p) for p in poses] + ([] if args.poses else MOTIONS)
+        for action, ticks, name in steps:
+            span = 3.61 if name == 'spread' else 3.2 if name.startswith('hop') else 2.63
+            data = pg.evaluate('args=>rigSample(...args)', [action, ticks, SIZE if name else 0, span])
             if not name:
                 continue
-            if name=='rest':
-                checker=Review(topo,data,model)
-            data['span']=span
-            result,images=checker.review(name,data)
-            result['ticks']=ticks
-            report['samples'][name]=result
-            rows.append((name,result,images))
-            print(f"{name:16} {result['inverted']:5}   "+', '.join(result['flags']),flush=True)
+            if name == 'rest':
+                checker = Review(topo, data, model)
+            data['span'] = span
+            result, images = checker.review(name, data)
+            result['ticks'] = ticks
+            report['samples'][name] = result
+            rows.append((name, result, images))
+            print(f'{name:16} {result["inverted"]:5}   ' + ', '.join(result['flags']), flush=True)
         browser.close()
-    report['schedule']=steps
-    (out/'rig.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
-    sheet(rows,out/'rig.png')
-    sheet(rows[:len(poses)+1],out/'rig-range.png')
+    report['schedule'] = steps
+    (out / 'rig.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    sheet(rows, out / 'rig.png')
+    sheet(rows[: len(poses) + 1], out / 'rig-range.png')
     if not args.poses:
-        sheet(rows[len(poses)+1:],out/'rig-motions.png')
+        sheet(rows[len(poses) + 1 :], out / 'rig-motions.png')
     if errors:
         raise RuntimeError(errors)
 
 
-if __name__=='__main__':
+if __name__ == '__main__':
     main()

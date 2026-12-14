@@ -29,7 +29,7 @@ function advance(action,steps) {
   if (action==='reset') window.rigPose('');
   if (['glance','tilt'].includes(action)) {
     idleEl.checked=true;
-    Object.assign(head,{ty:action==='glance'?.66:-.1,tr:action==='tilt'?.37:0,tp:-.08,next:Infinity});
+    Object.assign(head,{ty:action==='glance' ? .66 : -.1,tr:action==='tilt' ? .37 : 0,tp:-.08,next:Infinity});
   }
   if (action==='level') idleEl.checked=false;
   if (action==='blink') blink.t=0;
@@ -75,6 +75,29 @@ window.rigSample = (action,steps,size,span) => {
     v.fromBufferAttribute(P,i).applyMatrix4(env.jaw?horn.matrixWorld:headG.matrixWorld);
     bill.push(...v.applyMatrix4(inv).toArray());
   }
+  // Inspect the actual instance transforms, including the unstacked webs.
+  const fan=layers[2].mesh, instance=new THREE.Matrix4(), tips=[];
+  for (let i=0;i<fan.count;i++) {
+    fan.getMatrixAt(i,instance);
+    tips.push(v.set(0,1,-.03).applyMatrix4(instance).x);
+  }
+  const fanWidth=Math.max(...tips)-Math.min(...tips);
+  let pinError=null, clawGap=null;
+  if (preview==='chin'||preview==='stand') {
+    pinError=0;
+    for (let i=1;i<=4;i++) {
+      for (let b=bones['Toe'+i+'_1R'];b;b=b.children[0]) {
+        const tip=new V3(...b.userData.tip);
+        const posed=tip.clone().applyMatrix4(b.matrixWorld);
+        pinError=Math.max(pinError,posed.distanceTo(tip.add(bindPoint(b))));
+      }
+    }
+    if (preview==='chin') {
+      const claw=bones.Claw3L;
+      const tip=new V3(...claw.userData.tip).applyMatrix4(claw.matrixWorld);
+      clawGap=tip.distanceTo(chinPoint.clone().sub(NP).applyMatrix4(headG.matrixWorld));
+    }
+  }
   const views={};
   for (const [view,x,z] of [['front',0,1],['side',1,0],['back',0,-1]]) {
     camera.aspect=1; camera.near=.1; camera.far=100;
@@ -88,7 +111,7 @@ window.rigSample = (action,steps,size,span) => {
       clip:camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).multiply(body.matrixWorld).elements,
     };
   }
-  return {vertices,visible,transforms,angles,points,views,bill:encode(new Float32Array(bill)),
+  return {vertices,visible,transforms,angles,points,views,fanWidth,pinError,clawGap,bill:encode(new Float32Array(bill)),
     head:skullRotation.toArray(),blink:blink.closed,puff:env.loft,
     neckResidual:skullPoint.distanceTo(joints[6])};
 };
