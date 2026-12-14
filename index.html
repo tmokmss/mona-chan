@@ -1044,6 +1044,7 @@ function section(table,u){
 }
 
 const billRows=108, billSides=160;
+const billTip=new V3();
 let poseBill;
 // Separate the two halves at the cutting edges, retaining the original
 // normals and grain. Only the open pose needs the extra surfaces.
@@ -1399,6 +1400,7 @@ uniform sampler2D hornGrain;
   }
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
 
+  billTip.fromBufferAttribute(P,P.count-1);
   poseBill=makeMouth(billGeometry,mat,closedBill);
 
   // Bake the distance to the back of the mandibles once. Only the
@@ -2174,6 +2176,134 @@ const layers=[
   new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
   new FeatherLayer(body,tailDefs,featherTexture(true),{bend:.03,cup:.045,wind:30,edge:0}),
 ];
+
+/* Deep bends use a sliding collar under the cheek and mantle.
+   A single welded skin would wind the entire throat around the spine
+   as the skull turns. Keep the original bind pose for small motions. */
+const skull=new V3(0,.442,.766).sub(NP), shoulder=new V3(0,.212,.525);
+const collarLevel=p=>(p.y-NP.y)*ND.y+(p.z-NP.z)*ND.z-.016;
+
+// Tuck the two rims into the round ends of the neck. Each cross section
+// stays in its own plane. Transform the normals by the inverse transpose.
+function bindCollar(){
+  const {P0,N0}=skin, pos=P0.slice(), norm=N0.slice();
+  const skullSide=new Uint8Array(skin.W.length);
+  const p=new V3(), n=new V3(), radial=new V3();
+  for(const i of skin.idx){
+    const k=3*i;
+    p.fromArray(P0,k);
+    const h=collarLevel(p), top=h>=0;
+    skullSide[i]=+top;
+    const span=top ? .113 : -.156, f=1-h/span;
+    if(f<=0) continue;
+    const scale=1-.89*f**3, slope=2.67*f*f/span;
+    const stretch=top ? -.037 : .067;
+    radial.copy(p).sub(NP).addScaledVector(ND,-h-.016);
+    radial.y+=.041*ND.z; radial.z-=.041*ND.y;
+    p.addScaledVector(radial,scale-1).addScaledVector(ND,stretch*f*f).toArray(pos,k);
+    n.fromArray(N0,k);
+    n.addScaledVector(ND,(scale*ND.dot(n)-slope*radial.dot(n))/(1-2*stretch*f/span)-ND.dot(n)).normalize().toArray(norm,k);
+  }
+  const whole=skinGeo.index, I=whole.array, split=[];
+  for(let i=0;i<I.length;i+=3){
+    const a=I[i], b=I[i+1], c=I[i+2];
+    if(skullSide[a]===skullSide[b] && skullSide[b]===skullSide[c]) split.push(a,b,c);
+  }
+  return {whole,cut:new THREE.BufferAttribute(new I.constructor(split),1),pos,norm,skullSide};
+}
+
+// Three telescoping links between the shoulders and occiput. Solve the
+// two middle joints in the bend plane. Sweep the down along their cubic
+// centreline, keeping section planes parallel. Head twist is free at the
+// round terminal joint, so even 180 degrees cannot collapse a ring.
+function makeNeck(){
+  const sides=64, rows=52, cap=14;
+  const geo=new THREE.SphereGeometry(1,sides,rows);
+  const {position:P,normal:N,uv}=geo.attributes, group=new THREE.Group();
+  const attr=(key,n)=>geo.setAttribute(key,new THREE.BufferAttribute(new Float32Array(P.count*n),n)).getAttribute(key);
+  const coat=attr('dcol',3), rest=attr('rest',3);
+  for(const key of ['headWeight','cheekMask','sm','bk','billGap']) attr(key,1).array.fill(key==='sm'||key==='bk'?1:0);
+  attr('browCoord',2);
+  for(let i=0;i<P.count;i++){
+    const x=uv.getX(i), v=uv.getY(i);
+    rest.setXYZ(i,1.86*(x-.5)+.023*Math.sin(16*v+x*29),.46*v-.27+.037*Math.cos(29*x),.596);
+    const g=.151+.042*(vnoise(19*x,8*v)-.5);
+    coat.setXYZ(i,g,g*.98,g*1.032);
+  }
+  addShells(geo,group,[8,6]);
+  const frame=new THREE.Quaternion();
+  const axis=new V3(), across=new V3(), side=new V3(), bend=new V3();
+  const center=new V3(), dir=new V3(), n=new V3();
+  const chain=new THREE.CubicBezierCurve3(shoulder);
+  const bind=bindCollar();
+  function solve(end,puff){
+    axis.subVectors(end,shoulder);
+    const length=axis.length();
+    axis.normalize();
+    across.copy(XX).applyQuaternion(frame.setFromUnitVectors(ND,axis));
+    side.crossVectors(across,axis);
+    bend.copy(Y).addScaledVector(axis,-axis.y);
+    chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,.081);
+    chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,.064);
+    chain.v3.copy(end);
+    const r0=.296+.023*puff, r1=.171;
+    for(let j=0;j<=rows;j++){
+      const t=THREE.MathUtils.clamp((rows-cap-j)/(rows-2*cap),0,1);
+      chain.getPoint(t,center);
+      const r=THREE.MathUtils.lerp(r0,r1,ss(.07,.93,t));
+      const polar=(j<cap ? cap-j : j>rows-cap ? rows-cap-j : 0)*Math.PI/(2*cap);
+      center.addScaledVector(axis,r*Math.sin(polar));
+      const radius=r*Math.cos(polar);
+      const f=THREE.MathUtils.clamp((t-.07)/.86,0,1), dr=(r1-r0)*6*f*(1-f)/.86;
+      const db=3*(.081*(1-t)*(1-3*t)+.064*t*(2-3*t));
+      for(let k=0;k<=sides;k++){
+        const phi=k*2*Math.PI/sides, i=j*(sides+1)+k;
+        dir.copy(across).multiplyScalar(-Math.cos(phi)).addScaledVector(side,Math.sin(phi));
+        const axial=Math.sin(polar)-(dr+db*bend.dot(dir))/length;
+        n.copy(dir).multiplyScalar(Math.cos(polar)).addScaledVector(axis,axial).normalize();
+        N.setXYZ(i,n.x,n.y,n.z);
+        dir.multiplyScalar(radius).add(center);
+        P.setXYZ(i,dir.x,dir.y,dir.z);
+      }
+    }
+    P.needsUpdate=N.needsUpdate=true;
+  }
+  return {bind,solve,group,geo};
+}
+let neck;
+function reachNeck(amount,angle,preen){
+  const {bind:{pos,norm,skullSide,cut}}=neck;
+  const {position:P,normal:N}=skinGeo.attributes;
+  if(!neck.group.parent){
+    skinGeo.setIndex(cut);
+    body.add(neck.group);
+  }
+  const q=headG.quaternion;
+  headG.position.copy(skull).applyQuaternion(q).negate().add(preen.center);
+  neck.solve(_q.copy(ND).multiplyScalar(-.085).applyQuaternion(q).add(preen.center),amount);
+  for(const i of skin.idx){
+    const k=i*3;
+    _q.fromArray(pos,k);
+    _r.fromArray(norm,k);
+    if(skullSide[i]){
+      _q.sub(NP);
+      if(angle){
+        if(skin.jaw[i]) followHorn(_q,_r,lowerJaw,skin.jaw[i]);
+        if(skin.brow[i]) followHorn(_q,_r,upperJaw,skin.brow[i]);
+        _q.z-=.061*angle*skin.hollow[i];
+      }
+      _q.applyQuaternion(q).add(headG.position);
+      _r.applyQuaternion(q);
+    }else{
+      _q.x+=amount*skin.loft[k];
+      _q.y+=amount*skin.loft[k+1];
+      _q.z+=amount*skin.loft[k+2];
+    }
+    _q.toArray(P.array,k); _r.toArray(N.array,k);
+  }
+  P.needsUpdate=N.needsUpdate=true;
+}
+
 
 /* ---------- wind streaks ---------- */
 const WN=70, wpos=new Float32Array(WN*6), wps=[...Array(WN)].map(()=>({p:new V3(rnd()*6-3,rnd()*3.4-1.5,rnd()*6-3),l:0.25+rnd()*0.4}));
