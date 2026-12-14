@@ -138,10 +138,30 @@ class Rig:
                 shaft = np.exp(-(v/.11)**2)
                 grey = (.083+.034*(1-u)+.018*shaft+.014*np.cos(85*u-9*abs(v)))*(.93+.09*v)
                 c = grey[..., None]*[1, .99, 1.06]+ease(.77, 1, v*sign)[..., None]*[.37, .354, .336]
-                pos.append(p.reshape(-1, 3))
-                color.append(c.reshape(-1, 3))
-                faces.append(indices+(len(pos)-1)*u.size)
-                weights.append(self.pack({joint: np.ones(u.size)}))
+
+                def vane(points, colors):
+                    pos.append(points.reshape(-1, 3))
+                    color.append(colors.reshape(-1, 3))
+                    faces.append(indices+(len(pos)-1)*u.size)
+                    weights.append(self.pack({joint: np.ones(u.size)}))
+
+                # Rounded coverts on both faces of the wrist. Each shorter
+                # row rides on the shaft underneath and overlaps its neighbour.
+                edge = ease(.73, .99, abs(v))
+                tip = ease(.88, .995, u)
+                vane(p, c + edge[..., None]*[.092, .081, .067])
+                for row, ratio in enumerate((.546, .321)):
+                    shape = np.maximum(0, 1-(2*u-1)**4)**.56
+                    half = (.067 if primary else .057)*shape
+                    overhang = .05+.022*row+.04*np.sin(np.pi*t)+.022*t
+                    reach = length*(ratio+.037*np.cos(3.72*j)+.014*np.sin(j))
+                    center = root+(reach*u-overhang*(1-u))[..., None]*axis
+                    arc = .021+.019*row+.013*shape-.009*v*v-.008*u
+                    value = (.138+.028*row+.017*np.cos(3*v)-.029*tip+.012*np.cos(7*j)+.009*np.sin(92*u-8*abs(v)))
+                    mantle = value[..., None]*[1, .998, 1.04]+(.049*edge+.078*ease(.96, 1, u))[..., None]
+                    vane(center+(half*v)[..., None]*across+arc[..., None]*up, mantle)
+                    if row == 0:
+                        vane(center-(half*v)[..., None]*across-arc[..., None]*up, mantle*.95+.079)
         return tuple(map(np.concatenate, (pos, color, faces, weights)))
 
 

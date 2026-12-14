@@ -2271,7 +2271,7 @@ for(const side of sides){
   // A pale, translucent underside between the cream cutting edges.
   asset('Flights'+side).material.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
-      '#include <color_fragment>\nif(!gl_FrontFacing) diffuseColor.rgb=vec3(.32,.306,.29)+.83*diffuseColor.rgb;');
+      '#include <color_fragment>\nif(!gl_FrontFacing) diffuseColor.rgb=vec3(.22,.218,.215)+.86*diffuseColor.rgb;');
   };
   const {source}=flank.userData;
   for(const mesh of [flank,lining]){
@@ -2309,7 +2309,7 @@ function wingFrame(axis,normal){
   const x=new V3().crossVectors(y,z);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z));
 }
-function extendWing(side,sign){
+function extendWing(side,sign,mode){
   const arm=bones['Humerus'+side], ulna=bones['Ulna'+side], hand=bones['Hand'+side];
   const upper=new V3(sign,0,0), dorsal=new V3(0,1,0);
   const orient=(b,parent,axis,normal=dorsal)=>{
@@ -2318,47 +2318,59 @@ function extendWing(side,sign){
     b.quaternion.copy(parent).invert().multiply(target);
     return target;
   };
-  const a=orient(arm,restRotation,new V3(sign,.205,-.52));
-  const e=orient(ulna,a,new V3(sign,.12,.44));
-  const w=orient(hand,e,new V3(sign,-.2,-.25));
+  const lift=mode==='lift', down=mode==='droop'||mode==='chin', tucked=mode==='chin';
+  const axes=lift
+    ? [[.72,.66,-.51],[.53,.75,.05],[.53,-.046,-.89]]
+    : down ? [[tucked ? .44 : .66,-.35,-.87],[tucked ? .1 : -.12,-.69,.69],[tucked ? .07 : .37,-.38,-.9]]
+           : [[1,.205,-.52],[1,.12,.44],[1,-.2,-.25]];
+  const vectors=axes.map(([x,y,z])=>new V3(sign*x,y,z));
+  const top=lift?new V3(sign*.55,-.31,.74):down?new V3(sign,.11,.43):dorsal;
+  const a=orient(arm,restRotation,vectors[0],lift ? new V3(sign*.28,.15,.95) : top);
+  const e=orient(ulna,a,vectors[1],top);
+  const w=orient(hand,e,vectors[2],top);
   // The short overlapping coverts slide over the two folding joints.
   // Keep the outer patch continuous as the elbow opens into a shallow V.
-  const span=wingFrame(new V3(sign,.119,-.21),new V3(0,1,-.16))
-    .multiply(wingFrame(new V3(0,-.35,-1),upper).invert());
+  const span=mode==='spread'?wingFrame(new V3(sign,.119,-.21),new V3(0,1,-.16))
+    .multiply(wingFrame(new V3(0,-.35,-1),upper).invert())
+    :wingFrame(lift?new V3(sign,.757,-.45):new V3(sign*.72,-.90,-.53),
+      lift?new V3(sign*.53,-.30,.70):new V3(sign,.21,.45))
+      .multiply(wingFrame(new V3(0,-.35,-1),upper).invert());
   const elbow=ulna.position.clone().applyQuaternion(a);
   const wrist=hand.position.clone().applyQuaternion(e).add(elbow);
   for(const [row,frame,pivot] of [['Secondary',e,elbow],['Primary',w,wrist]]){
     const ctrl=bones[row+'Coverts'+side], inv=frame.clone().invert();
     ctrl.position.copy(ulna.position);
     if(row==='Primary') ctrl.position.add(hand.position);
-    ctrl.position.applyQuaternion(span).sub(pivot).applyQuaternion(inv);
+    const gather=lift ? .842 : down ? .856 : 1;
+    ctrl.position.multiplyScalar(gather).applyQuaternion(span).sub(pivot).applyQuaternion(inv);
+    // Gather the long axis, allowing the mantle to thicken as it folds.
+    ctrl.scale.set(1 / Math.sqrt(gather), 1, gather);
     ctrl.quaternion.copy(inv).multiply(span);
     for(let j=0;j<9;j++){
       const t=j/8, b=bones[row+j+side];
-      const v=row==='Primary'?new V3(sign*(.28+.785*t),-.48-.102*t,-1+.53*t)
-        :new V3(sign*(-.48+.69*t),-.52,-1);
-      orient(b,frame,v);
+      const primary=row==='Primary';
+      let v, normal;
+      if(lift){
+        v=primary?new V3(sign*(.046+.51*t),-1,-.31-.18*t)
+                 :new V3(sign*(-.26+.23*t),-1,-.36+.1*t);
+        normal=new V3(sign*.87,.20,.80);
+      }else if(down){
+        v=primary?new V3(sign*(tucked ? .10 : .028+.137*t),-.908,-.46-.135*t)
+                 :new V3(sign*(tucked ? .13 : .24-.11*t),-.91,-.60+.11*t);
+        normal=new V3(sign,-.12,tucked ? .25 : .70);
+      }else{
+        v=primary?new V3(sign*(.28+.785*t),-.48-.102*t,-1+.53*t)
+                 :new V3(sign*(-.48+.69*t),-.52,-1);
+      }
+      orient(b,frame,v,normal);
     }
   }
   asset('Flights'+side).visible=true;
 }
 
-
 function openWing(side,mode){
-  const arm=bones['Humerus'+side], ulna=bones['Ulna'+side], hand=bones['Hand'+side];
-  const sign=side==='L'?1:-1;
   asset('Flank'+side).visible=asset('Lining'+side).visible=true;
-  if(mode==='droop'){
-    arm.rotation.set(-.611,-sign*.39,sign*.33,'YXZ');
-    ulna.rotation.x=.12;
-    hand.rotation.x=-.24;
-  }else if(mode==='lift'){
-    arm.rotation.set(1.36,-sign*.85,sign*.20,'YXZ');
-    ulna.rotation.x=-.44;
-    hand.rotation.x=-.46;
-  }else{
-    extendWing(side,sign);
-  }
+  extendWing(side,side==='L'?1:-1,mode);
 }
 // Seat the leading claw on the finished chin surface, below the
 // commissure. Use a skull-bound vertex so the landmark stays rigid.
@@ -2381,9 +2393,7 @@ function balance(scratch){
   plant('R');
   const goal=new V3(), rotation=new THREE.Quaternion();
   if(scratch){
-    openWing('L','droop');
-    // Thread the foot around the outside of the folded hand.
-    bones.HumerusL.rotation.y=-.23;
+    openWing('L','chin');
     skullPoint.set(.047,.260,.515);
     skullRotation.setFromEuler(gaze.set(-.63,.52,-.48));
     chinPoint??=chinLandmark();
@@ -2421,6 +2431,8 @@ function resetPose(){
   for(const side of sides){
     bones['PrimaryCoverts'+side].position.setScalar(0);
     bones['SecondaryCoverts'+side].position.setScalar(0);
+    bones['PrimaryCoverts'+side].scale.setScalar(1);
+    bones['SecondaryCoverts'+side].scale.setScalar(1);
     asset('Flights'+side).visible=asset('Flank'+side).visible=asset('Lining'+side).visible=false;
   }
 }
