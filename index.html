@@ -2341,9 +2341,9 @@ function makeNeck(){
   const bow1=.126, bow2=.107;
   function solve(end,puff){
     const dip=ss(.391,.264,end.y)*ss(.668,.501,end.z);
-    const lift=preen.underWing;
-    shoulder.set(.153*(preen.left-preen.right)*lift,
-      .212-.068*dip-.09*lift,.525-.084*dip-.112*lift+.056*ss(.652,.529,end.z));
+    const lift=preen.underWing+.59*preen.shoulder;
+    shoulder.set(.153*(preen.left-preen.right)*preen.underWing,
+      .212-.068*dip-.09*lift,.525-.084*dip-.112*lift-.065*preen.shoulder+.056*ss(.652,.529,end.z));
     axis.subVectors(end,shoulder);
     const length=axis.length();
     axis.normalize();
@@ -2399,6 +2399,10 @@ function makeNeck(){
 // Keep positive thickness even at maximum compression.
 const mantleAxis=new V3();
 function yieldMantle(p,n){
+  // The low flank stays planted while the shoulder above it yields.
+  // Ease out the compression around the contact patch, including its down.
+  const free=preen.flank ? preen.flank*ss(.295,.072,p.distanceTo(preen.flankPoint)) : 0;
+  if(free===1) return;
   const open=p.x>0 ? preen.left : preen.right;
   if(open){
     const scale=1-open*(.066+.218*ss(.25,-.37,p.z))*ss(-.49,-.259,p.z)*ss(.47,.19,p.z);
@@ -2422,7 +2426,7 @@ function yieldMantle(p,n){
   const a=mantleAxis, c=preen.center;
   const tuck=ss(.658,.49,c.z);
   if(tuck){
-    p.z-=.057*tuck*ss(-.32,.26,p.y)*ss(.206,.63,p.z);
+    p.z-=.057*(1-free)*tuck*ss(-.32,.26,p.y)*ss(.206,.63,p.z);
   }
   const x=p.x-c.x,y=p.y-c.y,z=p.z-c.z;
   const depth=-(a.x*x+a.y*y+a.z*z);
@@ -2431,7 +2435,7 @@ function yieldMantle(p,n){
   const start=.407+.014*preen.underWing-curvature*radial;
   if(depth>=start) return;
   const k=1/(1+6.7*(start-depth));
-  const offset=(start-depth)*(1-k);
+  const offset=(start-depth)*(1-k)*(1-free);
   p.addScaledVector(a,-offset);
   if(n){
     const w=n.dot(a)*(1/(k*k)-1);
@@ -2453,7 +2457,7 @@ function reachNeck(amount,angle,preen){
   headG.position.copy(skull).applyQuaternion(q).negate().add(preen.center);
   mantleAxis.copy(preen.center).sub(new V3(0,.02-.092*preen.underWing,.28)).normalize();
   // Sink the collar along its own axis to keep the far breast round.
-  if(preen.underWing) mantleAxis.lerp(ND,.58*preen.underWing).normalize();
+  if(preen.underWing || preen.shoulder) mantleAxis.lerp(ND,.58*preen.underWing+.21*preen.shoulder).normalize();
   neck.solve(_q.copy(ND).multiplyScalar(-.035).applyQuaternion(q).add(preen.center),amount);
   for(const i of skin.idx){
     const k=i*3;
@@ -2961,8 +2965,8 @@ function makePreenWing(side,faces,indices){
   let previous=null;
   function move(t,detached=false){
     let name,k=0;
-    for(const [at,site] of bouts){
-      if(site.side!==side || site.name==='breast') continue;
+    for(const [at,site] of preen.bouts){
+      if(site.side!==side || !site.wing) continue;
       const u=t-at;
       if(u<=-15 || u>=60) continue;
       k=ss(-15,0,u)*ss(60,45,u);
@@ -2991,7 +2995,8 @@ let wingRig;
 
 // Author in 120ths of a second so half frames at 60 Hz do not accumulate.
 function tract(name,side,x,y,z,yaw,pitch,tilt,flow){
-  const site={name,side,anchor:new V3(x*side,y,z),yaw:yaw*side,pitch,tilt:tilt*side,
+  const wing=name==='shoulder' || name==='primaries' || name==='under-wing';
+  const site={name,side,wing,anchor:new V3(x*side,y,z),yaw:yaw*side,pitch,tilt:tilt*side,
     flow:new V3(flow[0]*side,flow[1],flow[2]).normalize()};
   return site;
 }
@@ -2999,7 +3004,14 @@ const breast=side=>tract('breast',side,.062,.033,.908,2,84,17,[-.12,-1,.04]);
 const scapula=side=>tract('shoulder',side,.389,.259,.401,121,20,0,[.16,-.39,-1]);
 const comb=side=>tract('primaries',side,.571,.103,.375,127,33,3,[.12,-.48,-1]);
 const under=side=>tract('under-wing',side,.47,.315,.135,157,-6,0,[.14,-.86,-.8]);
-const bouts=[
+const flank=side=>tract('flank',side,.298,-.026,.701,32,72,18,[.12,-.74,-1]);
+// Groups of short combs on one side, crossing the breast between turns.
+const buttonBouts=[
+  [48,breast(1)], [123,scapula(-1)], [198,flank(-1)], [273,breast(-1)],
+  [348,scapula(1)], [423,flank(1)], [498,breast(1)], [573,flank(-1)]
+];
+// Keep the original approach to both wing poses for the isolated freeze hook.
+const studyBouts=[
   [48,breast(1)], [123,scapula(-1)], [198,under(-1)], [273,breast(-1)],
   [348,scapula(1)], [423,comb(1)], [498,under(1)], [573,under(-1)]
 ];
@@ -3007,14 +3019,16 @@ const scratchAt=687, shakeAt=821, preenEnd=(shakeAt+131)/120;
 const preenFrames={breast:36,shoulder:186,primaries:223,'under-wing':111,scratch:362,ruffle:441};
 const preenButton=$('bPreen');
 let preen=null;
-preenButton.addEventListener('click',()=>{
+preenButton.addEventListener('click',()=>startPreen(buttonBouts));
+function startPreen(bouts){
   if(preen || sleep || yawn) return;
   neck??=makeNeck();
   wingRig??=splitWings();
   exposeFlanks(true);
+  preen={t:0,center:new V3(),angle:0,contact:null,bouts,keys:preenTimeline(bouts)};
   for(const [start,site] of bouts){
     if(site.sample) continue;
-    if(site.name==='breast') site.sample=preenPatch(site.anchor);
+    if(!site.wing) site.sample=preenPatch(site.anchor);
     else{
       const arm=wingRig.arms[+(site.side>0)];
       arm.move(start+12,true);
@@ -3022,10 +3036,9 @@ preenButton.addEventListener('click',()=>{
       arm.move(0);
     }
   }
-  preen={t:0,center:new V3(),angle:0,contact:null};
   preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=true;
   head.ty=head.tp=head.tr=0;
-});
+}
 function preenPose(x,y,z,yaw,pitch,tilt,lean=0,shift=0){
   const d=Math.PI/180;
   // Bow first, turn about the vertical, then incline the whole arc.
@@ -3060,18 +3073,6 @@ function stroke(site,u,contact){
   return pose;
 }
 const home=()=>preenPose(0,.405-.025*env.loft,.754-.027*env.loft,0,0,0);
-const preenKeys=[[18,home]];
-for(const [start,site] of bouts){
-  const last=preenKeys[preenKeys.length-1][2];
-  if(last){
-    const turn=last.name==='breast'?site.side:last.side;
-    const both=last.name!=='breast' && site.name!=='breast' && last.side===site.side;
-    // Check over the same shoulder on the way out from under the wing.
-    const look=(both || last.name==='under-wing') ? 65 : 59;
-    preenKeys.push([start-15,()=>preenPose(.069*turn,.489,.702,look*turn,2,-4*turn,.045)]);
-  }
-  preenKeys.push([start,()=>stroke(site,0,false),site],[start+45,()=>stroke(site,1,false),site]);
-}
 // The right foot bears the weight. Swing the left hock clear of the
 // dropped wing, then bring the pads up along the cheek. Rotate the actual
 // scaled shank and toes about the pad, preserving the grip on return.
@@ -3130,14 +3131,30 @@ function flickTail(angle){
 
 const scratchPose=()=>preenPose(.168,.398,.737,67,-13,3,.033,.118);
 const shakePose=()=>preenPose(.047,.404,.747,-15,16,-4,.158);
-preenKeys.push([649,()=>preenPose(0,.462,.725,-45,-4,1)],
-  [scratchAt,scratchPose],[scratchAt+68,scratchPose],[shakeAt-20,home],
-  [shakeAt+27,shakePose],[shakeAt+108,shakePose],[preenEnd*120,home]);
+function preenTimeline(bouts){
+  const preenKeys=[[18,home]];
+  for(const [start,site] of bouts){
+    const last=preenKeys[preenKeys.length-1][2];
+    if(last){
+      const turn=last.name==='breast'?site.side:last.side;
+      const both=last.name!=='breast' && site.name!=='breast' && last.side===site.side;
+      // Check over the same shoulder on the way out from under the wing.
+      const look=(both || last.name==='under-wing') ? 65 : 59;
+      preenKeys.push([start-15,()=>preenPose(.069*turn,.489,.702,look*turn,2,-4*turn,.045)]);
+    }
+    preenKeys.push([start,()=>stroke(site,0,false),site],[start+45,()=>stroke(site,1,false),site]);
+  }
+  preenKeys.push([649,()=>preenPose(0,.462,.725,-45,-4,1)],
+    [scratchAt,scratchPose],[scratchAt+68,scratchPose],[shakeAt-20,home],
+    [shakeAt+27,shakePose],[shakeAt+108,shakePose],[preenEnd*120,home]);
+  return preenKeys;
+}
 function updatePreen(){
   const t=Math.min(preenEnd*120-1e-6,preen.t*120+1e-7);
   preen.right=wingRig.arms[0].move(t);
   preen.left=wingRig.arms[1].move(t);
   shellU.uWings.value.set(preen.left,preen.right);
+  const preenKeys=preen.keys;
   const i=preenKeys.findIndex(k=>k[0]>t);
   const [a,start,from]=preenKeys[i-1], [b,end,to]=preenKeys[i];
   preen.angle=0; preen.contact=null;
@@ -3159,9 +3176,15 @@ function updatePreen(){
   }
   // Shift the weight around the hips while the feet stay on the perch.
   const opening=preen.right-preen.left;
+  const flankSite=to?.name==='flank' ? to : from?.name==='flank' ? from : null;
+  preen.flank=flankSite ? (from===to ? 1 : to===flankSite ? ss(a,b,t) : ss(b,a,t)) : 0;
+  preen.flankPoint=flankSite?.anchor;
   const lifting=to?.name==='under-wing', lowering=from?.name==='under-wing';
   preen.underWing=lifting && lowering ? 1 : lifting ? ss(a,b,t) : lowering ? ss(b,a,t) : 0;
   pose.rotation.y=t<scratchAt-33 ? opening*(.299-.391*ss(.366,.22,goal.center.y)-.028*preen.underWing) : 0;
+  // Carry the nape toward the working shoulder on the short combs.
+  preen.shoulder=preen.bouts===buttonBouts && t<scratchAt-33 ? Math.abs(opening) : 0;
+  pose.rotation.y+=.428*opening*preen.shoulder;
   pose.rotation.x+=goal.lean;
   pose.rotation.z+=goal.shift;
   if(t>=shakeAt && !preen.shook){ preen.shook=true; shake.t=0; }
@@ -3248,7 +3271,7 @@ function frame(){
   }
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
-  env.reaching=!!preen && preen.t*120>preenKeys[0][0];
+  env.reaching=!!preen && preen.t*120>preen.keys[0][0];
   if(env.reaching){
     updatePreen();
     env.jaw=preen.angle;

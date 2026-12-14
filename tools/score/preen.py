@@ -313,15 +313,20 @@ function sample(){
     distance,bodyFlips,neckFlips,wingFlips,overlap:env.reaching?overlap(neck.bind):0,
     jaw:env.jaw,rotation:headG.quaternion.toArray()});
 }
-function advance(n){
+// The two wing studies share a separate replay. The live audit always
+// clicks the real button, including when a study has the same timestamp.
+window.wingStudies=typeof studyBouts==='undefined'?[]:['primaries','under-wing'];
+function advance(n,study=false){
   if(n<tick) throw Error('Replay poses in chronological order');
   if(!tick){
     if(window.auditMotion){measureHead=headMeter();restArea=measureHead();}
-    preenButton.click();
+    if(study) startPreen(studyBouts);
+    else preenButton.click();
   }
   while(tick<n){frame();tick++;if(window.auditMotion) sample();}
 }
-window.preenPose=name=>{advance(poseFrames[name]);return landmarks();};
+window.preenPose=name=>{advance(poseFrames[name],window.wingStudies.includes(name));return landmarks();};
+window.frozenHeadPixels=()=>{measureHead??=headMeter();return measureHead();};
 window.preenSchedule=poseFrames;
 window.finishPreen=()=>{
   while((preen||shake.t>=0)&&tick<3600) advance(tick+1);
@@ -394,14 +399,20 @@ async def capture(path, out, visual_only, vlm):
     src = path.read_text().replace(start, HOOK + start, 1)
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(args=score.GL_ARGS)
-        pg = await score.open_page(browser, score.prep(src))
-        # Shader compilation failures appear as console errors, not
-        # page exceptions. Do not score a partially rendered bird.
-        pg.on('console', lambda m: pg.errs.append(m.text) if m.type == 'error' else None)
-        frames = await pg.evaluate('window.preenSchedule')
-        await pg.evaluate('flag=>window.auditMotion=flag', not visual_only)
+        async def replay():
+            page = await score.open_page(browser, score.prep(src))
+            # Shader compilation failures appear as console errors.
+            page.on('console', lambda m: page.errs.append(m.text) if m.type == 'error' else None)
+            return page
+
+        live = await replay()
+        frames = await live.evaluate('window.preenSchedule')
+        studies = await live.evaluate('window.wingStudies')
+        frozen = await replay() if studies else None
+        await live.evaluate('flag=>window.auditMotion=flag', not visual_only)
         results = {}
         for name in sorted(TARGET, key=frames.get):
+            pg = frozen if name in studies else live
             el = math.radians(TARGET[name][0])
             # The approved shoulder drawing looks down the back, with
             # Mona's left on screen right. Reflect the rear projection
@@ -422,10 +433,14 @@ async def capture(path, out, visual_only, vlm):
             if vlm:
                 await activity_sheet(pg, name, out)
             results[name]['frame'] = frames[name]
-        trace = [] if visual_only else await pg.evaluate('window.finishPreen()')
+            results[name]['source'] = 'study' if name in studies else 'button'
+            if name in studies and not visual_only:
+                results[name]['head_pixels'] = await pg.evaluate('window.frozenHeadPixels()')
+        trace = [] if visual_only else await live.evaluate('window.finishPreen()')
         await browser.close()
-        if pg.errs:
-            raise RuntimeError(pg.errs)
+        for pg in (live, frozen):
+            if pg and pg.errs:
+                raise RuntimeError(pg.errs)
     return results, trace
 
 
@@ -550,7 +565,11 @@ def visibility(trace, poses):
         return result
 
     for pose in poses.values():
-        pose['visible'] = trace[pose['frame']-1]['visible']
+        if pose['source'] == 'study':
+            pixels = pose.pop('head_pixels')
+            pose['visible'] = {v: round(pixels[v]/ref, 5) for v, ref in rest.items()}
+        else:
+            pose['visible'] = trace[pose['frame']-1]['visible']
     spans = []
     for site, group in groupby(trace, key=lambda f: (f['site'], f['side'])):
         rows = list(group)
