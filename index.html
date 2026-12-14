@@ -1688,6 +1688,10 @@ class FeatherLayer{
         ly+=env.loft*this.loft[i3+1];
         lz+=env.loft*this.loft[i3+2];
       }
+      if(env.reaching && m && !k){
+        yieldMantle(_q.set(lx,ly,lz));
+        lx=_q.x; ly=_q.y; lz=_q.z;
+      }
       const wx=e[0]*lx+e[4]*ly+e[8]*lz+e[12], wy=e[1]*lx+e[5]*ly+e[9]*lz+e[13], wz=e[2]*lx+e[6]*ly+e[10]*lz+e[14];
       const tx=e[0]*Tx+e[4]*Ty+e[8]*Tz, ty=e[1]*Tx+e[5]*Ty+e[9]*Tz, tz=e[2]*Tx+e[6]*Ty+e[10]*Tz;
       const nx=e[0]*Nx+e[4]*Ny+e[8]*Nz, ny=e[1]*Nx+e[5]*Ny+e[9]*Nz, nz=e[2]*Nx+e[6]*Ny+e[10]*Nz;
@@ -2299,7 +2303,7 @@ function makeNeck(){
     chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,bow1);
     chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,bow2);
     chain.v3.copy(end);
-    const r0=.306+.026*puff, r1=.163;
+    const r0=.316+.037*puff, r1=.196;
     for(let j=0;j<=rows;j++){
       const t=THREE.MathUtils.clamp((rows-cap-j)/(rows-2*cap),0,1);
       chain.getPoint(t,center);
@@ -2331,6 +2335,28 @@ function makeNeck(){
   }
   return {bind,solve,group,geo};
 }
+// The shoulder yields to the skull. In each column parallel to the
+// compression axis, progressively shorten the space above the breast.
+// Keep positive thickness even at maximum compression.
+const mantleAxis=new V3();
+function yieldMantle(p,n){
+  const a=mantleAxis, c=preen.center;
+  const x=p.x-c.x,y=p.y-c.y,z=p.z-c.z;
+  const depth=-(a.x*x+a.y*y+a.z*z);
+  const radial=x*x+y*y+z*z-depth*depth;
+  const start=.421-1.41*radial;
+  if(depth>=start) return;
+  const k=1/(1+6.7*(start-depth));
+  const offset=(start-depth)*(1-k);
+  p.addScaledVector(a,-offset);
+  if(n){
+    const w=n.dot(a)*(1/(k*k)-1);
+    n.addScaledVector(a,w*(1-2.82*depth));
+    n.x-=w*2.82*x; n.y-=w*2.82*y; n.z-=w*2.82*z;
+    n.normalize();
+  }
+}
+
 let neck;
 function reachNeck(amount,angle,preen){
   const {bind:{pos,norm,loft,skullSide,cut}}=neck;
@@ -2341,6 +2367,7 @@ function reachNeck(amount,angle,preen){
   }
   const q=headG.quaternion;
   headG.position.copy(skull).applyQuaternion(q).negate().add(preen.center);
+  mantleAxis.copy(preen.center).sub(new V3(0,.02,.28)).normalize();
   neck.solve(_q.copy(ND).multiplyScalar(-.085).applyQuaternion(q).add(preen.center),amount);
   for(const i of skin.idx){
     const k=i*3;
@@ -2359,6 +2386,7 @@ function reachNeck(amount,angle,preen){
       _q.x+=amount*loft[k];
       _q.y+=amount*loft[k+1];
       _q.z+=amount*loft[k+2];
+      yieldMantle(_q,_r);
     }
     _q.toArray(P.array,k); _r.toArray(N.array,k);
   }
@@ -2564,13 +2592,14 @@ function preenPatch(anchor){
   for(let i=0;i<I.length;i+=3){
     if(!skullSide[I[i]] && q.fromArray(P0,3*I[i]).distanceToSquared(anchor)<.21*.21) faces.push(I[i],I[i+1],I[i+2]);
   }
-  function vertex(p,i){
+  function vertex(p,i,posed){
+    if(posed) return p.fromArray(skinGeo.attributes.position.array,i);
     p.set(P0[i]+env.loft*loft[i],P0[i+1]+env.loft*loft[i+1],P0[i+2]+env.loft*loft[i+2]);
   }
   return (point,hit,outward)=>{
     let best=Infinity;
     for(let i=0;i<faces.length;i+=3){
-      vertex(tri.a,faces[i]*3); vertex(tri.b,faces[i+1]*3); vertex(tri.c,faces[i+2]*3);
+      vertex(tri.a,faces[i]*3,!hit); vertex(tri.b,faces[i+1]*3,!hit); vertex(tri.c,faces[i+2]*3,!hit);
       tri.closestPointToPoint(point,q);
       const d=q.distanceToSquared(point);
       if(d<best){ best=d; closest.copy(q); tri.getNormal(normal); }
@@ -2580,11 +2609,24 @@ function preenPatch(anchor){
     return Math.sqrt(best)*(q.subVectors(point,closest).dot(normal)<0?-1:1);
   };
 }
-const preenSites=[
-  {name:'breast',at:.87,anchor:new V3(.195,-.036,.813),flow:new V3(-.14,-1,-.41),angles:[25,121,-10],cant:-18},
-  {name:'back',at:3.10,anchor:new V3(-.274,.268,.092),flow:new V3(.09,-.65,-1),angles:[-180,57,-52],cant:0},
-  {name:'flank',at:5.96,anchor:new V3(.358,.104,.436),flow:new V3(-.05,-.48,-1),angles:[196,55,72],cant:25}
+// Author in 120ths of a second so half frames at 60 Hz do not accumulate.
+const preenSites=[];
+function tract(name,side,x,y,z,yaw,pitch,tilt,flow){
+  const site={name,side,anchor:new V3(x*side,y,z),yaw:yaw*side,pitch,tilt:tilt*side,
+    flow:new V3(flow[0]*side,flow[1],flow[2]).normalize()};
+  preenSites.push(site);
+  return site;
+}
+const breast=side=>tract('breast',side,.046,.051,.908,2,84,16,[-.12,-1,.04]);
+const scapula=side=>tract('shoulder',side,.328,.267,.353,149,26,2,[.16,-.39,-1]);
+const comb=side=>tract('primaries',side,.38,.235,.241,141,29,3,[.12,-.48,-1]);
+const under=side=>tract('under-wing',side,.365,.247,.375,126,26,1,[.14,-.86,-.8]);
+const bouts=[
+  [48,breast(1)], [123,scapula(-1)], [198,under(-1)], [273,breast(-1)],
+  [348,scapula(1)], [423,comb(1)], [498,under(1)], [573,under(-1)]
 ];
+const scratchAt=687, shakeAt=821, preenEnd=(shakeAt+131)/120;
+const preenFrames={breast:36,shoulder:186,primaries:223,'under-wing':111,scratch:362,ruffle:441};
 const preenButton=$('bPreen');
 let preen=null;
 preenButton.addEventListener('click',()=>{
@@ -2595,24 +2637,20 @@ preenButton.addEventListener('click',()=>{
   preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=true;
   head.ty=head.tp=head.tr=0;
 });
-function preenPose(x,y,z,yaw,pitch,roll){
+function preenPose(x,y,z,yaw,pitch,tilt,lean=0,shift=0){
   const d=Math.PI/180;
-  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch*d,yaw*d,roll*d,'YXZ'));
-  return {center:new V3(x,y,z),q};
+  // Bow first, turn about the vertical, then incline the whole arc.
+  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch*d,yaw*d,tilt*d,'ZYX'));
+  return {center:new V3(x,y,z),q,lean,shift};
 }
 function stroke(site,u,contact){
-  // Two short combs down the same tract. Lift between the two passes.
-  const beat=u*2, f=beat>=1?beat-1:beat;
-  const lift=ss(.68,.84,f)*(1-ss(.84,1,f));
-  const travel=ss(0,.73,f)-ss(.73,1,f);
-  const s=travel-.5, [yaw,pitch,roll]=site.angles;
-  const pose=preenPose(0,0,0,yaw+3*s,pitch+3*s,roll-5*s);
-  // Cant around the line to the tip without pulling it off the tract.
-  pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(billTip.clone().sub(skull).normalize(),site.cant*Math.PI/180));
+  const f=ss(0,1,u)-.5;
+  const bow=site.name==='breast';
+  const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,bow?-.049:.11,bow?.025*site.side:.036*site.side);
   const hit=new V3(), n=new V3();
-  const target=site.anchor.clone().addScaledVector(site.flow,.075*s);
+  const target=site.anchor.clone().addScaledVector(site.flow,.049*f);
   site.sample(target,hit,n);
-  const gape=contact ? (1-lift)*Math.sin(beat*4*Math.PI)**2*.084 : 0;
+  const gape=contact ? .076*Math.sin((u*2.5+.12)*Math.PI)**2*ss(1,.96,u)*ss(0,.06,u) : 0;
   if(contact) preen.angle=gape;
   if(contact) poseBill(gape);
   const tip=joint=>{
@@ -2621,58 +2659,57 @@ function stroke(site,u,contact){
     return v.sub(skull).applyQuaternion(pose.q);
   };
   const upper=tip(upperJaw), lower=tip(lowerJaw);
-  // Allow .0016 for the inner layer of down above the skin. Pin the nearer mandible and compensate
-  // for the small tip displacement from the two bill hinges.
+  // Pin the nearer mandible just above the skin, within the innermost down.
   const near=upper.dot(n)<lower.dot(n) ? upper : lower;
-  pose.center.copy(hit).sub(near).addScaledVector(n,.0016+.046*lift);
-  if(contact && !lift) preen.contact={site,hit,n,gape};
+  pose.center.copy(hit).sub(near).addScaledVector(n,.0016);
+  if(contact) preen.contact={site,hit,n,gape};
   return pose;
 }
-// The entry and exit waypoints double as clearance controls. Stroke
-// endpoints are evaluated at the current puff, even during the approach.
-const bout=1.15, preenEnd=8.24;
 const home=()=>preenPose(0,.405-.025*env.loft,.754-.027*env.loft,0,0,0);
-const up=()=>preenPose(.194,.503,.884,11,47,-8);
-const over=()=>preenPose(-.248,.669,.543,-99,6,-11);
-const reach=()=>preenPose(.52,.54,.693,151,20,39);
-const acrossShoulder=()=>preenPose(.248,.669,.543,99,6,11);
-const preenKeys=[
-  [.20,home],[.54,up],[2.36,up],[2.56,()=>preenPose(.015,.637,.784,-35,4,-9)],
-  [2.78,over],[4.55,over],[4.96,()=>preenPose(.006,.516,.82,1,-5,3)],
-  [5.34,acrossShoulder],[5.65,reach],[7.45,reach],[7.77,acrossShoulder],[preenEnd,home]
-];
-for(const site of preenSites){
-  preenKeys.push([site.at,()=>stroke(site,0,false),site],
-    [site.at+bout,()=>stroke(site,1,false),site]);
+const preenKeys=[[18,home]];
+for(const [start,site] of bouts){
+  const last=preenKeys[preenKeys.length-1][2];
+  if(last){
+    const turn=last.name==='breast'?site.side:last.side;
+    const both=last.name!=='breast' && site.name!=='breast' && last.side===site.side;
+    preenKeys.push([start-15,()=>preenPose(.069*turn,.489,.702,(both?94:64)*turn,6,-4*turn,.045)]);
+  }
+  preenKeys.push([start,()=>stroke(site,0,false),site],[start+45,()=>stroke(site,1,false),site]);
 }
-preenKeys.sort((a,b)=>a[0]-b[0]);
+const scratchPose=()=>preenPose(.091,.387,.774,79,-21,5,.04,.07);
+const shakePose=()=>preenPose(.01,.41,.737,-13,17,-4,.175);
+preenKeys.push([649,()=>preenPose(0,.462,.725,-45,-4,1)],
+  [scratchAt,scratchPose],[scratchAt+68,scratchPose],[shakeAt-20,home],
+  [shakeAt+27,shakePose],[shakeAt+108,shakePose],[preenEnd*120,home]);
 function updatePreen(){
-  const t=preen.t;
-  const i=preenKeys.findIndex(k=>k[0]>=t);
+  const t=Math.min(preenEnd*120-1e-6,preen.t*120+1e-7);
+  const i=preenKeys.findIndex(k=>k[0]>t);
   const [a,start,from]=preenKeys[i-1], [b,end,to]=preenKeys[i];
   preen.angle=0; preen.contact=null;
   let goal;
   if(from && from===to){
-    goal=stroke(from,(t-a)/bout,true);
+    goal=stroke(from,(t-a)/(b-a),true);
   }else{
     goal=start();
     const next=end(), f=ss(a,b,t);
     goal.center.lerp(next.center,f); goal.q.slerp(next.q,f);
-    const arc=4*f*(1-f), site=from||to;
-    if(site?.name==='breast') goal.center.z+=.094*arc;
-    if(site?.name==='back') goal.center.y+=.057*arc;
-    if(start===over || end===acrossShoulder || end===home) goal.center.y+=.038*arc;
+    goal.lean+=(next.lean-goal.lean)*f;
+    goal.shift+=(next.shift-goal.shift)*f;
+    const arc=4*f*(1-f);
+    if(from || to){
+      goal.center.y+=.038*arc;
+      goal.center.z+=.045*arc;
+    }
     poseBill(0);
   }
-  // Transfer a little weight over the feet during each tuck.
-  const crouch=ss(.38,.84,t)*ss(2.49,2.02,t);
-  const lean=ss(2.64,3.09,t)*ss(4.88,4.31,t);
-  const flank=ss(5.27,5.92,t)*ss(7.75,7.19,t);
-  pose.rotation.x-=.04*lean+.195*crouch;
-  pose.rotation.z+=.106*crouch+.08*(flank-lean);
+  pose.rotation.x+=goal.lean;
+  pose.rotation.z+=goal.shift;
+  if(t>=shakeAt && !preen.shook){ preen.shook=true; shake.t=0; }
+  if(preen.shook) goal.q.premultiply(body.quaternion.clone().invert());
   preen.center.copy(goal.center);
   headG.quaternion.copy(goal.q);
 }
+
 
 function updateHead(dt){
   const t=env.time;
@@ -2683,8 +2720,7 @@ function updateHead(dt){
       neck.group.removeFromParent();
       preen=null;
       preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=false;
-      shake.t=0;
-      head.next=t+1.22;
+      head.next=t+.42;
     }
   }
   if(yawn) updateYawn(dt);
@@ -2707,7 +2743,7 @@ function frame(){
   // Leave the slider at the awake setting. The sleeping bird can
   // fluff up independently, even if the user adjusts it mid-nap.
   let pt=+puffEl.value;
-  if(preen) pt+=.405*(1-pt);
+  if(preen) pt+=.60*(1-pt);
   if(yawn) pt+=.21*(1-pt)*yawn.stretch;
   if(fluff>0) pt=THREE.MathUtils.lerp(pt,Math.max(pt,.92),fluff);
   if(shake.t>=0&&shake.t<0.9) pt=1;
@@ -2741,7 +2777,7 @@ function frame(){
   }
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
-  env.reaching=!!preen && preen.t>preenKeys[0][0];
+  env.reaching=!!preen && preen.t*120>preenKeys[0][0];
   if(env.reaching){
     updatePreen();
     env.jaw=preen.angle;
