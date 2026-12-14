@@ -1,0 +1,165 @@
+"""Swept, skinned passerine legs. Units and axes are those of mona.glb.
+
+Keep the approved centre lines and scutes in the bind pose. The sole is
+fitted to the elliptic rail before skinning, never clamped during motion.
+"""
+import numpy as np
+
+
+def ease(a, b, x):
+    t = np.clip((x-a)/(b-a), 0, 1)
+    return t*t*(3-2*t)
+
+
+def mix(a, b, t):
+    return a+(b-a)*t
+
+
+def unit(v):
+    return v / np.maximum(1e-12, np.linalg.norm(v, axis=-1, keepdims=True))
+
+
+def bump(x, w):
+    return np.exp(-(x/w)**2)
+
+
+def scute(u, n):
+    phase = u+.083*np.sin(u*1.74)-.29*n*n
+    return ease(-.42, .52, n)*(.5+.5*np.cos(2*np.pi*phase))**3
+
+
+def arc_path(points):
+    """Centripetal Catmull-Rom with arc-length sampling."""
+    p = np.array([2*points[0]-points[1], *points, 2*points[-1]-points[-2]])
+    d = np.sqrt(np.linalg.norm(np.diff(p, axis=0), axis=1))[:, None]
+    v = np.diff(p, axis=0)/d
+    m = v[1:]+v[:-1]-(p[2:]-p[:-2])/(d[1:]+d[:-1])
+
+    def curve(t):
+        u = t*(len(points)-1)
+        i = np.minimum(u.astype(int), len(points)-2)
+        f = (u-i)[..., None]
+        return mix(p[i+1], p[i+2], f*f*(3-2*f)) + d[1+i]*f*(1-f)*((1-f)*m[i]-f*m[i+1])
+
+    t = np.linspace(0, 1, 201)
+    length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(curve(t), axis=0), axis=1))]
+    return lambda u: curve(np.interp(u, length/length[-1], t))
+
+
+def feet(rig, meta):
+    points, colors, triangles, weights = [], [], [], []
+    contacts = []
+    dx, dy, dz = meta['ankleOffset']
+    center = np.mean(meta['legRoots'], axis=0)+[0, dy-.014-.144-.031, dz-.003-.008]
+    rig.rail = dict(center=center.tolist(), radius=.144, depth=.346, contacts=contacts)
+
+    def wood(z):
+        return center[1]+.144*np.sqrt(np.maximum(0, 1-((z-center[2])/.346)**2))
+
+    def rgb(h):
+        return ((np.array(list(bytes.fromhex(h)))/255+.055)/1.055)**2.4
+    coral, light, nail, sole = map(rgb, ('d8776e', 'ffb6a6', 'f0cbad', 'a7514e'))
+
+    def rings(p, c, bones, cuts, t, width):
+        rows, sides = p.shape[:2]
+        k = np.arange((rows-1)*sides)
+        l = k+1-sides*((k+1) % sides == 0)
+        triangles.append(np.stack((k, l, k+sides, l, l+sides, k+sides), axis=1).reshape(-1, 3)
+                         + sum(len(part) for part in points))
+        points.append(p.reshape(-1, 3))
+        colors.append(np.broadcast_to(c, p.shape).reshape(-1, 3))
+        # Blend only adjacent segments, keeping the claw itself rigid.
+        bands = [np.ones(rows), *(ease(x-width, x+width, t) for x in cuts), np.zeros(rows)]
+        weights.append(np.repeat(rig.pack({b: a-z for b, a, z in zip(bones, bands, bands[1:])}), sides, axis=0))
+
+    def sweep(path, steps, paint, bones, cuts, width, toe=False):
+        t = np.linspace(0, 1, steps+1)
+        tangent = unit(path(np.minimum(1, t+.001))-path(np.maximum(0, t-.001)))
+        side = unit(np.cross(tangent, [0, 1, 0] if toe else [0, .68, 1]))
+        up = np.cross(side, tangent)
+        a = np.arange(18)[None, :, None]*(np.pi/9)
+        w, h, c, offset = paint(t[:, None, None], np.cos(a))
+        p = path(t)[:, None]+side[:, None]*(np.sin(a)*w)+up[:, None]*(np.cos(a)*h+offset)
+        if toe:
+            p[..., 1] = np.maximum(p[..., 1], wood(p[..., 2])+.0003)
+        rings(p, c, bones, cuts, t, width)
+
+    for side, sg, E in zip(('R', 'L'), (-1, 1), np.array(meta['legRoots'])):
+        F = E+[sg*(dx+.011), dy-.014, dz-.003+.032*sg]
+        F[1] = wood(F[2])+.031
+        hip = np.array([sg*.128, -.085, .028])
+        knee = np.array([sg*.186, -.239, .308])
+        hock = mix(E, F, .17)+[sg*.005, 0, -.018]
+        shin = mix(E, F, .66)+[-sg*.007, .008, -.015]
+        femur = rig.bone('Femur'+side, 'Pelvis', hip, knee)
+        tibia = rig.bone('Tibiotarsus'+side, femur, knee, hock)
+        shank = rig.bone('Tarsus'+side, tibia, hock, F)
+        pad = rig.bone('Pad'+side, shank, F, F+[0, -.005, .042])
+        leg = arc_path([mix(E, F, -.42), E, hock, shin, F, F+[sg*.009, -.009, .041]])
+
+        def scales(t, n):
+            u = t*17.5+.13*sg+.36*np.sin(t*10)
+            fold, lip = scute(u, n), scute(u+.24, n)
+            r = .017+.002*ease(.73, .88, t)+.005*bump(t-.343, .101)+.012*bump(t-.931, .081)
+            c = mix(mix(coral, light, .32+.20*n+.10*lip), sole, .25*fold)
+            w = (r-.00060*fold+.00032*lip)*ease(1, .945, t)
+            return w, w*1.10, c*(.48+.46*ease(.26, .66, t)), 0
+
+        sweep(leg, 160, scales, [tibia, shank, pad], [.38, .915], .067)
+        t = np.linspace(0, 1, 19)
+        a, b = np.meshgrid(np.arange(28)*np.pi/14, t*np.pi)
+        sphere = np.stack((-np.cos(a)*np.sin(b), np.cos(b), np.sin(a)*np.sin(b)), axis=2)
+        rings(F+[0, 0, .007]+sphere*[.034, .030, .043], mix(coral, light, .2), [pad], [], t, 0)
+
+        lead = sg > 0
+        # Digit I is the opposed hallux. The terminal phalanx carries the nail.
+        for digit, x, z, r, joints, claw, bow, cuts in [
+            (2, -.065, .212 if lead else .208, .021, [.49, .84], .041, -.022, [.49, .91]),
+            (3, .069 if lead else .046, .2624 if lead else .2887, .023, [.31, .59, .83], .044, .004, [.31, .59, .91]),
+            (4, .156 if lead else .144, .217 if lead else .209, .021, [.29, .54, .82], .037, .028, [.29, .54, .77, .95]),
+            (1, -.058, -.265 if lead else -.247, .023, [.43, .82], .049, -.028, [.82]),
+        ]:
+            length = np.hypot(x, z)
+            end = 1+claw/length
+
+            def knuckles(u):
+                return sum(bump(u-j, .082) for j in joints)
+
+            def radius(u):
+                return r*(1.09-.35*u+.15*knuckles(u))
+
+            def point(t):
+                u = t*end
+                v = np.maximum(0, (u-1)/(end-1))
+                reach = u+(end-1)*.82*v*(1-v)
+                pz = F[2]+reach*z
+                px = F[0]+sg*(x*reach+bow*np.sin(np.pi*ease(0, 1, u)))
+                base = .78*radius(np.minimum(u, 1))
+                y = np.where(u < 1, base+.010*(1-ease(.04, .37, u))+.012*ease(.67, 1, u)
+                             +.004*knuckles(u)+.009*bump(u-.23, .18),
+                             (base+.012)*(1-v*v)+.003*np.sin(v*np.pi))
+                return np.stack((px, wood(pz)+y, pz), axis=-1)
+
+            def toe(t, n):
+                u = t*end
+                v = ease(.966, 1.013, u)
+                fold = scute(u*length/.021, n)*(1-v)
+                taper = np.maximum(0, (end-u)/(end-1))
+                w = (1-v)*radius(u)*(1-.068*fold)+v*r*.55*taper**.72
+                c = mix(mix(coral, light, .355+.22*n), sole, .34*fold+.36*ease(0, -.76, n))
+                c = mix(c, nail, v*(.51+.49*ease(1, end, u)))*(.63+.31*ease(0, .74, u)-.35*ease(1, end, u))
+                height = w*.98*mix(.80, .88, v)
+                return w*mix(.69, .88, v), height, c, height-w*.98
+
+            chain = []
+            path = point(np.array([0, *cuts, end])/end)
+            path[0] = F
+            for i, (a, b) in enumerate(zip(path, path[1:])):
+                name = f'Claw{digit}' if i == len(cuts) else f'Toe{digit}_{i+1}'
+                chain.append(rig.bone(name+side, chain[-1] if chain else pad, a, b))
+            sweep(point, 144, toe, chain, np.array(cuts)/end, .062, True)
+            for t in np.linspace(0, 1, 25):
+                px, _, pz = point(t)
+                v = ease(1, end, t*end)
+                contacts.append(dict(x=px, z=pz-center[2], spread=mix(.027, .014, v)**2, weight=mix(.74, .72, v)))
+    return tuple(map(np.concatenate, (points, colors, triangles, weights)))

@@ -9,6 +9,7 @@ grid lets the page plant feathers on the same surface.
 Run python3 finish.py with trimesh, scipy, opencv and pillow.
 Use --texture-only to update the existing GLB without a new sculpt.
 """
+import io
 import argparse
 import json, sys
 from pathlib import Path
@@ -19,7 +20,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools/score")); sys.path.insert(0, str(HERE))
-import score, face, profiles
+import score, face, profiles, rig
 from plumage import paint_wings, smooth
 
 TEX, GRID, N = 3072, 0.025, 800
@@ -369,7 +370,8 @@ def main(keep_attachments=False, texture_only=False):
     # Loading as a concatenated mesh recomputes normals on either side
     # of the UV seam. Preserve Blender's continuous, smooth normals.
     model = ROOT / "model/mona.glb"
-    scene = trimesh.load_scene(model if texture_only else HERE / "body.glb", process=False)
+    source = io.BytesIO(rig.sculpt(model.read_bytes())) if texture_only else HERE / 'body.glb'
+    scene = trimesh.load_scene(source, file_type='glb', process=False)
     mesh, = scene.geometry.values()
     pts = mesh.sample(400000, seed=20261210)
     views = {n: View(n, pts) for n in score.VIEWS}
@@ -383,8 +385,9 @@ def main(keep_attachments=False, texture_only=False):
     out.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=trimesh.visual.material.PBRMaterial(baseColorTexture=tex, roughnessFactor=1.0, metallicFactor=0.0))
     # Existing normals have already been normalised. Repeating that on
     # each texture pass can drift by a float32 rounding step.
-    out.export(model, unitize_normals=not texture_only)
+    sculpt = out.export(file_type='glb', unitize_normals=not texture_only)
     if texture_only:
+        model.write_bytes(rig.bind(sculpt, lm))
         return
     tex.save(HERE / "tex.png")
     # distance grid (page units), positive outside: from a fine voxel fill of the surface
@@ -408,6 +411,7 @@ def main(keep_attachments=False, texture_only=False):
         previous = json.loads(metadata.read_text())
         lm = {key: previous[key] for key in lm}
     lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}, **lm}
+    model.write_bytes(rig.bind(sculpt, lm))
     metadata.write_text(json.dumps(lm, indent=1))
     print(json.dumps({k: v for k, v in lm.items() if k != "sdf"}))
 
