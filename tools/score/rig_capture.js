@@ -24,7 +24,47 @@ window.rigTopology = () => {
   return {geometry, bones:skeleton.bones.map(b=>b.name), mantle:encode(skin.W), checks};
 };
 
+function standingSlip() {
+  let distance=0;
+  for (let i=1;i<=4;i++) {
+    for (let b=bones['Toe'+i+'_1R'];b;b=b.children[0]) {
+      const tip=new V3(...b.userData.tip);
+      const posed=tip.clone().applyMatrix4(b.matrixWorld);
+      distance=Math.max(distance,posed.distanceTo(tip.add(bindPoint(b))));
+    }
+  }
+  return distance;
+}
+function clawDistance(point) {
+  const claw=bones.Claw3L;
+  const tip=new V3(...claw.userData.tip).applyMatrix4(claw.matrixWorld);
+  return tip.distanceTo(point.clone().sub(NP).applyMatrix4(headG.matrixWorld));
+}
+
+// Check the complete sweep at sub-frame resolution, even between
+// expensive mesh snapshots. Measure the solved chain, after skinning.
+function sampleRake() {
+  const stats=window.scratchStats;
+  stats.ticks++;
+  stats.max_slip=Math.max(stats.max_slip,standingSlip());
+  const a=scratch?.motion;
+  if(!a?.chin || a.r.out>1e-6) return;
+  const i=sweepTimes.findIndex(end=>a.t<=end);
+  const gap=clawDistance(a.chin);
+  const stroke=stats.strokes[i];
+  stroke.samples++;
+  stroke.max_gap=Math.max(stroke.max_gap,gap);
+}
+
 function advance(action,steps) {
+  if (action==='scratch') {
+    scratchButton.click();
+    window.scratchStats={
+      ticks:0, max_slip:0,
+      strokes:sweepTimes.map(t=>({outward_s:+t.toFixed(6), samples:0, max_gap:0})),
+    };
+    clock.getDelta=()=>1/240;
+  }
   if (checks.includes(action)) window.rigPose(action);
   if (action==='reset') window.rigPose('');
   if (['glance','tilt'].includes(action)) {
@@ -40,7 +80,10 @@ function advance(action,steps) {
     for (const layer of layers) layer.pet(contact,new V3(0,2,3),.32);
   }
   if (action.startsWith('b') && action!=='blink' && action!=='breast') $(action).click();
-  for (let i=0; i<steps; ++i) frame();
+  for (let i=0; i<steps; ++i) {
+    frame();
+    if(window.scratchStats) sampleRake();
+  }
 }
 
 window.rigSample = (action,steps,size,span) => {
@@ -83,20 +126,9 @@ window.rigSample = (action,steps,size,span) => {
   }
   const fanWidth=Math.max(...tips)-Math.min(...tips);
   let pinError=null, clawGap=null;
-  if (preview==='chin'||preview==='stand') {
-    pinError=0;
-    for (let i=1;i<=4;i++) {
-      for (let b=bones['Toe'+i+'_1R'];b;b=b.children[0]) {
-        const tip=new V3(...b.userData.tip);
-        const posed=tip.clone().applyMatrix4(b.matrixWorld);
-        pinError=Math.max(pinError,posed.distanceTo(tip.add(bindPoint(b))));
-      }
-    }
-    if (preview==='chin') {
-      const claw=bones.Claw3L;
-      const tip=new V3(...claw.userData.tip).applyMatrix4(claw.matrixWorld);
-      clawGap=tip.distanceTo(chinPoint.clone().sub(NP).applyMatrix4(headG.matrixWorld));
-    }
+  if (scratch||preview==='chin'||preview==='stand') {
+    pinError=standingSlip();
+    if (scratch?.motion?.chin) clawGap=clawDistance(scratch.motion.chin);
   }
   const views={};
   for (const [view,x,z] of [['front',0,1],['side',1,0],['back',0,-1]]) {

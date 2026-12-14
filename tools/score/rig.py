@@ -20,6 +20,39 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 from score import GL_ARGS, HERE, prep, still_pose
 
+# Include the four drawings, the short load/release transitions and the
+# late stretch where the throat and leading claw come closest to the breast.
+SCRATCH_FRAMES = (
+    10,
+    11,
+    20,
+    24,
+    37,
+    42,
+    44,
+    46,
+    53,
+    72,
+    83,
+    95,
+    110,
+    131,
+    158,
+    180,
+    *range(189, 202, 3),
+    *range(213, 235, 3),
+    248,
+    252,
+    255,
+    258,
+    260,
+    262,
+    266,
+    270,
+    274,
+    287,
+    300,
+)
 SIZE = 640
 CAMERAS = ('front', 'side', 'back')
 LABELS = {
@@ -541,7 +574,17 @@ def main():
     parser.add_argument(
         '--poses', nargs='+', choices=list(LABELS), help='Only these range poses, plus rest'
     )
+    parser.add_argument(
+        '--scratch', action='store_true', help='Sample the scratch at 240 Hz using 60 Hz frame numbers'
+    )
+    parser.add_argument(
+        '--frames', type=int, nargs='+', help='Scratch sample frames, numbered from the start of the motion'
+    )
     args = parser.parse_args()
+    if args.scratch and args.poses:
+        parser.error('--scratch and --poses are separate reviews')
+    if args.frames and (not args.scratch or min(args.frames) < 1 or max(args.frames) > 300):
+        parser.error('--frames requires --scratch and frame numbers from 1 to 300')
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
     model = args.html.resolve().parent / 'model'
@@ -598,6 +641,14 @@ def main():
         topo = pg.evaluate('rigTopology()')
         poses = args.poses or topo['checks']
         steps = [('', 0, 'rest')] + [(p, 66, p) for p in poses] + ([] if args.poses else MOTIONS)
+        if args.scratch:
+            report['method']['frames'] = (
+                '240 Hz. Names give elapsed 60 Hz frame numbers after the button press.'
+            )
+            frames = sorted(set(args.frames or SCRATCH_FRAMES))
+            steps = [('', 0, 'rest')]
+            for prev, i in zip([0, *frames], frames):
+                steps.append(('scratch' if not prev else '', 4 * (i - prev), f'scratch_{i:03}'))
         for action, ticks, name in steps:
             span = 3.61 if name == 'spread' else 3.2 if name.startswith('hop') else 2.63
             data = pg.evaluate('args=>rigSample(...args)', [action, ticks, SIZE if name else 0, span])
@@ -611,12 +662,29 @@ def main():
             report['samples'][name] = result
             rows.append((name, result, images))
             print(f'{name:16} {result["inverted"]:5}   ' + ', '.join(result['flags']), flush=True)
+        if args.scratch:
+            report['method']['scratch'] = (
+                'Standing toe endpoints at every tick. Leading claw gap to the animated jaw '
+                'landmark during the contact portion of each rake. Sweeps timed from button press.'
+            )
+            stats = pg.evaluate('window.scratchStats')
+            intervals = np.diff([s['outward_s'] for s in stats['strokes']])
+            stats.update(
+                rate_hz=float(1 / intervals.mean()),
+                interval_ms=float(1000 * intervals.mean()),
+                interval_sd_ms=float(1000 * intervals.std()),
+                measured_sweeps=sum(s['samples'] > 0 for s in stats['strokes']),
+                max_landmark_gap=max(s['max_gap'] for s in stats['strokes']),
+            )
+            report['scratch'] = stats
         browser.close()
     report['schedule'] = steps
-    (out / 'rig.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
-    sheet(rows, out / 'rig.png')
-    sheet(rows[: len(poses) + 1], out / 'rig-range.png')
-    if not args.poses:
+    base = 'rig-scratch' if args.scratch else 'rig'
+    (out / f'{base}.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    sheet(rows, out / f'{base}.png')
+    if not args.scratch:
+        sheet(rows[: len(poses) + 1], out / 'rig-range.png')
+    if not args.poses and not args.scratch:
         sheet(rows[len(poses) + 1 :], out / 'rig-motions.png')
     if errors:
         raise RuntimeError(errors)
