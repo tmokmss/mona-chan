@@ -88,10 +88,12 @@ function inverted(mesh,bind){
 // the torso along X on a .01 grid. Ignore the deliberately buried collar
 // rims, the connector itself and feather shells. Depth is lateral overlap,
 // not the shortest exit distance. This is a sampled test, not a proof.
-const side=256, lo=new Float32Array(side*side),hi=lo.slice();
+// A hollow under a bow can have more than two crossings per ray. Pair
+// adjacent crossings instead of filling between the two outermost hits.
+const side=256, hits=Array.from({length:side*side},()=>[]);
 function overlap(bind){
   const pos=skinGeo.attributes.position.array,I=bind.cut.array;
-  lo.fill(Infinity);hi.fill(-Infinity);
+  for(const row of hits) row.length=0;
   for(let i=0;i<I.length;i+=3){
     if(bind.skullSide[I[i]]) continue;
     const a=3*I[i],b=3*I[i+1],c=3*I[i+2];
@@ -105,7 +107,7 @@ function overlap(bind){
         const f=((j-y)*t-(k-z)*w)/det,g=((k-z)*u-(j-y)*v)/det;
         if(f<0||g<0||f+g>1) continue;
         const x=pos[a]+(pos[b]-pos[a])*f+(pos[c]-pos[a])*g,h=j*side+k;
-        lo[h]=Math.min(x,lo[h]);hi[h]=Math.max(x,hi[h]);
+        hits[h].push(x);
       }
     }
   }
@@ -113,7 +115,13 @@ function overlap(bind){
   for(const i of skin.idx){
     if(!bind.skullSide[i] || collarLevel(va.fromArray(skin.P0,3*i))<.08) continue;
     const h=Math.round(pos[3*i+1]*100+100)*side+Math.round(pos[3*i+2]*100+140);
-    max=Math.max(max,Math.min(hi[h]-pos[3*i],pos[3*i]-lo[h]));
+    // Odd counts indicate an open rim (no closed inside interval).
+    const row=hits[h];
+    if(!row.length || row.length%2) continue;
+    row.sort((a,b)=>a-b);
+    for(let l=0;l<row.length;l+=2){
+      max=Math.max(max,Math.min(row[l+1]-pos[3*i],pos[3*i]-row[l]));
+    }
   }
   return max;
 }
