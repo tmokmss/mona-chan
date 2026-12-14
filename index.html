@@ -2439,7 +2439,8 @@ function scratchWings(){
         flank.removeFromParent();
       }
       // The wrist folds down, then fans briefly out to balance the landing.
-      axis.set(side*(-.062+1.03*flare),-.994+.86*flare,-.57+.314*flare);
+      const fold=ss(4.414,4.597,scratch.time)*flare;
+      axis.set(side*(-.062+1.112*flare-1.0*fold),-.994+.914*flare+.035*fold,-.57+.314*flare-.624*fold);
       const length=axis.length();
       axis.normalize();
       chord.set(0,-1,0).addScaledVector(axis,axis.y).normalize().applyAxisAngle(axis,-side*(.51+.71*flare));
@@ -2500,23 +2501,29 @@ function scratchLeg(leg){
     if(!mesh.parent) bird.add(mesh);
   }
   const attrib=shank.geometry.attributes, bind=attrib.position.array.slice(), restN=attrib.normal.array.slice();
+  const paint=attrib.color.array.slice(), shade=new THREE.Color();
   const hinge=new THREE.Quaternion(), a=new V3(), u=new V3();
   // Continue the original shank rings above the hock up to the knee.
   function flex(hock,target,direction){
     const back=new THREE.Quaternion().setFromUnitVectors(direction,rest);
     a.subVectors(target,hock).applyQuaternion(back);
     hinge.setFromUnitVectors(rest,u.copy(a).normalize());
+    const shadow=sg>0 ? ss(.17,.33,scratch.time)*ss(4.37,4.26,scratch.time) : 0;
     for(let j=0;j<bind.length/3;j++){
       const z=u.fromArray(bind,j*3).sub(E).dot(rest);
       if(z<=0) continue;
+      // The proximal scales are in shade under the dropped wing.
+      const occlusion=shadow*ss(.002,.043,z);
+      shade.fromArray(paint,3*j).multiplyScalar(1-.64*occlusion).toArray(attrib.color.array,3*j);
       u.addScaledVector(rest,-z).applyQuaternion(hinge).addScaledVector(a,z/(length*.42)).add(E);
       u.toArray(attrib.position.array,j*3);
     }
-    attrib.position.needsUpdate=true;
+    attrib.color.needsUpdate=attrib.position.needsUpdate=true;
     shank.geometry.computeVertexNormals();
   }
   function reset(){
     femur.removeFromParent();
+    attrib.color.array.set(paint); attrib.color.needsUpdate=true;
     attrib.position.array.set(bind);
     attrib.normal.array.set(restN);
     attrib.position.needsUpdate=attrib.normal.needsUpdate=true;
@@ -2664,13 +2671,13 @@ function scratchMotion(t){
   const [,yaw,pitch,roll,gape,lean,dip]=a.map((v,j)=>v+(b[j]-v)*f);
   const load=ss(.065,.29,t)*ss(4.52,4.29,t);
   const drop=ss(.133,.417,t)*ss(4.36,4.215,t);
-  const flare=ss(4.324,4.394,t)*ss(4.91,4.52,t)*(.48+.49*Math.cos(46*(t-4.4)));
+  const flare=ss(4.314,4.393,t)*ss(4.66,4.46,t)*(.86+.115*Math.cos(40*(t-4.416)));
   const flick=ss(4.36,4.54,t)*ss(4.96,4.68,t);
   const r=rake(t), rad=Math.PI/180;
   pose.position.copy(HIP);
   pose.position.x-=.138*load;
   pose.position.y+=-.119*flick-.13*load;
-  pose.rotation.set(PITCH+dip*rad-.236*load,0,lean*rad);
+  pose.rotation.set(PITCH+dip*rad-.236*load+.128*flick,0,lean*rad);
   const face=new THREE.Quaternion().setFromEuler(new THREE.Euler(
     (-pitch*1.2-12*Math.cos(roll*rad)+gape*.26-r.nod*1.45)*rad,
     (yaw+(6+15*ss(.6,.91,t)*ss(3.16,1.92,t))*load+.57*r.fan)*rad,(-roll-.7*r.nod)*rad,'YXZ'));
@@ -2688,7 +2695,7 @@ function scratchRig(){
     pose.updateMatrix(); body.updateMatrix(); headG.updateMatrix();
     matrix.multiplyMatrices(pose.matrix,body.matrix);
     local.multiplyMatrices(matrix,headG.matrix);
-    wings(drop,flare,.626*flick);
+    wings(drop,flare,.796*flick);
     // Ease the shoulder under the cheek as the wing moves down.
     if(drop){
       const {position:P}=skinGeo.attributes;
