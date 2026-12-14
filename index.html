@@ -51,7 +51,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "M PLUS Rounde
 input[type=range]{width:100%;height:44px;accent-color:var(--acc);margin:0}
 .btns{display:flex;flex-wrap:wrap;gap:10px;align-items:center;grid-column:1/-1}
 button{font:inherit;font-weight:800;font-size:15px;min-height:44px;padding:0 18px;border-radius:99px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
-button:hover{border-color:var(--acc)}
+button:disabled{opacity:.54;cursor:default}
+button:enabled:hover{border-color:var(--acc)}
 button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
 .chk{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;padding:0 6px;cursor:pointer}
@@ -65,6 +66,7 @@ button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#f
       <button id="bFuku">ふくら雀</button>
       <button id="bShake">ぶるぶる</button>
       <button id="bHop">ぴょん (向き変え)</button>
+      <button id="bYawn">あくび</button>
       <button id="bSleep" aria-pressed="false">寝る</button>
       <button id="bPet" aria-pressed="false">なでるモード</button>
       <label class="chk"><input type="checkbox" id="idle" checked> 首かしげ</label>
@@ -2184,6 +2186,52 @@ const lidStart=.654;
 // Keep sleep separate from the user's puff and idle preferences. Each
 // transition starts at the current pose, even if interrupted mid-blink.
 let sleep=null;
+// A voluntary yawn. The head follows its usual springs while the
+// stretch, gape and eyelids each have a slightly different rhythm.
+let yawn=null;
+const yawnButton=$('bYawn');
+yawnButton.addEventListener('click',()=>{
+  if(sleep||yawn) return;
+  yawn={t:0,initial:blink.closed,yaw:head.y,roll:head.r,stretch:0,angle:0};
+  blink.t=-1;
+  yawnButton.disabled=true;
+});
+function updateYawn(dt){
+  yawn.t+=dt;
+  const t=yawn.t;
+  // Sleeping mid-yawn takes over the neck and lids immediately.
+  // Ease the open bill shut during the first drowsy blink.
+  if(yawn.release){
+    yawn.release.t+=dt;
+    const k=1-ss(0,.34,yawn.release.t);
+    yawn.angle=yawn.release.angle*k;
+    yawn.stretch=yawn.release.stretch*k;
+    if(k>0) return;
+  }else if(t<2.5){
+    const rise=ss(.02,1.06,t)*(1-ss(1.66,2.36,t));
+    const open=ss(.24,1.23,t)*(1-ss(1.83,2.16,t));
+    const tremble=ss(1.17,1.33,t)*ss(1.94,1.77,t)*Math.sin(48*t);
+    // Just over 35 degrees, with a half-degree quiver during the hold.
+    yawn.angle=(.62+.008*tremble)*open;
+    yawn.stretch=rise;
+    const settle=1-ss(0,.74,t);
+    head.ty=yawn.yaw*settle+.213*rise;
+    head.tr=yawn.roll*settle+.121*rise;
+    head.tp=-.178*rise-.004*tremble;
+    const squint=ss(.04,.96,t)*(1-ss(1.94,2.15,t));
+    const finish=ss(2.16,2.226,t)*ss(2.33,2.234,t);
+    blink.closed=THREE.MathUtils.lerp(yawn.initial,lidStart,ss(0,.18,t))
+      +(1-lidStart)*Math.max(.488*squint,finish);
+    return;
+  }
+  yawn=null;
+  if(!sleep){
+    yawnButton.disabled=false;
+    blink.next=env.time+1.5+rnd()*4.5;
+    head.next=env.time+.61;
+  }
+}
+
 function showHint(){
   $('hint').textContent=sleep?.on
     ? (petMode?'おやすみ中 · なでると起きます':'おやすみ中 · もう一度「寝る」で起きます')
@@ -2191,6 +2239,8 @@ function showHint(){
 }
 function setSleep(on){
   if(on === (sleep?.on ?? false)) return;
+  yawnButton.disabled=true;
+  if(yawn&&!yawn.release) yawn.release={t:0,angle:yawn.angle,stretch:yawn.stretch};
   const start={closed:blink.closed,fluff:sleep?.fluff??0,tuck:sleep?.tuck??0,
     yaw:head.y,pitch:head.p,roll:head.r};
   sleep={on,t:0,start,fluff:start.fluff,tuck:start.tuck};
@@ -2226,10 +2276,11 @@ function updateSleep(dt){
     head.next=env.time+.65;
     blink.next=env.time+1.8;
     sleep=null;
+    yawnButton.disabled=false;
   }
 }
 function updateBlink(dt){
-  if(!sleep){
+  if(!sleep&&!yawn){
     if(blink.t<0&&env.time>blink.next){ blink.t=0; blink.twice=rnd()<0.25; }
     blink.closed=0;
     if(blink.t>=0){
@@ -2251,15 +2302,16 @@ function updateBlink(dt){
 }
 function updateHead(dt){
   const t=env.time;
+  if(yawn) updateYawn(dt);
   if(sleep) updateSleep(dt);
-  else if(idleEl.checked){
+  else if(!yawn && idleEl.checked){
     if(t>head.next){
       head.ty=(rnd()*2-1)*.68;
       head.tr=(rnd()*2-1)*(rnd()<.45?.38:.12);
       head.tp=rnd()*.335-.163;
       head.next=t+.72+rnd()*1.59;
     }
-  } else { head.ty=head.tr=head.tp=0; }
+  } else if(!yawn){ head.ty=head.tr=head.tp=0; }
   const w=26, n=Math.ceil(dt*240), h=dt/n;
   for(let s=0;s<n;s++) for(const [k,vk,tk] of [['y','vy','ty'],['p','vp','tp'],['r','vr','tr']]){ head[vk]+=(w*w*(head[tk]-head[k])-2*w*head[vk])*h; head[k]+=head[vk]*h; }
 }
@@ -2270,6 +2322,7 @@ function frame(){
   // Leave the slider at the awake setting. The sleeping bird can
   // fluff up independently, even if the user adjusts it mid-nap.
   let pt=+puffEl.value;
+  if(yawn) pt+=.21*(1-pt)*yawn.stretch;
   if(fluff>0) pt=THREE.MathUtils.lerp(pt,Math.max(pt,.92),fluff);
   if(shake.t>=0&&shake.t<0.9) pt=1;
   puffCur+=(pt-puffCur)*(1-Math.exp(-dt/(shake.t>=0?0.12:0.3)));
@@ -2302,8 +2355,9 @@ function frame(){
   }
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
+  env.jaw=yawn?.angle||0;
   poseBill(env.jaw);
-  skinNeck(env.loft,tuck,env.jaw);
+  skinNeck(env.loft,tuck,env.jaw,yawn?.stretch||0);
   scene.updateMatrixWorld();
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
