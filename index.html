@@ -1060,9 +1060,29 @@ function makeMouth(bill,material,closed){
     const dst=j>=cut && j<billSides-cut?top:bottom;
     for(let k=0;k<6;k++) dst.push(I[i+k]);
   }
+  // A little light passes through the exposed cutting edges. Keep
+  // this on the split mesh so the resting bill uses its baked colours.
+  const horn=bill.attributes.color.clone().setUsage(THREE.DynamicDrawUsage);
+  const source=bill.attributes.color.array;
+  const delta=new Float32Array(source.length), ivory=col('#ffccb8'), roseShell=col('#db423b');
+  const c=new THREE.Color();
+  for(let i=0;i<P.count;i++){
+    const j=i%billSides, dist=Math.abs(Math.min(j,billSides-j)-cut);
+    const z=P.getZ(i)+NP.z-BILL_ROOT.z;
+    const lower=billSurface.getW(i)>.5;
+    const wear=ss(.005,.109,z);
+    const band=ss(lower?16:9,0,dist)*(.32+.46*wear);
+    const red=lower ? ss(12,25,dist)*ss(.196,.10,z) : 0;
+    c.fromBufferAttribute(horn,i);
+    c.lerp(roseShell,.523*red).lerp(ivory,.92*band);
+    delta[i*3]=c.r-source[i*3];
+    delta[i*3+1]=c.g-source[i*3+1];
+    delta[i*3+2]=c.b-source[i*3+2];
+  }
   for(const [parent,indices] of [[upperJaw,top],[lowerJaw,bottom]]){
     const geo=new THREE.BufferGeometry();
     for(const [key,attr] of Object.entries(bill.attributes)) geo.setAttribute(key,attr);
+    geo.setAttribute('color',horn);
     geo.setIndex(indices);
     parent.add(new THREE.Mesh(geo,material));
   }
@@ -1104,10 +1124,10 @@ function makeMouth(bill,material,closed){
   const forehead=billPeak.clone().sub(NP);
   forehead.y-=.039;
   const origin=BILL_ROOT.clone().sub(NP);
-  const pearl=col('#ffcfba'), pink=col('#ee9590'), rose=col('#c5746e'), shade=col('#6f343a');
+  const pearl=col('#ffdbc7'), pink=col('#ee9590'), rose=col('#c5746e'), shade=col('#774143');
   function inner(i,u,roof){
     const w=Math.abs(u), arch=1-u*u;
-    const row=first+i+10*(1-w**5)*ss(66,first,first+i);
+    const row=first+i+8*(1-w**4)*ss(66,first,first+i);
     const k=Math.min(billRows-1,Math.floor(row));
     const p=edge(k).lerp(edge(k+1),row-k);
     const roll=ss(.998,.89,w);
@@ -1117,14 +1137,20 @@ function makeMouth(bill,material,closed){
     const z=p.z-origin.z;
     const crest=ss(.01,.096,z)*ss(.203,.135,z)*Math.exp(-u*u*52);
     const cup=ss(.201,.091,z)*depth;
-    p.y+=roof ? (.026*arch-.014*crest)*cup : -.021*arch*cup;
+    // Roll the horn inwards at the cutting edges. A shallow tray
+    // behind the lower rim leaves the tongue in the shadow of the bill.
+    const lip=roll*ss(-.004,.088,z)*ss(.207,.135,z);
+    const floor=.012*lip-.018*arch*cup*ss(.18,.048,z);
+    const tip=ss(.124,.169,z)*ss(.219,.167,z)*arch;
+    p.y+=roof ? (.017*arch-.011*crest)*cup-.006*lip-.005*tip : floor+.009*tip;
     p.y+=(roof?1:-1)*.003*roll*depth*ss(.217,.16,z);
-    const c=shade.clone().lerp(roof?pink:rose,ss(.022,.128,z));
-    c.lerp(rose,.6*ss(.32,.82,w));
-    if(!roof) c.multiplyScalar(.58+.42*ss(.028,.064,Math.hypot(p.x,z-.1)));
-    if(roof) c.lerp(pearl,.63*crest);
-    c.lerp(pearl,Math.max(ss(.66,.97,w),ss(.165,.216,z)));
-    c.multiplyScalar(.53+.47*ss(-.028,.105,z));
+    // Occlude the hollow and let a narrow edge of translucent horn
+    // catch the light around it.
+    const c=shade.clone().lerp(roof?pink:rose,ss(.032,.165,z));
+    if(roof) c.lerp(pearl,.47*crest);
+    c.multiplyScalar(.40+.45*ss(.039,.175,z));
+    const rim=Math.max(ss(.43,.935,w),ss(roof ? .076 : .115,.20,z));
+    c.lerp(pearl,rim*(.21+.51*ss(.007,.11,z)));
     return [p,c];
   }
   patch(upperJaw,billRows-first,across,(i,u)=>inner(i,u,true));
@@ -1138,10 +1164,10 @@ function makeMouth(bill,material,closed){
     const v=i/folds;
     p.lerp(base,v);
     rim.lerp(lip,v);
-    const r=Math.hypot(1.34*u,2.11*(v-.32-.21*u*u));
-    const c=col('#481829').lerp(shade,ss(.31,.94,r)).lerp(rose,ss(.78,1.41,r));
-    c.lerp(pink,.23*ss(.53,.9,Math.abs(u)));
-    c.lerp(rim,ss(.3,1,Math.abs(v*2-1)));
+    const r=Math.hypot(u,(v-.54)*1.38);
+    const c=col('#3e2525').lerp(shade,ss(.16,1.11,r));
+    c.lerp(rose,.085*ss(.63,1,r));
+    c.lerp(rim,ss(.45,1,Math.abs(v*2-1)));
     return [p,c];
   });
   const wall=throat.attributes.position, rest=wall.array.slice();
@@ -1149,7 +1175,7 @@ function makeMouth(bill,material,closed){
 
   // A short, fleshy tongue, broad at the root with a rounded tip.
   // Lower it into its bed as the mandibles approach each other.
-  const tongue=new THREE.Group(), blush=col('#f4b2ab');
+  const tongue=new THREE.Group(), blush=col('#ca827d');
   lowerJaw.add(tongue);
   const shape=[
     [.009,-.069,.028,.010],[.024,-.069,.039,.018],[.051,-.062,.047,.023],
@@ -1159,13 +1185,14 @@ function makeMouth(bill,material,closed){
   loft(48,64,(t,u)=>{
     const [z,y,w,h]=section(shape,t), a=u*Math.PI*2, x=Math.cos(a), up=Math.sin(a);
     const groove=.12*ss(.28,0,Math.abs(x))*ss(.15,.105,z);
-    const p=new V3(.72*w*x,y-.011+.81*h*up*(1-groove),z*.85).add(origin);
+    const p=new V3(.72*w*x,y-.013+.93*h*up*(1-groove),z*.63).add(origin);
     const c=shade.clone().lerp(blush,ss(.049,.162,z));
-    c.multiplyScalar((.77+.23*up)*(.44+.26*ss(.075,.138,z)));
-    c.lerp(pearl,.12*ss(.76,1,up)*ss(.08,.137,z)*ss(.155,.136,z));
+    c.multiplyScalar((.77+.23*up)*(.18+.17*ss(.075,.138,z)));
+    c.lerp(pearl,.017*ss(.76,1,up)*ss(.08,.137,z)*ss(.155,.136,z));
     return [p,c];
   },lining,tongue);
 
+  let lastLight=0;
   const v=new V3(), other=new V3();
   function swing(joint,pivot,angle){
     joint.rotation.x=angle;
@@ -1181,6 +1208,12 @@ function makeMouth(bill,material,closed){
       return;
     }
     if(!open.parent) headG.add(open);
+    const exposure=ss(0,.5,angle);
+    if(exposure!==lastLight){
+      for(let i=0;i<delta.length;i++) horn.array[i]=source[i]+exposure*delta[i];
+      horn.needsUpdate=true;
+      lastLight=exposure;
+    }
     // Prokinesis lifts the upper mandible at the forehead. The lower
     // jaw drops at the gape. Interpolate only the flexible lining.
     swing(upperJaw,forehead,-upperLift*angle/fullGape);
