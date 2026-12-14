@@ -1009,8 +1009,8 @@ gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(.35,.6,fv),
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
-function addShells(geo,parent,rep){
-  for(let i=1;i<=8;i++){ const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader:SFS,transparent:i>1,depthWrite:i===1})); m.renderOrder=i; m.frustumCulled=false; parent.add(m); }
+function addShells(geo,parent,rep,fragmentShader=SFS){
+  for(let i=1;i<=8;i++){ const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader,transparent:i>1,depthWrite:i===1})); m.renderOrder=i; m.frustumCulled=false; parent.add(m); }
 }
 addShells(skinGeo,body,[16,16]);
 
@@ -1746,8 +1746,8 @@ class FeatherLayer{
       const along=v.x*tw[i3]+v.y*tw[i3+1]+v.z*tw[i3+2], side=v.x*sw[i3]+v.y*sw[i3+1]+v.z*sw[i3+2];
       if(comb){
         const pull=Math.abs(along)*wgt;
-        this.ruf[i]=Math.min(.32,this.ruf[i]+pull*.022);
-        this.om[i]+=pull*.27;
+        this.ruf[i]=Math.min(.32,this.ruf[i]+pull*.017);
+        this.om[i]+=pull*.20;
         this.rufY[i]=Math.min(.35,Math.max(-.35,this.rufY[i]+side*wgt*.058));
       }else if(along<0){
         const a=-along*wgt*(0.6+0.8*this.rv[i]);
@@ -2202,7 +2202,7 @@ const collarLevel=p=>(p.y-NP.y)*ND.y+(p.z-NP.z)*ND.z-.016;
 // Tuck the two rims into the round ends of the neck. Each cross section
 // stays in its own plane. Transform the normals by the inverse transpose.
 function bindCollar(){
-  const {P0,N0}=skin, pos=P0.slice(), norm=N0.slice();
+  const {P0,N0}=skin, pos=P0.slice(), norm=N0.slice(), loft=skin.loft.slice();
   const skullSide=new Uint8Array(skin.W.length);
   const p=new V3(), n=new V3(), radial=new V3();
   for(const i of skin.idx){
@@ -2213,19 +2213,24 @@ function bindCollar(){
     const span=top ? .113 : -.156, f=1-h/span;
     if(f<=0) continue;
     const scale=1-.89*f**3, slope=2.67*f*f/span;
-    const stretch=top ? -.037 : .067;
+    const stretch=top ? -.037 : .054;
+    // Puff the mantle without pulling its tucked edge out of the neck.
+    if(!top) for(let j=k;j<k+3;j++) loft[j]*=1-f*f;
     radial.copy(p).sub(NP).addScaledVector(ND,-h-.016);
     radial.y+=.041*ND.z; radial.z-=.041*ND.y;
     p.addScaledVector(radial,scale-1).addScaledVector(ND,stretch*f*f).toArray(pos,k);
     n.fromArray(N0,k);
-    n.addScaledVector(ND,(scale*ND.dot(n)-slope*radial.dot(n))/(1-2*stretch*f/span)-ND.dot(n)).normalize().toArray(norm,k);
+    n.addScaledVector(ND,(scale*ND.dot(n)-slope*radial.dot(n))/(1-2*stretch*f/span)-ND.dot(n)).normalize();
+    // Keep a broad highlight across the mantle as the down folds over.
+    if(!top) n.lerp(radial.fromArray(N0,k),.54).normalize();
+    n.toArray(norm,k);
   }
   const whole=skinGeo.index, I=whole.array, split=[];
   for(let i=0;i<I.length;i+=3){
     const a=I[i], b=I[i+1], c=I[i+2];
     if(skullSide[a]===skullSide[b] && skullSide[b]===skullSide[c]) split.push(a,b,c);
   }
-  return {whole,cut:new THREE.BufferAttribute(new I.constructor(split),1),pos,norm,skullSide};
+  return {whole,cut:new THREE.BufferAttribute(new I.constructor(split),1),pos,norm,loft,skullSide};
 }
 
 // Three telescoping links between the shoulders and occiput. Solve the
@@ -2236,22 +2241,50 @@ function makeNeck(){
   const sides=64, rows=52, cap=14;
   const geo=new THREE.SphereGeometry(1,sides,rows);
   const {position:P,normal:N,uv}=geo.attributes, group=new THREE.Group();
-  const attr=(key,n)=>geo.setAttribute(key,new THREE.BufferAttribute(new Float32Array(P.count*n),n)).getAttribute(key);
-  const coat=attr('dcol',3), rest=attr('rest',3);
+  const attr=(key,n)=>{
+    const field=new THREE.BufferAttribute(new Float32Array(P.count*n),n);
+    geo.setAttribute(key,field);
+    return field;
+  };
+  const coat=attr('dcol',3);
+  attr('rest',3);
   for(const key of ['headWeight','cheekMask','sm','bk','billGap']) attr(key,1).array.fill(key==='sm'||key==='bk'?1:0);
   attr('browCoord',2);
   for(let i=0;i<P.count;i++){
     const x=uv.getX(i), v=uv.getY(i);
-    rest.setXYZ(i,1.86*(x-.5)+.023*Math.sin(16*v+x*29),.46*v-.27+.037*Math.cos(29*x),.596);
-    const g=.148+.112*(vnoise(19*x,8*v)-.5)+.04*(vnoise(35*x,15*v)-.5);
+    const g=.146+.026*ss(.51,.32,v)+.065*(vnoise(19*x,8*v)-.5)+.024*(vnoise(35*x,15*v)-.5);
     coat.setXYZ(i,g,g*.98,g*1.032);
   }
-  addShells(geo,group,[8,6]);
+  // The sleeve has its own longitudinal grain. Body coordinates would
+  // project the wing bars and face atlas across the turning throat.
+  const down=LIGHT_GLSL+`uniform float uLayer;
+    uniform sampler2D uGrain,uTex;
+    uniform vec3 uKey,uRim,uFill;
+    varying vec3 vC,vN,vV;
+    varying vec2 vUv;
+    void main(){
+      vec3 n=normalize(vN), view=normalize(vV);
+      vec2 uv=vUv*vec2(5.,3.2);
+      float wave=texture2D(uGrain,uv*.39).r-.5;
+      uv.x+=.038*wave;
+      float grain=texture2D(uGrain,uv).r-.5;
+      float groups=texture2D(uGrain,uv*vec2(1.4,.85)).g-.5;
+      float a=texture2D(uTex,vUv*vec2(9.,6.)).r;
+      float fade=1.-smoothstep(.13,.95,uLayer-.26*a+.28*grain);
+      if(uLayer>.2 && fade<.02)discard;
+      vec3 light=softLight(n,view,uKey,uRim,uFill)+transmittedLight(n,uKey,vC);
+      vec3 color=vC*(1.+grain*1.14+.47*groups+.28*wave);
+      gl_FragColor=vec4(color*light+rimGlow(n,view),uLayer<.2?1.:fade*.71);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`;
+  addShells(geo,group,[8,6],down);
   const frame=new THREE.Quaternion();
   const axis=new V3(), across=new V3(), side=new V3(), bend=new V3();
-  const center=new V3(), dir=new V3(), n=new V3();
+  const center=new V3(), dir=new V3(), n=new V3(), mantle=new V3();
   const chain=new THREE.CubicBezierCurve3(shoulder);
   const bind=bindCollar();
+  const bow1=.126, bow2=.107;
   function solve(end,puff){
     axis.subVectors(end,shoulder);
     const length=axis.length();
@@ -2262,10 +2295,11 @@ function makeNeck(){
     bend.copy(billTip).sub(skull).applyQuaternion(headG.quaternion).normalize().negate();
     bend.addScaledVector(Y,.60);
     bend.addScaledVector(axis,-axis.dot(bend));
-    chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,.126);
-    chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,.107);
+    bend.multiplyScalar(ss(.21,.49,length)*(.53+.55*ss(.14,.47,Math.abs(end.x))));
+    chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,bow1);
+    chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,bow2);
     chain.v3.copy(end);
-    const r0=.278+.018*puff, r1=.164;
+    const r0=.306+.026*puff, r1=.163;
     for(let j=0;j<=rows;j++){
       const t=THREE.MathUtils.clamp((rows-cap-j)/(rows-2*cap),0,1);
       chain.getPoint(t,center);
@@ -2274,14 +2308,22 @@ function makeNeck(){
       center.addScaledVector(axis,r*Math.sin(polar));
       const radius=r*Math.cos(polar);
       const f=THREE.MathUtils.clamp((t-.04)/.88,0,1), dr=(r1-r0)*6*f*(1-f)/.88;
-      const db=3*(.126*(1-t)*(1-3*t)+.107*t*(2-3*t));
+      // Half-sphere normals do not inherit the spine tangent.
+      const db=polar ? 0 : 3*(bow1*(1-t)*(1-3*t)+bow2*t*(2-3*t));
       for(let k=0;k<=sides;k++){
         const phi=k*2*Math.PI/sides, i=j*(sides+1)+k;
         dir.copy(across).multiplyScalar(-Math.cos(phi)).addScaledVector(side,Math.sin(phi));
         const axial=Math.sin(polar)-(dr+db*bend.dot(dir))/length;
         n.copy(dir).multiplyScalar(Math.cos(polar)).addScaledVector(axis,axial).normalize();
-        N.setXYZ(i,n.x,n.y,n.z);
         dir.multiplyScalar(radius).add(center);
+        // Scatter light across the shoulder, where the mantle overlaps
+        // the shorter down.
+        const blend=ss(.52,.06,t)*ss(.62,.19,Math.abs(polar));
+        if(blend){
+          mantle.set(dir.x,dir.y-.009,dir.z-.287).normalize();
+          n.lerp(mantle,.29*blend).normalize();
+        }
+        N.setXYZ(i,n.x,n.y,n.z);
         P.setXYZ(i,dir.x,dir.y,dir.z);
       }
     }
@@ -2291,7 +2333,7 @@ function makeNeck(){
 }
 let neck;
 function reachNeck(amount,angle,preen){
-  const {bind:{pos,norm,skullSide,cut}}=neck;
+  const {bind:{pos,norm,loft,skullSide,cut}}=neck;
   const {position:P,normal:N}=skinGeo.attributes;
   if(!neck.group.parent){
     skinGeo.setIndex(cut);
@@ -2314,9 +2356,9 @@ function reachNeck(amount,angle,preen){
       _q.applyQuaternion(q).add(headG.position);
       _r.applyQuaternion(q);
     }else{
-      _q.x+=amount*skin.loft[k];
-      _q.y+=amount*skin.loft[k+1];
-      _q.z+=amount*skin.loft[k+2];
+      _q.x+=amount*loft[k];
+      _q.y+=amount*loft[k+1];
+      _q.z+=amount*loft[k+2];
     }
     _q.toArray(P.array,k); _r.toArray(N.array,k);
   }
@@ -2406,7 +2448,7 @@ yawnButton.addEventListener('click',()=>{
   if(sleep||yawn) return;
   yawn={t:0,initial:blink.closed,yaw:head.y,roll:head.r,stretch:0,angle:0};
   blink.t=-1;
-  yawnButton.disabled=true;
+  preenButton.disabled=yawnButton.disabled=true;
 });
 function updateYawn(dt){
   yawn.t+=dt;
@@ -2438,7 +2480,7 @@ function updateYawn(dt){
   }
   yawn=null;
   if(!sleep){
-    yawnButton.disabled=false;
+    preenButton.disabled=yawnButton.disabled=false;
     blink.next=env.time+1.5+rnd()*4.5;
     head.next=env.time+.61;
   }
@@ -2451,7 +2493,7 @@ function showHint(){
 }
 function setSleep(on){
   if(on === (sleep?.on ?? false)) return;
-  yawnButton.disabled=true;
+  preenButton.disabled=yawnButton.disabled=true;
   if(yawn&&!yawn.release) yawn.release={t:0,angle:yawn.angle,stretch:yawn.stretch};
   const start={closed:blink.closed,fluff:sleep?.fluff??0,tuck:sleep?.tuck??0,
     yaw:head.y,pitch:head.p,roll:head.r};
@@ -2488,7 +2530,7 @@ function updateSleep(dt){
     head.next=env.time+.65;
     blink.next=env.time+1.8;
     sleep=null;
-    yawnButton.disabled=false;
+    preenButton.disabled=yawnButton.disabled=false;
   }
 }
 function updateBlink(dt){
@@ -2516,7 +2558,8 @@ function updateBlink(dt){
    The distance grid precedes the perch bend and puff. Use the triangles
    in each small neighbourhood to query the current signed distance. */
 function preenPatch(anchor){
-  const {cut:{array:I},pos:P0,skullSide}=neck.bind, {loft}=skin, faces=[];
+  const {cut, pos:P0, skullSide, loft}=neck.bind;
+  const I=cut.array, faces=[];
   const tri=new THREE.Triangle(), q=new V3(), closest=new V3(), normal=new V3();
   for(let i=0;i<I.length;i+=3){
     if(!skullSide[I[i]] && q.fromArray(P0,3*I[i]).distanceToSquared(anchor)<.21*.21) faces.push(I[i],I[i+1],I[i+2]);
@@ -2538,9 +2581,9 @@ function preenPatch(anchor){
   };
 }
 const preenSites=[
-  {name:'breast',at:.87,anchor:new V3(.196,-.042,.794),flow:new V3(-.14,-1,-.41),angles:[30,122,-12]},
-  {name:'back',at:3.10,anchor:new V3(-.221,.29,.06),flow:new V3(.09,-.65,-1),angles:[-178,56,-51]},
-  {name:'flank',at:5.18,anchor:new V3(-.358,.104,.436),flow:new V3(.05,-.48,-1),angles:[-196,55,-72]}
+  {name:'breast',at:.87,anchor:new V3(.195,-.036,.813),flow:new V3(-.14,-1,-.41),angles:[25,121,-10],cant:-18},
+  {name:'back',at:3.10,anchor:new V3(-.274,.268,.092),flow:new V3(.09,-.65,-1),angles:[-180,57,-52],cant:0},
+  {name:'flank',at:5.96,anchor:new V3(.358,.104,.436),flow:new V3(-.05,-.48,-1),angles:[196,55,72],cant:25}
 ];
 const preenButton=$('bPreen');
 let preen=null;
@@ -2564,75 +2607,82 @@ function stroke(site,u,contact){
   const travel=ss(0,.73,f)-ss(.73,1,f);
   const s=travel-.5, [yaw,pitch,roll]=site.angles;
   const pose=preenPose(0,0,0,yaw+3*s,pitch+3*s,roll-5*s);
+  // Cant around the line to the tip without pulling it off the tract.
+  pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(billTip.clone().sub(skull).normalize(),site.cant*Math.PI/180));
   const hit=new V3(), n=new V3();
   const target=site.anchor.clone().addScaledVector(site.flow,.075*s);
   site.sample(target,hit,n);
-  const gape=(1-lift)*Math.sin(beat*4*Math.PI)**2*.084;
+  const gape=contact ? (1-lift)*Math.sin(beat*4*Math.PI)**2*.084 : 0;
   if(contact) preen.angle=gape;
-  poseBill(gape);
+  if(contact) poseBill(gape);
   const tip=joint=>{
     const v=billTip.clone();
     if(gape) v.applyMatrix4(joint.matrix);
     return v.sub(skull).applyQuaternion(pose.q);
   };
   const upper=tip(upperJaw), lower=tip(lowerJaw);
-  // End-effector constraint. Pin the nearer mandible and compensate
+  // Allow .0016 for the inner layer of down above the skin. Pin the nearer mandible and compensate
   // for the small tip displacement from the two bill hinges.
-  const near=upper.dot(n)<lower.dot(n)?upper:lower;
+  const near=upper.dot(n)<lower.dot(n) ? upper : lower;
   pose.center.copy(hit).sub(near).addScaledVector(n,.0016+.046*lift);
   if(contact && !lift) preen.contact={site,hit,n,gape};
   return pose;
 }
+// The entry and exit waypoints double as clearance controls. Stroke
+// endpoints are evaluated at the current puff, even during the approach.
+const bout=1.15, preenEnd=8.24;
+const home=()=>preenPose(0,.405-.025*env.loft,.754-.027*env.loft,0,0,0);
+const up=()=>preenPose(.194,.503,.884,11,47,-8);
+const over=()=>preenPose(-.248,.669,.543,-99,6,-11);
+const reach=()=>preenPose(.52,.54,.693,151,20,39);
+const acrossShoulder=()=>preenPose(.248,.669,.543,99,6,11);
+const preenKeys=[
+  [.20,home],[.54,up],[2.36,up],[2.56,()=>preenPose(.015,.637,.784,-35,4,-9)],
+  [2.78,over],[4.55,over],[4.96,()=>preenPose(.006,.516,.82,1,-5,3)],
+  [5.34,acrossShoulder],[5.65,reach],[7.45,reach],[7.77,acrossShoulder],[preenEnd,home]
+];
+for(const site of preenSites){
+  preenKeys.push([site.at,()=>stroke(site,0,false),site],
+    [site.at+bout,()=>stroke(site,1,false),site]);
+}
+preenKeys.sort((a,b)=>a[0]-b[0]);
 function updatePreen(){
   const t=preen.t;
-  const home=preenPose(0,.405-.054*env.loft,.754-.036*env.loft,0,0,0);
-  const up=preenPose(.194,.503,.884,11,47,-8);
-  const over=preenPose(-.266,.708,.539,-99,6,-11);
-  const look=preenPose(-.346,.69,.337,-161,23,-19);
-  const reach=preenPose(-.52,.54,.693,-151,20,-39);
-  const keys=[[.20,home],[.54,up],[2.36,up],[2.56,preenPose(.015,.637,.784,-35,4,-9)],[2.78,over],[4.56,look],
-    [4.87,reach],[6.67,reach],[6.99,over],[7.46,home]];
-  let pose;
+  const i=preenKeys.findIndex(k=>k[0]>=t);
+  const [a,start,from]=preenKeys[i-1], [b,end,to]=preenKeys[i];
   preen.angle=0; preen.contact=null;
-  for(const site of preenSites){
-    const u=(t-site.at)/1.15;
-    if(u>=0 && u<=1){ pose=stroke(site,u,true); break; }
-    keys.push([u<0?site.at:site.at+1.15,()=>stroke(site,u<0?0:1,false)]);
-  }
-  if(!pose){
-    keys.sort((a,b)=>a[0]-b[0]);
-    const i=keys.findIndex(k=>k[0]>=t);
-    const [a,l]=keys[i-1], [b,r]=keys[i];
-    const p=typeof l==='function'?l():l, end=typeof r==='function'?r():r;
-    const f=ss(a,b,t);
-    p.center.lerp(end.center,f); p.q.slerp(end.q,f);
-    // Lift clear of the surface on the approach as well as the return.
-    const arc=4*f*(1-f);
-    if(a===.54 || b===2.36) p.center.z+=.094*arc;
-    else if(b===3.10 || a===2.78 || b===4.56) p.center.y+=.057*arc;
-    pose=p;
+  let goal;
+  if(from && from===to){
+    goal=stroke(from,(t-a)/bout,true);
+  }else{
+    goal=start();
+    const next=end(), f=ss(a,b,t);
+    goal.center.lerp(next.center,f); goal.q.slerp(next.q,f);
+    const arc=4*f*(1-f), site=from||to;
+    if(site?.name==='breast') goal.center.z+=.094*arc;
+    if(site?.name==='back') goal.center.y+=.057*arc;
+    if(start===over || end===acrossShoulder || end===home) goal.center.y+=.038*arc;
     poseBill(0);
   }
   // Transfer a little weight over the feet during each tuck.
-  const poseGroup=body.parent;
   const crouch=ss(.38,.84,t)*ss(2.49,2.02,t);
-  const lean=ss(2.64,3.09,t)*ss(6.97,6.41,t);
-  poseGroup.rotation.x+=-.031*lean-.26*crouch;
-  poseGroup.rotation.z+=.106*crouch-.08*lean;
-  preen.center.copy(pose.center);
-  headG.quaternion.copy(pose.q);
+  const lean=ss(2.64,3.09,t)*ss(4.88,4.31,t);
+  const flank=ss(5.27,5.92,t)*ss(7.75,7.19,t);
+  pose.rotation.x-=.04*lean+.195*crouch;
+  pose.rotation.z+=.106*crouch+.08*(flank-lean);
+  preen.center.copy(goal.center);
+  headG.quaternion.copy(goal.q);
 }
-
 
 function updateHead(dt){
   const t=env.time;
   if(preen){
     preen.t+=dt;
-    if(preen.t>=7.46){
+    if(preen.t>=preenEnd){
       skinGeo.setIndex(neck.bind.whole);
       neck.group.removeFromParent();
       preen=null;
-      yawnButton.disabled=$('bSleep').disabled=false;
+      preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=false;
       shake.t=0;
       head.next=t+1.22;
     }
@@ -2657,7 +2707,7 @@ function frame(){
   // Leave the slider at the awake setting. The sleeping bird can
   // fluff up independently, even if the user adjusts it mid-nap.
   let pt=+puffEl.value;
-  if(preen) pt+=.31*(1-pt);
+  if(preen) pt+=.405*(1-pt);
   if(yawn) pt+=.21*(1-pt)*yawn.stretch;
   if(fluff>0) pt=THREE.MathUtils.lerp(pt,Math.max(pt,.92),fluff);
   if(shake.t>=0&&shake.t<0.9) pt=1;
@@ -2691,8 +2741,7 @@ function frame(){
   }
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
-  preenButton.disabled=!!(preen||sleep||yawn);
-  env.reaching=preen && preen.t>.20;
+  env.reaching=!!preen && preen.t>preenKeys[0][0];
   if(env.reaching){
     updatePreen();
     env.jaw=preen.angle;
