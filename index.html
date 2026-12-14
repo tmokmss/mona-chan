@@ -467,8 +467,15 @@ const AO_K=0.55;
 function aoAt(p,n){ let o=0; const q=new V3(); for(let i=1;i<=5;i++){ const h=0.05*i; q.copy(p).addScaledVector(n,h); o+=(h-Math.max(0,sdf(q)))/Math.pow(2,i); } return 1-AO_K*Math.min(1,Math.max(0,o*4)); }
 const skinGeo=skinSrc.geometry.clone();
 const skin={};
-// The gape sits inside the white cheek, just aft of the visible seam.
-const GAPE=new V3();
+// Rigid mandibles in head space. The skin, shells and feather roots
+// follow the same two matrices, fading to zero before the eye sockets.
+const upperJaw=new THREE.Group(), lowerJaw=new THREE.Group();
+const upperLift=THREE.MathUtils.degToRad(14), lowerDrop=THREE.MathUtils.degToRad(25);
+const fullGape=upperLift+lowerDrop;
+function browWeight(x,y,z){
+  return ss(.826,.933,z)*ss(.169,.072,Math.abs(x))
+    *ss(.384,.493,y)*ss(.658,.582,y);
+}
 function chinWeight(x,y,z){
   return ss(.809,.946,z)*ss(.177,.048,Math.abs(x))
     *ss(.147,.294,y)*ss(.426,.318,y);
@@ -559,23 +566,27 @@ function chinWeight(x,y,z){
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
   P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
-  const jaw=new Float32Array(P.count), hollow=new Float32Array(P.count);
+  const jaw=new Float32Array(P.count), brow=new Float32Array(P.count), hollow=new Float32Array(P.count);
   for(const i of idx){
     const x=Math.abs(P.getX(i)), y=P.getY(i), z=P.getZ(i);
     jaw[i]=chinWeight(x,y,z);
+    brow[i]=browWeight(x,y,z);
     // Recess the patch covered by the mouth so its down stays behind the lining.
     hollow[i]=ss(.806,.94,z)*ss(.129,.082,x)*ss(.283,.368,y)*ss(.485,.424,y);
   }
-  Object.assign(skin,{idx,W,loft,jaw,hollow,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
+  Object.assign(skin,{idx,W,loft,jaw,brow,hollow,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
 }
 function loftAt(p,weight){
   const k=ss(-.51,.07,p.z)*(1-ss(.32,.93,weight));
   return new V3(.164*p.x,.054*(p.y+.026),.074*(p.z-.19)).multiplyScalar(k);
 }
 /* the neck bends: vertices follow the head rotation by their head weight */
-const _q=new V3(), _r=new V3();
+const _q=new V3(), _r=new V3(), moved=new V3();
+function followHorn(p,n,joint,weight){
+  p.lerp(moved.copy(p).applyMatrix4(joint.matrix),weight);
+  n.lerp(moved.copy(n).applyQuaternion(joint.quaternion),weight);
+}
 function skinNeck(amount,tuck=0,angle=0,stretch=0){
-  const c=Math.cos(angle)-1, s=Math.sin(angle);
   const q=headG.quaternion, P=skinGeo.attributes.position.array, N=skinGeo.attributes.normal.array, {idx,W,P0,N0,loft}=skin;
   // Settle the head between the shoulders as the breast fills out.
   headG.position.set(NP.x,NP.y-.037-.054*amount-.032*tuck,NP.z-.012-.036*amount-.066*tuck);
@@ -589,16 +600,13 @@ function skinNeck(amount,tuck=0,angle=0,stretch=0){
     if(w<=1e-3) continue;
     _q.set(P0[i3]-NP.x,P0[i3+1]-NP.y,P0[i3+2]-NP.z);
     _r.set(N0[i3],N0[i3+1],N0[i3+2]);
-    // Bend the chin before turning the neck. All down shells share
-    // these positions and normals, including at the jaw corners.
-    if(angle && skin.jaw[i]){
-      const k=skin.jaw[i], y=P0[i3+1]-GAPE.y, z=P0[i3+2]-GAPE.z;
-      _q.y+=k*(c*y-s*z);
-      _q.z+=k*(s*y+c*z);
-      _r.y+=k*(c*N0[i3+1]-s*N0[i3+2]);
-      _r.z+=k*(s*N0[i3+1]+c*N0[i3+2]);
+    // Apply the bill motion before the head turns. The feathered
+    // forehead seam follows the upper horn right up to its apex.
+    if(angle){
+      if(skin.jaw[i]) followHorn(_q,_r,lowerJaw,skin.jaw[i]);
+      if(skin.brow[i]) followHorn(_q,_r,upperJaw,skin.brow[i]);
+      _q.z-=.061*angle*skin.hollow[i];
     }
-    if(angle) _q.z-=.043*angle*skin.hollow[i];
     _q.applyQuaternion(q).add(headG.position);
     P[i3]+=(_q.x-P0[i3])*w; P[i3+1]+=(_q.y-P0[i3+1])*w; P[i3+2]+=(_q.z-P0[i3+2])*w;
     _r.applyQuaternion(q);
@@ -1040,8 +1048,8 @@ let poseBill;
 // Separate the two halves at the cutting edges, retaining the original
 // normals and grain. Only the open pose needs the extra surfaces.
 function makeMouth(bill,material,closed){
-  const open=new THREE.Group(), lower=new THREE.Group();
-  open.add(lower);
+  const open=new THREE.Group();
+  open.add(upperJaw,lowerJaw);
   const {position:P,billSurface}=bill.attributes;
   // Find the last lower-jaw column before the weight drops below half.
   let cut=0;
@@ -1052,9 +1060,29 @@ function makeMouth(bill,material,closed){
     const dst=j>=cut && j<billSides-cut?top:bottom;
     for(let k=0;k<6;k++) dst.push(I[i+k]);
   }
-  for(const [parent,indices] of [[open,top],[lower,bottom]]){
+  // A little light passes through the exposed cutting edges. Keep
+  // this on the split mesh so the resting bill uses its baked colours.
+  const horn=bill.attributes.color.clone().setUsage(THREE.DynamicDrawUsage);
+  const source=bill.attributes.color.array;
+  const delta=new Float32Array(source.length), ivory=col('#ffccb8'), roseShell=col('#db423b');
+  const c=new THREE.Color();
+  for(let i=0;i<P.count;i++){
+    const j=i%billSides, dist=Math.abs(Math.min(j,billSides-j)-cut);
+    const z=P.getZ(i)+NP.z-BILL_ROOT.z;
+    const lower=billSurface.getW(i)>.5;
+    const wear=ss(.005,.109,z);
+    const band=ss(lower?16:9,0,dist)*(.32+.46*wear);
+    const red=lower ? ss(12,25,dist)*ss(.196,.10,z) : 0;
+    c.fromBufferAttribute(horn,i);
+    c.lerp(roseShell,.523*red).lerp(ivory,.92*band);
+    delta[i*3]=c.r-source[i*3];
+    delta[i*3+1]=c.g-source[i*3+1];
+    delta[i*3+2]=c.b-source[i*3+2];
+  }
+  for(const [parent,indices] of [[upperJaw,top],[lowerJaw,bottom]]){
     const geo=new THREE.BufferGeometry();
     for(const [key,attr] of Object.entries(bill.attributes)) geo.setAttribute(key,attr);
+    geo.setAttribute('color',horn);
     geo.setIndex(indices);
     parent.add(new THREE.Mesh(geo,material));
   }
@@ -1091,12 +1119,15 @@ function makeMouth(bill,material,closed){
   const edge=i=>new V3().fromBufferAttribute(P,i*billSides+cut);
   const hinge=edge(first);
   hinge.x=0;
-  GAPE.copy(hinge).add(NP);
+  // Set the flexion axis just under the feathered point, at the base
+  // of the culmen. Each half of the horn rotates as a rigid shell.
+  const forehead=billPeak.clone().sub(NP);
+  forehead.y-=.039;
   const origin=BILL_ROOT.clone().sub(NP);
-  const pearl=col('#ffcfba'), pink=col('#ee9590'), rose=col('#c5746e'), shade=col('#6f343a');
+  const pearl=col('#ffdbc7'), pink=col('#ee9590'), rose=col('#c5746e'), shade=col('#774143');
   function inner(i,u,roof){
     const w=Math.abs(u), arch=1-u*u;
-    const row=first+i+10*(1-w**5)*ss(66,first,first+i);
+    const row=first+i+8*(1-w**4)*ss(66,first,first+i);
     const k=Math.min(billRows-1,Math.floor(row));
     const p=edge(k).lerp(edge(k+1),row-k);
     const roll=ss(.998,.89,w);
@@ -1106,18 +1137,24 @@ function makeMouth(bill,material,closed){
     const z=p.z-origin.z;
     const crest=ss(.01,.096,z)*ss(.203,.135,z)*Math.exp(-u*u*52);
     const cup=ss(.201,.091,z)*depth;
-    p.y+=roof ? (.026*arch-.014*crest)*cup : -.021*arch*cup;
+    // Roll the horn inwards at the cutting edges. A shallow tray
+    // behind the lower rim leaves the tongue in the shadow of the bill.
+    const lip=roll*ss(-.004,.088,z)*ss(.207,.135,z);
+    const floor=.012*lip-.018*arch*cup*ss(.18,.048,z);
+    const tip=ss(.124,.169,z)*ss(.219,.167,z)*arch;
+    p.y+=roof ? (.017*arch-.011*crest)*cup-.006*lip-.005*tip : floor+.009*tip;
     p.y+=(roof?1:-1)*.003*roll*depth*ss(.217,.16,z);
-    const c=shade.clone().lerp(roof?pink:rose,ss(.022,.128,z));
-    c.lerp(rose,.6*ss(.32,.82,w));
-    if(!roof) c.multiplyScalar(.58+.42*ss(.028,.064,Math.hypot(p.x,z-.1)));
-    if(roof) c.lerp(pearl,.63*crest);
-    c.lerp(pearl,Math.max(ss(.66,.97,w),ss(.165,.216,z)));
-    c.multiplyScalar(.53+.47*ss(-.028,.105,z));
+    // Occlude the hollow and let a narrow edge of translucent horn
+    // catch the light around it.
+    const c=shade.clone().lerp(roof?pink:rose,ss(.032,.165,z));
+    if(roof) c.lerp(pearl,.47*crest);
+    c.multiplyScalar(.40+.45*ss(.039,.175,z));
+    const rim=Math.max(ss(.43,.935,w),ss(roof ? .076 : .115,.20,z));
+    c.lerp(pearl,rim*(.21+.51*ss(.007,.11,z)));
     return [p,c];
   }
-  patch(open,billRows-first,across,(i,u)=>inner(i,u,true));
-  patch(lower,billRows-first,across,(i,u)=>inner(i,u,false));
+  patch(upperJaw,billRows-first,across,(i,u)=>inner(i,u,true));
+  patch(lowerJaw,billRows-first,across,(i,u)=>inner(i,u,false));
 
   // Stretch the back wall between the palate and floor, including
   // the folds running right out to the corners of the gape.
@@ -1127,10 +1164,10 @@ function makeMouth(bill,material,closed){
     const v=i/folds;
     p.lerp(base,v);
     rim.lerp(lip,v);
-    const r=Math.hypot(1.34*u,2.11*(v-.32-.21*u*u));
-    const c=col('#481829').lerp(shade,ss(.31,.94,r)).lerp(rose,ss(.78,1.41,r));
-    c.lerp(pink,.23*ss(.53,.9,Math.abs(u)));
-    c.lerp(rim,ss(.3,1,Math.abs(v*2-1)));
+    const r=Math.hypot(u,(v-.54)*1.38);
+    const c=col('#3e2525').lerp(shade,ss(.16,1.11,r));
+    c.lerp(rose,.085*ss(.63,1,r));
+    c.lerp(rim,ss(.45,1,Math.abs(v*2-1)));
     return [p,c];
   });
   const wall=throat.attributes.position, rest=wall.array.slice();
@@ -1138,8 +1175,8 @@ function makeMouth(bill,material,closed){
 
   // A short, fleshy tongue, broad at the root with a rounded tip.
   // Lower it into its bed as the mandibles approach each other.
-  const tongue=new THREE.Group(), blush=col('#f4b2ab');
-  lower.add(tongue);
+  const tongue=new THREE.Group(), blush=col('#ca827d');
+  lowerJaw.add(tongue);
   const shape=[
     [.009,-.069,.028,.010],[.024,-.069,.039,.018],[.051,-.062,.047,.023],
     [.087,-.059,.042,.023],[.115,-.062,.031,.020],[.135,-.064,.025,.014],
@@ -1148,14 +1185,20 @@ function makeMouth(bill,material,closed){
   loft(48,64,(t,u)=>{
     const [z,y,w,h]=section(shape,t), a=u*Math.PI*2, x=Math.cos(a), up=Math.sin(a);
     const groove=.12*ss(.28,0,Math.abs(x))*ss(.15,.105,z);
-    const p=new V3(.72*w*x,y-.011+.81*h*up*(1-groove),z*.85).add(origin);
+    const p=new V3(.72*w*x,y-.013+.93*h*up*(1-groove),z*.63).add(origin);
     const c=shade.clone().lerp(blush,ss(.049,.162,z));
-    c.multiplyScalar((.77+.23*up)*(.44+.26*ss(.075,.138,z)));
-    c.lerp(pearl,.12*ss(.76,1,up)*ss(.08,.137,z)*ss(.155,.136,z));
+    c.multiplyScalar((.77+.23*up)*(.18+.17*ss(.075,.138,z)));
+    c.lerp(pearl,.017*ss(.76,1,up)*ss(.08,.137,z)*ss(.155,.136,z));
     return [p,c];
   },lining,tongue);
 
-  const v=new V3();
+  let lastLight=0;
+  const v=new V3(), other=new V3();
+  function swing(joint,pivot,angle){
+    joint.rotation.x=angle;
+    joint.position.copy(pivot).sub(v.copy(pivot).applyQuaternion(joint.quaternion));
+    joint.updateMatrix();
+  }
   return angle=>{
     if(!angle && closed.visible) return;
     closed.visible=!angle;
@@ -1165,14 +1208,25 @@ function makeMouth(bill,material,closed){
       return;
     }
     if(!open.parent) headG.add(open);
-    // Keep the horn in head coordinates and rotate about the gape.
-    lower.rotation.x=angle;
-    lower.position.copy(hinge).sub(v.copy(hinge).applyQuaternion(lower.quaternion));
+    const exposure=ss(0,.5,angle);
+    if(exposure!==lastLight){
+      for(let i=0;i<delta.length;i++) horn.array[i]=source[i]+exposure*delta[i];
+      horn.needsUpdate=true;
+      lastLight=exposure;
+    }
+    // Prokinesis lifts the upper mandible at the forehead. The lower
+    // jaw drops at the gape. Interpolate only the flexible lining.
+    swing(upperJaw,forehead,-upperLift*angle/fullGape);
+    swing(lowerJaw,hinge,lowerDrop*angle/fullGape);
     tongue.position.y=-.012*ss(.47,0,angle);
     for(let i=0;i<wall.count;i++){
       const k=i*3, t=Math.floor(i/(across+1))/folds;
-      v.fromArray(rest,k).applyQuaternion(lower.quaternion).add(lower.position);
-      wall.setXYZ(i,v.x,rest[k+1]+t*(v.y-rest[k+1]),rest[k+2]+t*(v.z-rest[k+2]));
+      v.fromArray(rest,k).applyMatrix4(upperJaw.matrix);
+      other.fromArray(rest,k).applyMatrix4(lowerJaw.matrix);
+      v.lerp(other,t);
+      // Recess the throat without separating either end from the rim.
+      v.z-=.070*angle*t*(1-t);
+      v.toArray(wall.array,k);
     }
     wall.needsUpdate=true;
     throat.computeVertexNormals();
@@ -1569,13 +1623,14 @@ class FeatherLayer{
     }
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled=false; parent.add(m);
     const F=k=>new Float32Array(n*k);
-    Object.assign(this,{loft:F(3),R:F(3),T:F(3),N:F(3),S:F(3),SW:F(1),jaw:F(1),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
+    Object.assign(this,{loft:F(3),R:F(3),T:F(3),N:F(3),S:F(3),SW:F(1),jaw:F(1),brow:F(1),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
       th:F(1),om:F(1),ph:F(1),op:F(1),ruf:F(1),rufY:F(1),rv:F(1),pw:F(3),pv:F(3),tw:F(3),sw:F(3)});
     this.started=false; const col2=new Float32Array(n*3);
     defs.forEach((d,i)=>{
       const s=new V3().crossVectors(d.t,d.n).normalize(), i3=i*3;
       const p=parent===headG?d.root.clone().add(NP):d.root;
       this.jaw[i]=chinWeight(p.x,p.y,p.z);
+      this.brow[i]=browWeight(p.x,p.y,p.z);
       this.R.set([d.root.x,d.root.y,d.root.z],i3); this.T.set([d.t.x,d.t.y,d.t.z],i3);
       if(o.neck){
         loftAt(d.root,d.sw).toArray(this.loft,i3);
@@ -1593,16 +1648,24 @@ class FeatherLayer{
   update(dt,env){
     const e=this.parent.matrixWorld.elements, arr=this.mesh.instanceMatrix.array;
     const {R,T,N,S,SW,pw,pv,tw,sw}=this, Wd=env.wind*this.wg, wv=env.windV, tt=env.time, sub=2, h=dt/sub, m=this.neck&&this.neck.matrix.elements;
-    const angle=env.jaw, cJaw=Math.cos(angle)-1, sJaw=Math.sin(angle);
-    const hinge=this.parent===headG?GAPE.y-NP.y:GAPE.y;
-    const depth=this.parent===headG?GAPE.z-NP.z:GAPE.z;
     const decay=Math.exp(-dt/env.rufTau);
     for(let i=0;i<this.n;i++){
       const i3=i*3;
       let lx=R[i3], ly=R[i3+1], lz=R[i3+2], Tx=T[i3],Ty=T[i3+1],Tz=T[i3+2],Nx=N[i3],Ny=N[i3+1],Nz=N[i3+2],Sx=S[i3],Sy=S[i3+1],Sz=S[i3+2];
-      if(angle&&this.jaw[i]){
-        const a=ly-hinge,b=lz-depth,w=this.jaw[i];
-        ly+=w*(cJaw*a-sJaw*b); lz+=w*(sJaw*a+cJaw*b);
+      if(env.jaw && (this.jaw[i]||this.brow[i])){
+        _q.set(lx,ly,lz);
+        if(m) _q.sub(NP);
+        // Move the roots and rotate the vane axes in the same frame as
+        // the down. The bill hinges rotate only about the local X axis.
+        const joint=this.brow[i]?upperJaw:lowerJaw;
+        const weight=this.brow[i]||this.jaw[i];
+        _q.lerp(moved.copy(_q).applyMatrix4(joint.matrix),weight);
+        if(m) _q.add(NP);
+        ly=_q.y; lz=_q.z;
+        const angle=joint.rotation.x*weight, c=Math.cos(angle), s=Math.sin(angle);
+        let y=Ty; Ty=c*y-s*Tz; Tz=s*y+c*Tz;
+        y=Ny; Ny=c*y-s*Nz; Nz=s*y+c*Nz;
+        y=Sy; Sy=c*y-s*Sz; Sz=s*y+c*Sz;
       }
       const k=m?SW[i]:0;
       if(k>0){                                   // neck feathers follow the head by the same weight as the skin under them
@@ -2208,20 +2271,20 @@ function updateYawn(dt){
     yawn.stretch=yawn.release.stretch*k;
     if(k>0) return;
   }else if(t<2.5){
-    const rise=ss(.02,1.06,t)*(1-ss(1.66,2.36,t));
-    const open=ss(.24,1.23,t)*(1-ss(1.83,2.16,t));
-    const tremble=ss(1.17,1.33,t)*ss(1.94,1.77,t)*Math.sin(48*t);
-    // Just over 35 degrees, with a half-degree quiver during the hold.
-    yawn.angle=(.62+.008*tremble)*open;
+    const rise=ss(.02,.86,t)*(1-ss(1.77,2.36,t));
+    // Snap open over 180 ms, hold for a second, then ease shut.
+    const open=ss(.61,.79,t)*(1-ss(1.79,2.11,t));
+    const tremble=ss(.79,.94,t)*ss(1.79,1.66,t)*Math.sin(48*t);
+    yawn.angle=(fullGape+.0065*tremble)*open;
     yawn.stretch=rise;
     const settle=1-ss(0,.74,t);
-    head.ty=yawn.yaw*settle+.213*rise;
-    head.tr=yawn.roll*settle+.121*rise;
-    head.tp=-.178*rise-.004*tremble;
-    const squint=ss(.04,.96,t)*(1-ss(1.94,2.15,t));
+    head.ty=yawn.yaw*settle-.274*rise;
+    head.tr=yawn.roll*settle-.11*rise;
+    head.tp=-.117*rise-.004*tremble;
+    const squint=ss(.07,.77,t)*(1-ss(1.9,2.13,t));
     const finish=ss(2.16,2.226,t)*ss(2.33,2.234,t);
     blink.closed=THREE.MathUtils.lerp(yawn.initial,lidStart,ss(0,.18,t))
-      +(1-lidStart)*Math.max(.488*squint,finish);
+      +(1-lidStart)*Math.max(.462*squint,finish);
     return;
   }
   yawn=null;
