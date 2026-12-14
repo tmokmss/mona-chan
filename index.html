@@ -349,6 +349,47 @@ const turnMatrix=new THREE.Matrix4();
 const twist=new THREE.Quaternion(), swing=new THREE.Quaternion(),partial=new THREE.Quaternion();
 const q0=new THREE.Quaternion(), q1=new THREE.Quaternion(), q2=new THREE.Quaternion();
 const dir=new V3(), delta=new V3(), mat=new THREE.Matrix4(), local=new THREE.Matrix4();
+// Pose-space corrections for the deep bow and reversal. The sine modes
+// are fitted on the neutral collar to preserve signed element area.
+// Columns are lateral, dorsal, forward and slide, in the pivot frame.
+// They vanish at both ends. Mirror the same fit for the other shoulder.
+const turnFit=[
+  [0.001525, -0.12596, 0.337823, 0.088934, -0.383489, 0.311584, -0.184289, -0.493049, -0.013338, 0.026317, -0.006255, 0.058642],
+  [0.102945, -0.091342, 0.036052, 0.068787, 0.008537, 0.249657, 0.179037, 0.161421, 0.163712, -0.027121, -0.050181, 0.033662],
+  [-0.073982, 0.066362, -0.058421, 0.024243, -0.069514, 0.207132, 0.00931, -0.024477, 0.11676, -0.043504, -0.007578, -0.008366],
+  [-0.070177, -0.038987, -0.054386, -0.104515, -0.153359, -0.022071, -0.163671, -0.162869, -0.112383, 0.003661, -0.004447, 0.022643],
+  [-0.002955, -0.014885, 0.016028, -0.037485, -0.086124, -0.0791, -0.0562, -0.072082, -0.084499, 0.003429, -0.005814, -0.004465],
+  [-0.003077, 0.01757, -0.017947, 0.072189, 0.000381, 0.048915, 0.057014, 0.019772, 0.018819, -0.01881, -0.009848, -0.003472],
+];
+const bowFit=[
+  [0.075913, 0.000205, 4.1e-05, -4.9e-05, -0.004568, 0.064486, -3.6e-05, 0.125904, -0.087684, 3e-06, 0.016204, -0.016857],
+  [-0.009841, -4.9e-05, 0.000366, 2.6e-05, 0.034067, 0.004645, 7e-05, 0.011423, 0.073342, -1.3e-05, -0.018243, -0.018119],
+  [0.024227, -0.000339, 9.5e-05, 0.000121, -0.016031, -0.023121, 5.2e-05, 0.01989, -0.015868, -2e-05, -0.003026, 0.0127],
+  [-0.005221, 0.000169, -0.000127, 0.000111, 0.02363, 0.006821, -0.000228, 0.010723, 0.041739, -3e-05, -0.001081, -0.005709],
+  [0.014002, -6e-06, -0.000138, -0.00014, -0.018931, 0.040986, -8.5e-05, -0.014806, -0.013258, 6e-06, 0.003247, 0.010026],
+];
+function slideRuff(j,rotation,band){
+  const sign=Math.sign(rotation.y)||1;
+  const turning=Math.abs(rotation.y)>.5;
+  const modes=turning ? turnFit : bowFit;
+  const begin=16/25; // beyond the last shared scapular attachment
+  const u=Math.max(0,(band-begin)/(1-begin));
+  const t=THREE.MathUtils.lerp(u,ss(0,1,u),.18);
+  q2.identity().slerp(swing,t).multiply(partial.identity().slerp(twist,t));
+  const k=1-.22*Math.sin(Math.PI*t);
+  mat.makeRotationFromQuaternion(q2).scale(dir.setScalar(k));
+  delta.lerpVectors(NP,joints[6],t);
+  for(let h=0;h<modes.length;h++){
+    const weight=Math.sin((h+1)*Math.PI*u), fit=modes[h];
+    for(let a=0;a<3;a++){
+      const f=weight*(a===0?sign:1);
+      for(let b=0;b<3;b++) mat.elements[b*4+a]+=f*fit[b*3+a]*(b===0?sign:1);
+      delta.setComponent(a,delta.getComponent(a)+f*fit[9+a]);
+    }
+  }
+  dir.subVectors(ruffRest[j],NP).applyMatrix4(mat);
+  mat.setPosition(delta.add(dir));
+}
 function bendNeck(target,rotation){
   const end=neck.length;
   for(let i=0;i<=end;i++) joints[i].copy(spine[i]);
@@ -361,6 +402,7 @@ function bendNeck(target,rotation){
       joints[i+1].sub(joints[i]).setLength(links[i].length()).add(joints[i]);
     if(joints[end].distanceToSquared(target)<1e-16) break;
   }
+  const deep=preview==='turnL'||preview==='turnR'||preview==='breast';
   const angle=2*Math.acos(Math.min(1,Math.abs(rotation.w)));
   const wrap=ss(.84,1.48,angle);
   // Twist the collar about its own oblique axis before bending it
@@ -371,10 +413,11 @@ function bendNeck(target,rotation){
   q0.identity();
   for(let i=0;i<end;i++){
     dir.subVectors(joints[i+1],joints[i]).normalize();
-    q1.setFromUnitVectors(delta.copy(links[i]).normalize(),dir);
+    const prior=deep ? q0 : restRotation;
+    q1.setFromUnitVectors(delta.copy(links[i]).normalize().applyQuaternion(prior),dir).multiply(prior);
     // Spread axial twist along the chain while keeping the end of
     // each link on its solved position.
-    q2.setFromAxisAngle(dir,rotation.y*(i+1)/end*angle);
+    q2.setFromAxisAngle(dir,rotation.y*(deep ? 1 : i+1)/end*angle);
     q1.premultiply(q2);
     neck[i].quaternion.copy(q0).invert().multiply(q1);
     q0.copy(q1);
@@ -385,6 +428,12 @@ function bendNeck(target,rotation){
     local.makeRotationFromQuaternion(q1).setPosition(joints[i]).invert();
     for(let j=i*4;j<(i+1)*4;j++){
       const band=(j+1)/(ruff.length+1);
+      if(deep){
+        slideRuff(j,rotation,band);
+        ruff[j].matrix.multiplyMatrices(local,mat);
+        ruff[j].matrixWorldNeedsUpdate=true;
+        continue;
+      }
       const t=THREE.MathUtils.lerp(band,ss(.615,1,band),wrap);
       q2.identity().slerp(swing,t).multiply(partial.identity().slerp(twist,t));
       mat.makeRotationFromQuaternion(rotation);
