@@ -2467,7 +2467,7 @@ function scratchWings(){
       for(let i=0;i<ids.length;i++){
         const id=ids[i], j=3*id, {u,v,edge}=span[i];
         p.fromArray(skin.P0,j).addScaledVector(moved.fromArray(skin.loft,j),env.loft);
-        Q.setX(id,p.x*(1-.17*edge*k));
+        Q.setX(id,p.x*(1-.105*edge*k));
         const bow=16*u*u*(1-u)**2;
         q.copy(axis).multiplyScalar(length*(u-.057))
           .addScaledVector(chord,v*(.231-.184*u+.032*flare))
@@ -2732,7 +2732,12 @@ function scratchMotion(t){
     (-roll-12*arch-19*late-unwind-.7*r.nod)*rad,'YXZ'));
   const blend=ss(0,.23,t)*ss(5,4.78,t);
   headG.quaternion.slerp(pose.quaternion.clone().invert().multiply(face),blend);
-  return {t,load,drop,flare,flick,r,gape:(gape+5*ss(1.39,1.51,t)*ss(3.7,2.96,t))*rad};
+  // The late roll foreshortens the gap between the cutting edges.
+  // Open a little farther while the chin faces forward.
+  const hold=ss(1.394,1.45,t)*ss(4.25,4.2,t);
+  const tilt=roll+12*arch+19*late;
+  const opening=21+6*ss(25,47,tilt)+7*ss(48,62,tilt)-3*ss(3,3.66,t);
+  return {t,load,drop,flare,flick,r,gape:THREE.MathUtils.lerp(gape,opening,hold)*rad};
 }
 
 function scratchRig(){
@@ -2745,20 +2750,22 @@ function scratchRig(){
     matrix.multiplyMatrices(pose.matrix,body.matrix);
     local.multiplyMatrices(matrix,headG.matrix);
     wings(drop,flare,.284*flick);
-    // Ease the shoulder under the cheek as the wing moves down.
+    // Only the working shoulder folds down. Across the breast the
+    // down spreads over the upper legs while the head turns away.
     if(load){
-      const {position:P}=skinGeo.attributes;
+      const P=skinGeo.attributes.position;
       for(const i of skin.idx){
         const j=3*i, x=skin.P0[j], y=skin.P0[j+1], z=skin.P0[j+2];
-        const down=ss(.13,-.234,y)*ss(-.52,-.256,z)*ss(.853,.371,z)*load;
-        const belly=down*(.44+.56*ss(.29,-.02,z));
-        P.setXYZ(i,P.getX(i)*(1+.12*down),P.getY(i)-.023*belly,P.getZ(i));
-        // Round the loaded side of the breast above the supporting foot.
-        const round=ss(.04,-.24,x)*ss(-.432,.046,y)*ss(.319,.12,y)*ss(-.39,.006,z)*ss(.82,.42,z)*load;
-        P.setXYZ(i,P.getX(i)-.108*round,P.getY(i)-.041*round,P.getZ(i));
-        if(y<-.182 || z<-.32 || z>.80) continue;
-        const w=drop*ss(-.18,.24,y)*ss(-.32,.125,z)*ss(.8,.486,z)*(1-skin.W[i]);
-        P.setXYZ(i,P.getX(i),P.getY(i)-.158*w,P.getZ(i)-.049*w);
+        if(z<-.54 || z>.85) continue;
+        const w=skin.W[i], base=ss(-.54,-.19,z)*ss(.85,.41,z);
+        const belly=load*base*ss(.11,-.32,y);
+        const flank=drop*base*ss(-.28,.21,y)*ss(-.17,.23,x)*(1-w);
+        const breast=load*ss(.04,-.27,x)*ss(-.45,-.024,y)*ss(.39,.202,y)
+          *ss(-.35,.08,z)*ss(.79,.48,z);
+        const thigh=drop*ss(.657,.80,t)*ss(4.272,4.19,t)*ss(-.04,.214,x)*ss(-.11,-.382,y)*base;
+        P.setXYZ(i,P.getX(i)*(1+.104*belly)-.095*breast+.044*thigh,
+          P.getY(i)-.036*belly-.118*flank-.029*breast-.072*thigh,
+          P.getZ(i)-.036*flank+.036*breast+.01*thigh);
       }
     }
     support.place(matrix,load);
