@@ -715,7 +715,7 @@ if(uLayer>.99 && vBrow.y>.85) p=position+normal*.0051;
 vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);
 #ifdef TURNING_DOWN
 vec3 mantle=normalize(mat3(modelMatrix)*((position-vec3(0.,.043,.232))*vec3(1.,1.,.55)));
-vN=normalize(mix(vN,mantle,.69*(1.-smoothstep(.31,.59,uv.y))));
+vN=normalize(mix(vN,mantle,.91*(1.-smoothstep(.426,.634,uv.y))));
 #endif
 vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const SFS=LIGHT_GLSL+`uniform float uFluff;
@@ -981,17 +981,20 @@ float silver=smoothstep(.012,.27,lobe+.46*barb+.21*streak);
 pigment*=1.+chestDown*(.114*silver-.077);
 scale+=uFluff*.33*(1.-face);
 #ifdef OPEN_COVERTS
-
 float flightEdge=(1.-smoothstep(-.387,-.081,z))*border;
 pigment=mix(pigment,vec3(.793,.744,.667),flightEdge*.96);
 #endif
 #if defined(PREEN_WINGS) || defined(BARE_FLANK)
 float lifted=p0.x>0.?uWings.x:uWings.y;
+float reachingWing=max(uWings.x,uWings.y)*(1.-min(uWings.x,uWings.y));
+float mantleFade=reachingWing*(1.-face)*smoothstep(.32,.56,z)*smoothstep(-.059,.19,y);
+pigment=mix(pigment,vec3(.155,.15,.161)*(1.+.22*fleck),mantleFade);
+scale*=1.-.64*mantleFade;
 if(lifted>0.){
   float wingMask=smoothstep(.006,.049,x)*smoothstep(-.643,-.545,z)*(1.-smoothstep(.235,.46,z));
   #ifdef BARE_FLANK
-  wingMask=1.;
-#endif
+    wingMask=1.;
+  #endif
   float cream=1.-smoothstep(-.19,.06,y-.41*z+.019*fleck);
   vec3 axilla=mix(vec3(.154,.15,.163),vec3(.793,.719,.628),cream);
   pigment=mix(pigment,axilla*(1.+.42*ridge+.31*fleck),lifted*wingMask);
@@ -2302,7 +2305,7 @@ function makeNeck(){
   attr('browCoord',2);
   for(let i=0;i<P.count;i++){
     const x=uv.getX(i), v=uv.getY(i);
-    const g=.125+.029*ss(.51,.32,v)+.065*(vnoise(19*x,8*v)-.5)+.024*(vnoise(35*x,15*v)-.5);
+    const g=.132+.041*ss(.51,.32,v)+.065*(vnoise(19*x,8*v)-.5)+.024*(vnoise(35*x,15*v)-.5);
     coat.setXYZ(i,g,g*.98,g*1.032);
   }
   // The sleeve has its own longitudinal grain. Body coordinates would
@@ -2337,8 +2340,8 @@ function makeNeck(){
   const bind=bindCollar();
   const bow1=.126, bow2=.107;
   function solve(end,puff){
-    const dip=ss(.391,.264,end.y)*ss(.685,.516,end.z);
-    shoulder.set(0,.212-.104*dip,.525-.038*dip+.056*ss(.699,.523,end.z));
+    const dip=ss(.391,.264,end.y)*ss(.668,.501,end.z);
+    shoulder.set(0,.212-.068*dip,.525-.084*dip+.056*ss(.652,.529,end.z));
     axis.subVectors(end,shoulder);
     const length=axis.length();
     axis.normalize();
@@ -2352,7 +2355,7 @@ function makeNeck(){
     chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,bow1);
     chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,bow2);
     chain.v3.copy(end);
-    const r0=.261+.026*puff+.035*ss(.689,.464,end.z)-.022*dip, r1=.173;
+    const r0=.261+.026*puff+.025*ss(.65,.49,end.z)-.022*dip, r1=.173;
     for(let j=0;j<=rows;j++){
       const t=THREE.MathUtils.clamp((rows-cap-j)/(rows-2*cap),0,1);
       chain.getPoint(t,center);
@@ -2398,7 +2401,7 @@ function yieldMantle(p,n){
     if(n){ n.x/=scale;n.normalize(); }
   }
   const a=mantleAxis, c=preen.center;
-  const tuck=ss(.703,.489,c.z);
+  const tuck=ss(.658,.49,c.z);
   if(tuck){
     p.z-=.057*tuck*ss(-.32,.26,p.y)*ss(.206,.63,p.z);
   }
@@ -2421,7 +2424,7 @@ function yieldMantle(p,n){
 
 let neck;
 function reachNeck(amount,angle,preen){
-  const {bind:{pos,norm,loft,skullSide,cut}}=neck;
+  const {bind:{pos,norm,loft,skullSide}}=neck;
   const {position:P,normal:N}=skinGeo.attributes;
   if(!neck.group.parent){
     body.add(neck.group);
@@ -2449,10 +2452,10 @@ function reachNeck(amount,angle,preen){
       _q.y+=amount*loft[k+1];
       _q.z+=amount*loft[k+2];
       yieldMantle(_q,_r);
-      const blend=ss(.447,.29,_q.distanceTo(shoulder));
+      const blend=ss(.525,.349,_q.distanceTo(shoulder));
       if(blend){
         moved.set(_q.x,_q.y-.043,(_q.z-.232)*.55).normalize();
-        _r.lerp(moved,blend*.79).normalize();
+        _r.lerp(moved,blend*.946).normalize();
       }
     }
     _q.toArray(P.array,k); _r.toArray(N.array,k);
@@ -2702,8 +2705,8 @@ function splitWings(){
 // the chord, fan width. The leading edge rolls over on a high lift.
 const wingPose={
   shoulder:[.173,-.382,-.777,.086,1.142,.417],
-  primaries:[.742,-.601,-.269,.068,.32,.572],
-  'under-wing':[.584,-.332,-.253,.331,1.54,.529],
+  primaries:[.697,-.593,-.308,.057,.388,.576],
+  'under-wing':[.479,-.561,-.582,.258,1.54,.554],
   scratch:[.128,-.731,-.52,.055,.41,.241],
   ruffle:[.282,-.512,-.466,.039,1.86,.34]
 };
@@ -2743,8 +2746,8 @@ function makePreenWing(side,faces,indices){
     if(layer.material.isShaderMaterial) layer.material.defines.BARE_FLANK=1;
   }
 
-  // Weld UV seams for the perimeter walk only. Bridge the border
-  // to the pale underside, including the narrow edge at the tip.
+  // Weld UV seams for the perimeter walk only. Both skins meet at
+  // the edge, even where the UV atlas cuts across a flight feather.
   const rim=new Map(), weld=new Map();
   const keys=ids.map((id,i)=>{
     const key=new V3().fromArray(skin.P0,3*id).toArray().map(x=>Math.round(x*1e5)).join();
@@ -2773,17 +2776,17 @@ function makePreenWing(side,faces,indices){
   const vaneMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88});
   for(let j=0;j<10;j++){
     const v=(j-4.5)/5;
-    const stone=col('#514e4e'), ivory=col('#eadfce');
+    const stone=col('#646062'), ivory=col('#eadfce');
     const g=loft(26,24,(u,w)=>{
       const top=Math.sin(w*2*Math.PI);
       const stripe=Math.cos(w*2*Math.PI);
       const c=stone.clone().lerp(ivory,Math.max(ss(.1,-.45,-side*top),
-        .73*ss(.66,.99,Math.abs(stripe)),ss(.19,.64,v)*ss(.16,.6,u)));
+        .73*ss(.66,.99,Math.abs(stripe)),ss(.08,.43,v)*ss(.08,.53,u)));
       c.multiplyScalar(.885+.148*ss(.24,.02,Math.abs(stripe))+.15*u+.06*Math.cos(94*u+6*Math.abs(stripe)));
       return [new V3(),c];
     },vaneMat,root);
-    root.children[root.children.length-1].frustumCulled=false;
-    pinions.push({g,v});
+    const vane=root.children[root.children.length-1]; vane.frustumCulled=false;
+    pinions.push({g,v,vane});
   }
 
   const point=new V3(),turned=new V3(),low=new V3(),across=new V3(),out=new V3(),axis=new V3();
@@ -2793,41 +2796,59 @@ function makePreenWing(side,faces,indices){
     const v=(Math.atan2(Math.abs(point.x),point.y+.035-.40*point.z)-1.088)/1.016;
     const scallop=Math.cos(23*v+2*u);
     const edge=Math.max(0,1-(2*u-1)**4-v*v);
-    const color=col('#e3ded3').multiplyScalar(.73+.2*u+.064*scallop+.08*(vnoise(u*45,v*114)-.5));
+    const color=col('#e3ded3').multiplyScalar(.73+.2*u+.029*scallop+.08*(vnoise(u*45,v*114)-.5));
     C.setXYZ(i,color.r,color.g,color.b);
 
     return {u,v,edge,scallop};
   });
   function bend(name,k){
     const [x,drop,z,rise,roll,width]=wingPose[name];
+    const raised=name==='under-wing', fanned=name==='primaries';
     const y=drop+(name==='ruffle'?side*.094:0);
-    axis.set(side*x,y,z).normalize();
-    across.set(0,-1,0).addScaledVector(axis,axis.y).normalize().applyAxisAngle(axis,-side*roll);
-    out.crossVectors(across,axis).multiplyScalar(side);
-    if(name==='under-wing'){
-      across.set(0,.625,.781);
-      out.set(0,.781,-.625);
+    if(raised){
+      // Roll the leading edge above the crown and turn the lining
+      // toward the bill. The wingtip still trails behind the elbow.
+      across.set(side*.292,.495,.812);
+      out.set(side*.137,.844,-.47);
+    }else{
+      axis.set(side*x,y,z).normalize();
+      across.set(0,-1,0).addScaledVector(axis,axis.y).normalize().applyAxisAngle(axis,-side*roll);
+      out.crossVectors(across,axis).multiplyScalar(side);
     }
+    // Bury the root in the moving shoulder. Fold the edge over the
+    // wrist independently of the much smaller sweep at the hinge.
+    const reach=raised ? .116 : fanned ? .134 : .159;
+    const thickness=raised ? ss(.97,1,k) : k;
     function surface(p,u,v){
       const f=u-.084;
-      const arch=name==='under-wing'?6.75*u*(1-u)**2:16*u*u*(1-u)**2;
+      const arch=raised ? u*Math.max(0,1-u)**2*(5.47+3.27*u) : 16*u*u*(1-u)**2;
       const chord=width*v*(.39+.179*u);
-      const archSide=name==='under-wing' ? -.078 : name==='ruffle' ? .073 : .053;
-      return p.set(side*(x*f+archSide*arch),y*f+rise*arch,z*f+(name==='under-wing'?.067:name==='primaries'?.13:.159)*arch).addScaledVector(across,chord);
+      const archSide=raised ? -.092+.123*ss(.274,.754,u) : name==='ruffle' ? .073 : fanned ? .078 : .053;
+      const seat=ss(.33,.015,u);
+      return p.set(side*(x*f+archSide*arch-(raised ? .088 : .018)*seat),
+        y*f+rise*arch-(raised ? .109 : .033)*seat-(raised ? .156*ss(.35,1,v) : 0),
+        z*f+reach*arch-(raised ? .144 : .038)*seat).addScaledVector(across,chord);
     }
     const spread=ss(.385,.962,k);
-    for(const {g,v} of pinions){
+    for(const {g,v,vane} of pinions){
+      // Only the spread primaries extend beyond the coverts.
+      if(!fanned && !raised){
+        vane.visible=false;
+        continue;
+      }
+      vane.visible=true;
       const Q=g.attributes.position;
-      const end=name==='primaries' ? 1.124-.151*v*v-.034*Math.sin(3.94*v+.41) : .97-.09*v*v;
+      const end=fanned ? 1.106-.117*v*v-.077*Math.sin(4.01*v+.97)
+                       : 1.07-.119*v*v-.022*Math.sin(5*v);
       for(let j=0;j<=26;j++){
         const t=j/26;
         const u=.392+(end-.392)*t;
         const w=j===26?0:Math.sin(Math.PI*t)**.382;
         for(let m=0;m<24;m++){
           const h=2*m*Math.PI/24, b=Math.cos(h);
-          const shift=w*b*.193;
-          surface(turned,u,(v+shift)*(.68+(name==='primaries'?.266:.026)*t));
-          turned.addScaledVector(out,(-.022*w*Math.sin(h)*side-.01*w*b*b-.009*b*w+.007*v));
+          const shift=w*b*.209;
+          surface(turned,u,(v+shift)*(fanned ? .616+.514*t : .658+.197*t));
+          turned.addScaledVector(out,(-.021*w*Math.sin(h)*side-.01*w*b*b-.009*b*w+.007*v));
           turned.multiplyScalar(spread);
           Q.setXYZ(j*24+m,turned.x,turned.y,turned.z);
         }
@@ -2838,16 +2859,18 @@ function makePreenWing(side,faces,indices){
 
     for(let i=0;i<count;i++){
       const {u,v,edge,scallop}=coords[i];
-      const t=u-(name==='primaries'?.108:.076)*ss(.51,1,u);
+      const t=u-(fanned ? .108 : .076)*ss(.51,1,u);
       surface(turned,t,v);
-      turned.addScaledVector(out,(.134-.092*u)*edge+.0022*scallop*u);
+      turned.addScaledVector(out,((raised ? .167 : .143)-.091*u)*edge+.0022*scallop*u);
       const j=3*ids[i];
       point.fromArray(skin.P0,j).sub(pivot);
       if(k<1) point.addScaledVector(low.fromArray(skin.loft,j),env.loft*(1-k));
       point.lerp(turned,k);
       P.setXYZ(i,point.x,point.y,point.z);
       low.copy(point);
-      if(!border.has(keys[i])) low.addScaledVector(out,-(name==='under-wing'?ss(.88,1,k):k)*(.152-.105*u)*edge*edge);
+      if(!border.has(keys[i])){
+        low.addScaledVector(out,-thickness*((raised ? .214 : .18)-.114*u)*edge*edge);
+      }
       U.setXYZ(i,low.x,low.y,low.z);
     }
     P.needsUpdate=U.needsUpdate=true;
@@ -2856,16 +2879,17 @@ function makePreenWing(side,faces,indices){
   }
   function sampler(anchor,inside){
     const data=[], p=new V3(), q=new V3();
-    for(const g of [inside ? underside : geo]){
-      const idx=g.index.array, V=g.attributes.position;
-      for(let i=0;i<idx.length;i+=3){
-        p.fromBufferAttribute(V,idx[i]).add(pivot);
-        if(p.distanceToSquared(anchor)>.228**2) continue;
-        data.push(p.x,p.y,p.z);
-        for(let j=1;j<=2;j++){
-          q.fromBufferAttribute(V,idx[i+j]).add(pivot);
-          data.push(q.x,q.y,q.z);
-        }
+    // Copy the contact patch at full extension. Every nibble falls
+    // on this plateau, between the lift and the return to the back.
+    const g=inside ? underside : geo;
+    const idx=g.index.array, V=g.attributes.position;
+    for(let i=0;i<idx.length;i+=3){
+      p.fromBufferAttribute(V,idx[i]).add(pivot);
+      if(p.distanceToSquared(anchor)>.228**2) continue;
+      data.push(p.x,p.y,p.z);
+      for(let j=1;j<=2;j++){
+        q.fromBufferAttribute(V,idx[i+j]).add(pivot);
+        data.push(q.x,q.y,q.z);
       }
     }
     if(!data.length) throw Error('Wing target outside the contact patch');
@@ -2909,9 +2933,9 @@ function tract(name,side,x,y,z,yaw,pitch,tilt,flow){
   return site;
 }
 const breast=side=>tract('breast',side,.062,.033,.908,2,84,17,[-.12,-1,.04]);
-const scapula=side=>tract('shoulder',side,.448,.294,.449,119,20,1,[.16,-.39,-1]);
-const comb=side=>tract('primaries',side,.563,.187,.411,124,20,-5,[.12,-.48,-1]);
-const under=side=>tract('under-wing',side,.492,.288,.243,144,-25,5,[.14,-.86,-.8]);
+const scapula=side=>tract('shoulder',side,.389,.259,.401,121,20,0,[.16,-.39,-1]);
+const comb=side=>tract('primaries',side,.557,.143,.394,128,23,-4,[.12,-.48,-1]);
+const under=side=>tract('under-wing',side,.49,.218,.199,147,-27,4,[.14,-.86,-.8]);
 const bouts=[
   [48,breast(1)], [123,scapula(-1)], [198,under(-1)], [273,breast(-1)],
   [348,scapula(1)], [423,comb(1)], [498,under(1)], [573,under(-1)]
@@ -2948,8 +2972,8 @@ function preenPose(x,y,z,yaw,pitch,tilt,lean=0,shift=0){
 function stroke(site,u,contact){
   const f=ss(0,1,u)-.5;
   const bow=site.name==='breast', high=site.name==='under-wing';
-  const lean=bow ? -.063 : high ? .123 : .051;
-  const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,lean,site.side*(high ? .061 : .026));
+  const lean=bow ? -.063 : high ? .134 : .058;
+  const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,lean,site.side*(high ? .134 : .045));
   const hit=new V3(), n=new V3();
   const target=site.anchor.clone().addScaledVector(site.flow,.049*f);
   site.sample(target,hit,n);
@@ -2974,7 +2998,7 @@ for(const [start,site] of bouts){
   if(last){
     const turn=last.name==='breast'?site.side:last.side;
     const both=last.name!=='breast' && site.name!=='breast' && last.side===site.side;
-    preenKeys.push([start-15,()=>preenPose(.069*turn,.489,.702,(both?66:59)*turn,2,-4*turn,.045)]);
+    preenKeys.push([start-15,()=>preenPose(.069*turn,.489,.702,(both?65:59)*turn,2,-4*turn,.045)]);
   }
   preenKeys.push([start,()=>stroke(site,0,false),site],[start+45,()=>stroke(site,1,false),site]);
 }
@@ -3053,16 +3077,19 @@ function updatePreen(){
   }else{
     goal=start();
     const next=end(), f=ss(a,b,t);
-    goal.center.lerp(next.center,f); goal.q.slerp(next.q,THREE.MathUtils.lerp(f,(t-a)/(b-a),.6));
+    goal.center.lerp(next.center,f); goal.q.slerp(next.q,THREE.MathUtils.lerp(f,(t-a)/(b-a),.64));
     goal.lean+=(next.lean-goal.lean)*f;
     goal.shift+=(next.shift-goal.shift)*f;
     const arc=4*f*(1-f);
     if(from || to){
       goal.center.y+=.038*arc;
-      goal.center.z+=.045*arc;
+      goal.center.z+=(.045+.084*ss(.41,.19,goal.center.y))*arc;
     }
     poseBill(0);
   }
+  // Shift the weight around the hips while the feet stay on the perch.
+  const opening=preen.right-preen.left;
+  pose.rotation.y=t<scratchAt-33 ? opening*(.299-.391*ss(.366,.22,goal.center.y)) : 0;
   pose.rotation.x+=goal.lean;
   pose.rotation.z+=goal.shift;
   if(t>=shakeAt && !preen.shook){ preen.shook=true; shake.t=0; }
