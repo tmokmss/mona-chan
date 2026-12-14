@@ -567,6 +567,38 @@ def sheet(rows, path):
     sheet.save(path)
 
 
+def orientation_checks(strokes):
+    """Check each contact, including where the other digits lie in projection."""
+    rows = [s for s in strokes if s['samples']]
+    if not rows:
+        return {'flags': ['no contacts measured']}
+    # Gaps and offsets are in GLB units. Allow several toe widths of
+    # lateral freedom for the opposed toe, much less for a second rake.
+    checks = {
+        'max_gap': (max, 0.005),
+        'nearest_margin': (min, 0.0),
+        'pad_above_ankle': (min, 0.0),
+        'tips_above_pad': (min, 0.0),
+        'second_tip_gap': (max, 0.055),
+        'hallux_offset': (max, 0.10),
+    }
+    worst, failed = {}, {}
+    for k, (extreme, limit) in checks.items():
+        worst[k] = extreme(s[k] for s in rows)
+        failed[k] = [
+            i
+            for i, s in enumerate(strokes, 1)
+            if s['samples'] and (s[k] <= limit if extreme is min else s[k] > limit)
+        ]
+    failed['missing_contact'] = [i for i, s in enumerate(strokes, 1) if not s['samples']]
+    return {
+        'worst': worst,
+        'limits': {k: limit for k, (_, limit) in checks.items()},
+        'failed_strokes': failed,
+        'flags': [k for k, ids in failed.items() if ids],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--html', type=Path, default=HERE.parents[1] / 'index.html')
@@ -665,7 +697,9 @@ def main():
         if args.scratch:
             report['method']['scratch'] = (
                 'Standing toe endpoints at every tick. Leading claw gap to the animated jaw '
-                'landmark during the contact portion of each rake. Sweeps timed from button press.'
+                'landmark during the contact portion of each rake. Sweeps timed from button press. '
+                'Nearest margin is the distance advantage of the closest forward claw over the other '
+                'leg segments. The hallux offset uses the projection of the shank from the video angle.'
             )
             stats = pg.evaluate('window.scratchStats')
             intervals = np.diff([s['outward_s'] for s in stats['strokes']])
@@ -676,6 +710,8 @@ def main():
                 measured_sweeps=sum(s['samples'] > 0 for s in stats['strokes']),
                 max_landmark_gap=max(s['max_gap'] for s in stats['strokes']),
             )
+            stats['foot'] = orientation_checks(stats['strokes'])
+            print('Foot orientation', stats['foot'].get('worst'), stats['foot']['flags'])
             report['scratch'] = stats
         browser.close()
     report['schedule'] = steps

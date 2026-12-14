@@ -46,7 +46,7 @@
 - `python3 -m http.server 8765` を起動してブラウザで開く
 - 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
 - `python3 tools/score/rig.py` で可動域と既存動作を固定時刻で確認する。面の反転、部位別の体積変化、輪郭、胴との干渉、関節角を `tools/score/out/rig.json` に記録し、要確認箇所を `rig.png` に表示する。
-- `?dev=1` の「かく」は約5秒の片足での顎かき。 `python3 tools/score/scratch.py` で承認済みの4枚と比較し、`python3 tools/score/rig.py --scratch` で面・輪郭・干渉と、240 Hz での軸足のずれ・爪先と顎の目標点の距離を `out/rig-scratch.json` に記録する。
+- `?dev=1` の「かく」は約5秒の片足での顎かき。 `python3 tools/score/scratch.py` で承認済みの4枚と比較し、`python3 tools/score/rig.py --scratch` で面・輪郭・干渉と、240 Hz での軸足のずれ・爪先と顎の目標点の距離を `out/rig-scratch.json` に記録する。足首・足指の上下関係、顎に近い爪の並びと後趾の張り出しも確認する。`scratch.py` は頭の仰角・顎の下面の向きと、胸の羽板による暗い斑点・毛並みの変化も記録する。`--track CSV` で動画から推定した仰角を併記できる。
 - ヘッドレスで確認する場合: `python3 tools/screenshot.py` (Playwright。Mac では GPU、それ以外では SwiftShader で描く)。スクリーンショットを `shots/` に保存して、ページのエラーを表示する
 - 見た目を変えたら、静止、膨らみ、風、後ろ向きのスクリーンショットを見て崩れていないか確認すること
 - 6方向の基準の図 (`tools/score/target/`、写真から生成した前・左・後ろ・右・上・下の図) との類似度は `python3 tools/score/score.py` で採点する。結果は `tools/score/out/` (score.json と向きごとの比較画像)。続けて `python3 tools/score/vlm_score.py` で Codex にも同じ6方向を採点させ、違いを書き出させる (out/vlm.json)。VLM の点は向きごとに数点揺れるので、2回流して比べる

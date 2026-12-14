@@ -41,6 +41,41 @@ function clawDistance(point) {
   return tip.distanceTo(point.clone().sub(NP).applyMatrix4(headG.matrixWorld));
 }
 
+// Use the solved skeleton, independently of the pad target or curl
+// controls. A single well-aimed claw can hide an inverted or splayed foot.
+function footOrientation(point) {
+  const at=b=>new V3().setFromMatrixPosition(b.matrixWorld);
+  const tip=b=>new V3(...b.userData.tip).applyMatrix4(b.matrixWorld);
+  const jaw=point.clone().sub(NP).applyMatrix4(headG.matrixWorld);
+  const ankle=at(bones.TarsusL), pad=at(bones.PadL);
+  const segment=new THREE.Line3(), q=new V3();
+  let proximal=Infinity;
+  function measure(b) {
+    segment.set(at(b),tip(b)).closestPointToPoint(jaw,true,q);
+    proximal=Math.min(proximal,q.distanceTo(jaw));
+  }
+  for(const b of [bones.FemurL,bones.TibiotarsusL,bones.TarsusL]) measure(b);
+  const claws=[];
+  for(let n=1;n<=4;n++){
+    for(let b=bones['Toe'+n+'_1L'];b && !b.name.startsWith('Claw');b=b.children[0]) measure(b);
+    claws.push(tip(bones['Claw'+n+'L']));
+  }
+  const forward=claws.slice(1), gaps=forward.map(p=>p.distanceTo(jaw)).sort((a,b)=>a-b);
+  // A hallux folded toward the lens can read as a hook at the heel.
+  // Measure its offset from the shank in the frontal review projection.
+  const horizontal=new V3(Math.cos(8*Math.PI/180),0,-Math.sin(8*Math.PI/180));
+  const xy=p=>new V3(p.dot(horizontal),p.y,0);
+  const heel=segment.set(xy(ankle),xy(pad));
+  const hallux=[at(bones.Claw1L),claws[0]].map(xy);
+  return {
+    nearest_margin:Math.min(proximal,claws[0].distanceTo(jaw))-gaps[0],
+    pad_above_ankle:pad.y-ankle.y,
+    tips_above_pad:Math.min(...forward.map(p=>p.y))-pad.y,
+    second_tip_gap:gaps[1],
+    hallux_offset:Math.max(...hallux.map(p=>heel.closestPointToPoint(p,true,q).distanceTo(p))),
+  };
+}
+
 // Check the complete sweep at sub-frame resolution, even between
 // expensive mesh snapshots. Measure the solved chain, after skinning.
 function sampleRake() {
@@ -54,6 +89,11 @@ function sampleRake() {
   const stroke=stats.strokes[i];
   stroke.samples++;
   stroke.max_gap=Math.max(stroke.max_gap,gap);
+  const orientation=footOrientation(a.chin);
+  for(const [key,value] of Object.entries(orientation)){
+    const extreme=key==='second_tip_gap'||key==='hallux_offset' ? Math.max : Math.min;
+    stroke[key]=extreme(value,stroke[key]??value);
+  }
 }
 
 function advance(action,steps) {

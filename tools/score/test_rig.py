@@ -3,10 +3,35 @@
 import unittest
 
 import numpy as np
-from rig import Region, profile
+from rig import Region, orientation_checks, profile
 
 
 class RigTests(unittest.TestCase):
+    def test_contact_needs_more_than_one_accurate_claw(self):
+        contact = {
+            'samples': 3,
+            'max_gap': 1e-7,
+            'nearest_margin': 0.09,
+            'pad_above_ankle': 0.21,
+            'tips_above_pad': 0.2,
+            'second_tip_gap': 0.03,
+            'hallux_offset': 0.04,
+        }
+        self.assertFalse(orientation_checks([contact])['flags'])
+        self.assertEqual(orientation_checks([contact, {'samples': 0}])['flags'], ['missing_contact'])
+        for key, value in [
+            ('max_gap', 0.04),
+            ('pad_above_ankle', -0.02),
+            ('tips_above_pad', -0.03),
+            ('nearest_margin', -0.01),
+            ('second_tip_gap', 0.07),
+            ('hallux_offset', 0.17),
+        ]:
+            with self.subTest(key=key):
+                result = orientation_checks([contact, {**contact, key: value}])
+                self.assertEqual(result['flags'], [key])
+                self.assertEqual(result['failed_strokes'][key], [2])
+
     def test_flank(self):
         angle = np.linspace(-1.2, 1.2, 500)
         egg = np.stack([np.cos(angle) * 80, np.sin(angle) * 100], axis=1)
