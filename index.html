@@ -651,14 +651,19 @@ function loftAt(p,weight){
   const k=ss(-.51,.07,p.z)*(1-ss(.32,.93,weight));
   return new V3(.164*p.x,.054*(p.y+.026),.074*(p.z-.19)).multiplyScalar(k);
 }
-// The only shape changes before skeletal deformation are breathing
-// room for loft and the soft recess behind the mouth lining.
+// Loft is a displacement in the torso frame. Applying it after
+// skinning keeps the breast round when a sleeping head turns.
+const uLoft={value:0};
+skinGeo.setAttribute('loft',new THREE.BufferAttribute(skin.loft,3));
+let lastJaw=-1;
 function shapeCoat(amount,angle){
-  const P=skinGeo.attributes.position, {idx,P0,loft,hollow}=skin;
+  uLoft.value=amount;
+  if(angle===lastJaw) return;
+  lastJaw=angle;
+  const P=skinGeo.attributes.position, {idx,P0,hollow}=skin;
   for(const i of idx){
     const j=i*3;
-    P.setXYZ(i,P0[j]+loft[j]*amount,P0[j+1]+loft[j+1]*amount,
-      P0[j+2]+loft[j+2]*amount-.061*angle*hollow[i]);
+    P.setXYZ(i,P0[j],P0[j+1],P0[j+2]-.061*angle*hollow[i]);
   }
   P.needsUpdate=true;
 }
@@ -666,6 +671,16 @@ skinGeo.setAttribute('color',skinGeo.attributes.dcol);   // the skin under the d
 // Keep the opaque down layer in front where the shell offset tapers to zero.
 const skinMat=new THREE.MeshStandardMaterial({vertexColors:true,color:0xd9d9d9,roughness:1,polygonOffset:true,polygonOffsetUnits:2});
 const skinMesh=skinned(skinGeo,skinMat);
+skinMat.onBeforeCompile=shader=>{
+  shader.uniforms.uLoft=uLoft;
+  shader.vertexShader='uniform float uLoft; attribute vec3 loft;\n'+shader.vertexShader.replace(
+    '#include <skinning_vertex>','#include <skinning_vertex>\ntransformed+=loft*uLoft;');
+};
+// Petting ray hits must include the same displacement as the shader.
+skinMesh.getVertexPosition=function(i,v){
+  THREE.SkinnedMesh.prototype.getVertexPosition.call(this,i,v);
+  return v.addScaledVector(dir.fromArray(skin.loft,3*i),uLoft.value);
+};
 body.add(skinMesh);
 
 /* Fine, tapered strokes in the direction of feather growth. The tile
@@ -732,7 +747,7 @@ function plumageGrain(){
 const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* down shells */
-const shellU={uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uLoft,uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
@@ -746,6 +761,7 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
 }
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
 const SVS=`
+uniform float uLoft; attribute vec3 loft;
 #include <skinning_pars_vertex>
 attribute vec2 browCoord; varying vec2 vBrow;
 attribute float mantleShade; attribute float cheekMask; attribute float billGap;
@@ -761,6 +777,7 @@ float off=uOff+(.017/uLayer-.018)*coat*uFluff;
 vec3 transformed=position,objectNormal=normal;
 #include <skinning_vertex>
 #include <skinnormal_vertex>
+transformed+=loft*uLoft;
 vec3 downNormal=normalize(objectNormal);
 vec3 p=transformed+downNormal*off*uLayer*sm*bk;
 // Keep the tiny forehead tips close to the horn even at full puff.
@@ -1688,13 +1705,17 @@ class FeatherLayer{
 }
 
 /* colour of the skin texture nearest a point (a hash grid over the skin vertices) */
-const colNear=(()=>{
-  const P=skinGeo.attributes.position, D=skinGeo.attributes.dcol, G=0.06, cells=new Map(), key=(x,y,z)=>x*73856093^y*19349663^z*83492791;
+const nearestVertex=(()=>{
+  const P=skinGeo.attributes.position, G=0.06, cells=new Map(), key=(x,y,z)=>x*73856093^y*19349663^z*83492791;
   for(let i=0;i<P.count;i++){ const k=key(Math.floor(P.getX(i)/G),Math.floor(P.getY(i)/G),Math.floor(P.getZ(i)/G)); if(!cells.has(k)) cells.set(k,[]); cells.get(k).push(i); }
   return q=>{ const cx=Math.floor(q.x/G), cy=Math.floor(q.y/G), cz=Math.floor(q.z/G); let b=-1, bd=1e9;
     for(let a=-1;a<=1;a++) for(let c=-1;c<=1;c++) for(let e=-1;e<=1;e++) for(const i of cells.get(key(cx+a,cy+c,cz+e))||[]){ const d=(P.getX(i)-q.x)**2+(P.getY(i)-q.y)**2+(P.getZ(i)-q.z)**2; if(d<bd){ bd=d; b=i; } }
-    return b<0?new THREE.Color(0.5,0.5,0.5):new THREE.Color(D.getX(b),D.getY(b),D.getZ(b)); };
+    return b; };
 })();
+function colNear(point){
+  const D=skinGeo.attributes.dcol, b=nearestVertex(point);
+  return b<0?new THREE.Color(.5,.5,.5):new THREE.Color(D.getX(b),D.getY(b),D.getZ(b));
+}
 
 /* The cornea reflects a soft window and its bright upper corner. Work
    in the socket frame so the glint moves across the dome as the head
@@ -1974,6 +1995,30 @@ const bodyDefs=[], headDefs=[];
   const a=new V3(), b=new V3(), c=new V3(); let tot=0;
   for(let i=0;i<nt;i++){ a.fromBufferAttribute(P,I[3*i]); b.fromBufferAttribute(P,I[3*i+1]).sub(a); c.fromBufferAttribute(P,I[3*i+2]).sub(a); tot+=b.cross(c).length()/2; cum[i]=tot; }
   const pick=()=>{ const r=rnd()*tot; let lo=0, hi=nt-1; while(lo<hi){ const m=(lo+hi)>>1; if(cum[m]<r) lo=m+1; else hi=m; } return lo; };
+  // The sampled point marks the visible vane, not its buried pivot.
+  // Project the pivot onto the nearest one-ring on the same tract and
+  // transfer its skin influences barycentrically. Do not cross the wing cut.
+  const adj=Array.from({length:P.count},()=>[]);
+  for(let k=0;k<I.length;k++) adj[I[k]].push(Math.floor(k/3));
+  const mobile=new Uint8Array(P.count);
+  for(const side of sides) for(const i of asset('Flank'+side).userData.source) mobile[i]=1;
+  const tri=new THREE.Triangle(), near=new V3(), weights=new V3();
+  function rootBinding(root,t,u,v,w){
+    const index=nearestVertex(root);
+    if(index<0||mobile[index]!==mobile[I[3*t]]) return attachment(t,u,v,w);
+    let best=Infinity;
+    for(const j of adj[index]){
+      tri.a.fromBufferAttribute(P,I[3*j]);
+      tri.b.fromBufferAttribute(P,I[3*j+1]);
+      tri.c.fromBufferAttribute(P,I[3*j+2]);
+      tri.closestPointToPoint(root,near);
+      const d=root.distanceToSquared(near);
+      if(d<best && tri.getBarycoord(near,weights)){
+        best=d; t=j; u=weights.y; v=weights.z; w=weights.x;
+      }
+    }
+    return attachment(t,u,v,w);
+  }
   const toTail=AX.clone().negate(), headFlow=new V3(0,-0.35,-1).normalize(), tailTip=new V3();
   for(let i=0;i<P.count;i++) if(P.getZ(i)<tailTip.z) tailTip.fromBufferAttribute(P,i);
   const bary=(attr,t,u,v,w,o)=>o.fromBufferAttribute(attr,I[3*t]).multiplyScalar(w).add(a.fromBufferAttribute(attr,I[3*t+1]).multiplyScalar(u)).add(b.fromBufferAttribute(attr,I[3*t+2]).multiplyScalar(v));
@@ -2025,7 +2070,7 @@ const bodyDefs=[], headDefs=[];
         *ss(-.04,.103,p.y+.177-.341*p.z-.104*p.z*p.z);
       const wm=Math.max(side,flights);
       root.addScaledVector(n,-0.025);
-      bodyDefs.push({binding:attachment(t,u,v,w),root,sw:downTract(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.82*wm),k:200+rnd()*90+212*flights,inG:0.1*L/0.3});
+      bodyDefs.push({binding:rootBinding(root,t,u,v,w),root,sw:downTract(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.82*wm),k:200+rnd()*90+212*flights,inG:0.1*L/0.3});
     }
   }
 }
@@ -2232,7 +2277,7 @@ for(const side of sides){
   for(const mesh of [flank,lining]){
     const g=mesh.geometry, {position,normal,color}=g.attributes;
     const p=new V3(), n=new V3(), delta=new V3();
-    for(const key of ['uv','mantleShade','cheekMask','billGap','rest','sm','bk','browCoord']){
+    for(const key of ['uv','loft','mantleShade','cheekMask','billGap','rest','sm','bk','browCoord']){
       const attr=skinGeo.attributes[key], size=attr.itemSize;
       const dst=new THREE.BufferAttribute(new Float32Array(size*position.count),size);
       for(let i=0;i<position.count;i++) dst.copyAt(i,attr,source[i]);

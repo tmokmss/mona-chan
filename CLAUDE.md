@@ -7,7 +7,9 @@
 - three.js 0.170.0 を jsdelivr から importmap で読み込み。ビルドなし
 - 体の形: `model/` のメッシュ。`blender -b -P tools/blender/build_bird.py` (頭・胴・たたんだ翼・尾をサブディビジョンのケージで作り、ボクセルでつないでなめらかにする。形を変えるときは `HEAD` / `TORSO` / `WING` / `TAIL` の制御点を直す。翼の羽の重なりは `plumage.py`) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ。頭は顔の基準の図 `face-*.png` から投影するので、顔の基準の図を描き直したら作り直す。距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`。基準の図の輪郭は `profiles.py` で測る) の順に作り直す
 - ページはメッシュを `GLTFLoader` で読み、頭を `HEAD_GROW` だけ膨らませる (`inflate`。距離のグリッドと目・くちばしの位置も同じ変換で動かす)
-- シーングラフ: `bird` (ジャンプと向き変え) > `pose` (腰 `HIP` を軸に `PITCH` だけ前傾) > `body` (ぶるぶる回転) > `headG` (首の向き、ピボットは `NP`)。首は頂点ごとの頭の重み (`headW`) で頭の回転に追従する (`skinNeck`)
+- `finish.py` の最後に `rig.py` が骨とウェイトを付け、`feet.py` の脚、指、爪、止まり木との接点も GLB に格納する。翼は胴と頂点を分け、内側に脇腹と翼の裏を張る。距離グリッドと UV は元の閉じた表面を使い、`--texture-only` でもその面に戻してから塗る
+- 骨の再生成だけなら `python3 tools/blender/rig.py`。Blender で編集する場合は `blender -b -P tools/blender/rig.py -- 出力先.blend` で同じ GLB からアーマチュア付きのファイルも作れる
+- シーングラフは `bird` (ジャンプと向き変え) → `Pelvis` → `Trunk` (`pose`、前傾とぶるぶる) → 首の6節 → `Skull` (`headG`) → 上下のくちばし。首の S 字は `bendNeck` で節の長さを保って曲げ、首周りの羽は補助ボーン `Ruff` で曲面を保つ。体と綿羽シェルは同じスケルトンの `SkinnedMesh`。羽の根元は取り付け面のボーンとウェイトから動かす
 - 色: テクスチャの色の上に、`wingPaint` / `breastPaint` / `throatPaint` / `facePaint` (白い頬・額の白い筋・くちばしの付け根の黒) で塗り分けを重ね、距離のグリッドから出した AO を掛けて頂点色にする
 - 下地: メッシュ + 綿羽シェル (`addShells`)。シェルの厚みは膨らみに連動し、目のまわりは出さない (属性 `sm`)
 - 羽: `FeatherLayer` (InstancedMesh)。レイヤーは体・頭・尾 (`bodyDefs` / `headDefs` / `tailDefs`)。体と頭の羽はメッシュの表面に面積に比例して植える
@@ -15,8 +17,8 @@
   - 自由度は 2 つ: 持ち上がり角 `th` とヨー `ph`。それぞれバネ・ダンパ、2 サブステップの半陰的オイラー
   - 目標角 = `rest + puff * pg + ruf` (ruf はなでて乱れた分。時間で減衰)
   - 外力: 根元の加速度から慣性力 + 重力 / 風 (羽の流れに逆らうと浮く) / なでる (`pet()`)
-- くちばし・目・脚と止まり木は手続き生成 (`mona.json` の位置に置く)
-- UI: ふくらみ、風の強さ、風向き (鳥から見た向き)、ふくら雀、ぶるぶる、ぴょん、なでるモード、首かしげ
+- くちばしと目の細部、止まり木はページで生成する。脚は左右の大腿骨から指先まで骨で動かし、`plant` で片足を止まり木に固定する
+- UI: ふくらみ、風の強さ、風向き (鳥から見た向き)、ふくら雀、ぶるぶる、ぴょん、あくび、寝る、なでるモード、首かしげ
 
 
 ## モナちゃんの見た目 (写真から)
@@ -42,6 +44,7 @@
 ## 確認の仕方
 
 - `python3 -m http.server 8765` を起動してブラウザで開く
+- 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
 - ヘッドレスで確認する場合: `python3 tools/screenshot.py` (Playwright。Mac では GPU、それ以外では SwiftShader で描く)。スクリーンショットを `shots/` に保存して、ページのエラーを表示する
 - 見た目を変えたら、静止、膨らみ、風、後ろ向きのスクリーンショットを見て崩れていないか確認すること
 - 6方向の基準の図 (`tools/score/target/`、写真から生成した前・左・後ろ・右・上・下の図) との類似度は `python3 tools/score/score.py` で採点する。結果は `tools/score/out/` (score.json と向きごとの比較画像)。続けて `python3 tools/score/vlm_score.py` で Codex にも同じ6方向を採点させ、違いを書き出させる (out/vlm.json)。VLM の点は向きごとに数点揺れるので、2回流して比べる
