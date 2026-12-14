@@ -2341,9 +2341,9 @@ function makeNeck(){
   const bow1=.126, bow2=.107;
   function solve(end,puff){
     const dip=ss(.391,.264,end.y)*ss(.668,.501,end.z);
-    const lift=preen.underWing+.59*preen.shoulder;
+    const lift=preen.underWing+.59*preen.shoulder+.43*preen.comb;
     shoulder.set(.153*(preen.left-preen.right)*preen.underWing,
-      .212-.068*dip-.09*lift,.525-.084*dip-.112*lift-.065*preen.shoulder+.056*ss(.652,.529,end.z));
+      .212-.068*dip-.09*lift,.525-.084*dip-.112*lift-.065*preen.shoulder-.008*preen.comb+.056*ss(.652,.529,end.z));
     axis.subVectors(end,shoulder);
     const length=axis.length();
     axis.normalize();
@@ -2458,6 +2458,7 @@ function reachNeck(amount,angle,preen){
   mantleAxis.copy(preen.center).sub(new V3(0,.02-.092*preen.underWing,.28)).normalize();
   // Sink the collar along its own axis to keep the far breast round.
   if(preen.underWing || preen.shoulder) mantleAxis.lerp(ND,.58*preen.underWing+.21*preen.shoulder).normalize();
+  if(preen.comb) mantleAxis.lerp(new V3(0,.18,1),.095*preen.comb).normalize();
   neck.solve(_q.copy(ND).multiplyScalar(-.035).applyQuaternion(q).add(preen.center),amount);
   for(const i of skin.idx){
     const k=i*3;
@@ -2730,7 +2731,7 @@ function splitWings(){
 // the chord, fan width. The leading edge rolls over on a high lift.
 const wingPose={
   shoulder:[.173,-.382,-.777,.086,1.142,.417],
-  primaries:[.697,-.593,-.308,.057,.388,.576],
+  primaries:[.573,-.666,-.461,.053,.225,.479],
   scratch:[.128,-.731,-.52,.055,.41,.241],
   ruffle:[.282,-.512,-.466,.039,1.86,.34]
 };
@@ -2835,7 +2836,7 @@ function makePreenWing(side,faces,indices){
       const top=Math.sin(w*2*Math.PI);
       const stripe=Math.cos(w*2*Math.PI);
       const c=stone.clone().lerp(ivory,Math.max(ss(.1,-.45,-side*top),
-        .73*ss(.66,.99,Math.abs(stripe)),ss(.08,.43,v)*ss(.08,.53,u)));
+        .73*ss(.66,.99,Math.abs(stripe)),ss(-.24,.37,v)*ss(.08,.53,u)));
       c.multiplyScalar(.885+.148*ss(.24,.02,Math.abs(stripe))+.15*u+.06*Math.cos(94*u+6*Math.abs(stripe)));
       return [new V3(),c];
     },vaneMat,root);
@@ -2888,7 +2889,7 @@ function makePreenWing(side,faces,indices){
       const archSide=name==='ruffle' ? .073 : fanned ? .078 : .053;
       const seat=ss(.33,.015,u);
       return p.set(side*(x*f+archSide*arch-.018*seat),
-        y*f+rise*arch-.033*seat,z*f+(fanned ? .134 : .159)*arch-.038*seat)
+        y*f+rise*arch-.033*seat,z*f+(fanned ? .224 : .159)*arch-.038*seat)
         .addScaledVector(across,chord);
     }
     const spread=ss(.385,.962,k);
@@ -2900,15 +2901,15 @@ function makePreenWing(side,faces,indices){
       }
       vane.visible=true;
       const Q=g.attributes.position;
-      const end=1.106-.117*v*v-.077*Math.sin(4.01*v+.97);
+      const end=1.154-.18*v*v+.031*v-.094*Math.sin(4.01*v+.97);
       for(let j=0;j<=26;j++){
         const t=j/26;
         const u=.392+(end-.392)*t;
         const w=j===26?0:Math.sin(Math.PI*t)**.382;
         for(let m=0;m<24;m++){
           const h=2*m*Math.PI/24, b=Math.cos(h);
-          const shift=w*b*.209;
-          surface(turned,u,(v+shift)*(.616+.514*t));
+          const shift=w*b*.245;
+          surface(turned,u,(v+shift)*(.614+.676*t));
           turned.addScaledVector(out,(-.021*w*Math.sin(h)*side-.01*w*b*b-.009*b*w+.007*v));
           turned.multiplyScalar(spread);
           Q.setXYZ(j*24+m,turned.x,turned.y,turned.z);
@@ -3002,7 +3003,7 @@ function tract(name,side,x,y,z,yaw,pitch,tilt,flow){
 }
 const breast=side=>tract('breast',side,.062,.033,.908,2,84,17,[-.12,-1,.04]);
 const scapula=side=>tract('shoulder',side,.389,.259,.401,121,20,0,[.16,-.39,-1]);
-const comb=side=>tract('primaries',side,.571,.103,.375,127,33,3,[.12,-.48,-1]);
+const comb=side=>tract('primaries',side,.453,.033,.44,112,55,6,[.12,-.48,-1]);
 const under=side=>tract('under-wing',side,.47,.315,.135,157,-6,0,[.14,-.86,-.8]);
 const flank=side=>tract('flank',side,.298,-.026,.701,32,72,18,[.12,-.74,-1]);
 // Groups of short combs on one side, crossing the breast between turns.
@@ -3048,12 +3049,13 @@ function preenPose(x,y,z,yaw,pitch,tilt,lean=0,shift=0){
 function stroke(site,u,contact){
   const f=ss(0,1,u)-.5;
   const bow=site.name==='breast', high=site.name==='under-wing';
-  const lean=bow ? -.063 : high ? .055 : .058;
+  const combing=site.name==='primaries';
+  const lean=bow ? -.063 : high ? .055 : combing ? -.119 : .058;
   const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,lean,site.side*(high ? .136 : .045));
   // Roll around the line to the contact so the cheek can clear the rim.
-  if(high){
+  if(high || combing){
     const axis=billTip.clone().sub(skull).normalize();
-    pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(axis,site.side*.718));
+    pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(axis,site.side*(high ? .718 : -.053)));
   }
   const hit=new V3(), n=new V3();
   const target=site.anchor.clone().addScaledVector(site.flow,.049*f);
@@ -3185,6 +3187,9 @@ function updatePreen(){
   // Carry the nape toward the working shoulder on the short combs.
   preen.shoulder=preen.bouts===buttonBouts && t<scratchAt-33 ? Math.abs(opening) : 0;
   pose.rotation.y+=.428*opening*preen.shoulder;
+  const combing=to?.name==='primaries' || from?.name==='primaries';
+  preen.comb=combing ? (from===to ? 1 : to ? ss(a,b,t) : ss(b,a,t)) : 0;
+  if(combing) pose.rotation.y=.543*opening*preen.comb;
   pose.rotation.x+=goal.lean;
   pose.rotation.z+=goal.shift;
   if(t>=shakeAt && !preen.shook){ preen.shook=true; shake.t=0; }
