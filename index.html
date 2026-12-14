@@ -2343,7 +2343,7 @@ function makeNeck(){
     const dip=ss(.391,.264,end.y)*ss(.668,.501,end.z);
     const lift=preen.underWing;
     shoulder.set(.153*(preen.left-preen.right)*lift,
-      .212-.068*dip-.139*lift,.525-.084*dip-.112*lift+.056*ss(.652,.529,end.z));
+      .212-.068*dip-.09*lift,.525-.084*dip-.112*lift+.056*ss(.652,.529,end.z));
     axis.subVectors(end,shoulder);
     const length=axis.length();
     axis.normalize();
@@ -2453,7 +2453,7 @@ function reachNeck(amount,angle,preen){
   headG.position.copy(skull).applyQuaternion(q).negate().add(preen.center);
   mantleAxis.copy(preen.center).sub(new V3(0,.02-.092*preen.underWing,.28)).normalize();
   // Sink the collar along its own axis to keep the far breast round.
-  if(preen.underWing) mantleAxis.lerp(ND,.694*preen.underWing).normalize();
+  if(preen.underWing) mantleAxis.lerp(ND,.58*preen.underWing).normalize();
   neck.solve(_q.copy(ND).multiplyScalar(-.035).applyQuaternion(q).add(preen.center),amount);
   for(const i of skin.idx){
     const k=i*3;
@@ -2866,14 +2866,14 @@ function makePreenWing(side,faces,indices){
     // the elbow. The trailing primaries keep their folded curvature,
     // and the near edge rolls back down around the working cheek.
     function archWing(p,u,v){
-      const reach=ss(1.18,.51,u)*ss(-.14,.22,u)*ss(-.68,-.18,v);
-      const angle=(1.05-.65*ss(.258,.73,u))*reach, c=Math.cos(angle), sn=Math.sin(angle);
+      const reach=ss(1.18,.51,u)*ss(-.14,.22,u)*ss(-.55,-.17,v);
+      const angle=(1.05-.68*ss(.237,.697,u))*reach, c=Math.cos(angle), sn=Math.sin(angle);
       const a=side*p.x+.042,b=p.y-.107+.46*u;
-      const elbow=.17*reach-.108*ss(.38,.85,v)*reach;
-      const hand=.092*ss(.45,1,u), seat=.109*ss(.217,0,u);
-      turned.set(side*(a*c-b*sn-.042+.067*reach+.143*ss(.22,.85,u)),
+      const elbow=.17*reach-.082*ss(.38,.85,v)*reach;
+      const hand=.174*ss(.45,1,u), seat=(.149-.163*ss(-.165,.31,v))*ss(.217,0,u);
+      turned.set(side*(a*c-b*sn-.042+.067*reach+.312*ss(.22,.85,u)),
         a*sn+b*c+.107-.46*u+elbow-hand-seat+.071*reach*ss(.447,-.32,v),
-        p.z+.071*reach-.082*ss(.28,0,u)+.09*ss(.44,-.194,v)*reach);
+        p.z+.081*reach-.084*ss(.28,0,u)+.124*ss(.44,-.194,v)*reach);
     }
     const thickness=raised ? ss(.97,1,k) : k;
     function surface(p,u,v){
@@ -2998,7 +2998,7 @@ function tract(name,side,x,y,z,yaw,pitch,tilt,flow){
 const breast=side=>tract('breast',side,.062,.033,.908,2,84,17,[-.12,-1,.04]);
 const scapula=side=>tract('shoulder',side,.389,.259,.401,121,20,0,[.16,-.39,-1]);
 const comb=side=>tract('primaries',side,.571,.103,.375,127,33,3,[.12,-.48,-1]);
-const under=side=>tract('under-wing',side,.62,.338,.259,125,-5,1,[.14,-.86,-.8]);
+const under=side=>tract('under-wing',side,.47,.315,.135,157,-6,0,[.14,-.86,-.8]);
 const bouts=[
   [48,breast(1)], [123,scapula(-1)], [198,under(-1)], [273,breast(-1)],
   [348,scapula(1)], [423,comb(1)], [498,under(1)], [573,under(-1)]
@@ -3035,12 +3035,12 @@ function preenPose(x,y,z,yaw,pitch,tilt,lean=0,shift=0){
 function stroke(site,u,contact){
   const f=ss(0,1,u)-.5;
   const bow=site.name==='breast', high=site.name==='under-wing';
-  const lean=bow ? -.063 : high ? .031 : .058;
-  const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,lean,site.side*(high ? .138 : .045));
+  const lean=bow ? -.063 : high ? .055 : .058;
+  const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,lean,site.side*(high ? .136 : .045));
   // Roll around the line to the contact so the cheek can clear the rim.
   if(high){
     const axis=billTip.clone().sub(skull).normalize();
-    pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(axis,site.side*.315));
+    pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(axis,site.side*.718));
   }
   const hit=new V3(), n=new V3();
   const target=site.anchor.clone().addScaledVector(site.flow,.049*f);
@@ -3161,7 +3161,7 @@ function updatePreen(){
   const opening=preen.right-preen.left;
   const lifting=to?.name==='under-wing', lowering=from?.name==='under-wing';
   preen.underWing=lifting && lowering ? 1 : lifting ? ss(a,b,t) : lowering ? ss(b,a,t) : 0;
-  pose.rotation.y=t<scratchAt-33 ? opening*(.299-.391*ss(.366,.22,goal.center.y)+.21*preen.underWing) : 0;
+  pose.rotation.y=t<scratchAt-33 ? opening*(.299-.391*ss(.366,.22,goal.center.y)-.028*preen.underWing) : 0;
   pose.rotation.x+=goal.lean;
   pose.rotation.z+=goal.shift;
   if(t>=shakeAt && !preen.shook){ preen.shook=true; shake.t=0; }
