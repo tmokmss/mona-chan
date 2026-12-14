@@ -66,7 +66,6 @@ button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#f
       <button id="bFuku">ふくら雀</button>
       <button id="bShake">ぶるぶる</button>
       <button id="bHop">ぴょん (向き変え)</button>
-      <button id="bPreen">羽繕い</button>
       <button id="bYawn">あくび</button>
       <button id="bSleep" aria-pressed="false">寝る</button>
       <button id="bPet" aria-pressed="false">なでるモード</button>
@@ -686,7 +685,7 @@ function plumageGrain(){
 const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* down shells */
-const shellU={uWings:{value:new THREE.Vector2()},uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
@@ -712,16 +711,8 @@ float off=uOff+(.017/uLayer-.018)*coat*uFluff;
 vec3 p=position+normal*off*uLayer*sm*bk;
 // Keep the tiny forehead tips close to the horn even at full puff.
 if(uLayer>.99 && vBrow.y>.85) p=position+normal*.0051;
-vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);
-#ifdef TURNING_DOWN
-vec3 mantle=normalize(mat3(modelMatrix)*((position-vec3(0.,.043,.232))*vec3(1.,1.,.55)));
-vN=normalize(mix(vN,mantle,.91*(1.-smoothstep(.426,.634,uv.y))));
-#endif
-vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const SFS=LIGHT_GLSL+`uniform float uFluff;
-#if defined(PREEN_WINGS) || defined(BARE_FLANK)
-uniform vec2 uWings;
-#endif
 varying vec2 vBrow;
 varying vec3 vCheek;
 // Smooth intersection of the inner margin and the curved end of a vane.
@@ -980,26 +971,6 @@ float lobe=texture2D(uGrain,vec2(p0.x+.39*y,y-.44*x)*.67).g-.5;
 float silver=smoothstep(.012,.27,lobe+.46*barb+.21*streak);
 pigment*=1.+chestDown*(.114*silver-.077);
 scale+=uFluff*.33*(1.-face);
-#ifdef OPEN_COVERTS
-float flightEdge=(1.-smoothstep(-.387,-.081,z))*border;
-pigment=mix(pigment,vec3(.793,.744,.667),flightEdge*.96);
-#endif
-#if defined(PREEN_WINGS) || defined(BARE_FLANK)
-float lifted=p0.x>0.?uWings.x:uWings.y;
-float reachingWing=max(uWings.x,uWings.y)*(1.-min(uWings.x,uWings.y));
-float mantleFade=reachingWing*(1.-face)*smoothstep(.32,.56,z)*smoothstep(-.059,.19,y);
-pigment=mix(pigment,vec3(.155,.15,.161)*(1.+.22*fleck),mantleFade);
-scale*=1.-.64*mantleFade;
-if(lifted>0.){
-  float wingMask=smoothstep(.006,.049,x)*smoothstep(-.643,-.545,z)*(1.-smoothstep(.235,.46,z));
-  #ifdef BARE_FLANK
-    wingMask=1.;
-  #endif
-  float cream=1.-smoothstep(-.19,.06,y-.41*z+.019*fleck);
-  vec3 axilla=mix(vec3(.154,.15,.163),vec3(.793,.719,.628),cream);
-  pigment=mix(pigment,axilla*(1.+.42*ridge+.31*fleck),lifted*wingMask);
-}
-#endif
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib);
 light+=transmittedLight(n,uKey,pigment);
 vec3 c=coat*light*mix(.94,1.,uLayer)+rimGlow(n,normalize(vV));
@@ -1037,24 +1008,10 @@ gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(.35,.6,fv),
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
-function addShells(geo,parent,rep,fragmentShader=SFS){
-  for(let i=1;i<=8;i++){ const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader,transparent:i>1,depthWrite:i===1})); m.renderOrder=i; m.frustumCulled=false; parent.add(m); }
+function addShells(geo,parent,rep){
+  for(let i=1;i<=8;i++){ const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader:SFS,transparent:i>1,depthWrite:i===1})); m.renderOrder=i; m.frustumCulled=false; parent.add(m); }
 }
 addShells(skinGeo,body,[16,16]);
-// Keep the normal shader unchanged outside the sequence, including its
-// floating point rounding. Cache the variant for future bouts.
-const bodyDown=body.children.filter(o=>o.geometry===skinGeo && o.material.isShaderMaterial);
-function exposeFlanks(open){
-  for(const mesh of bodyDown){
-    if(!mesh.folded){
-      mesh.folded=mesh.material;
-      mesh.raised=mesh.material.clone();
-      mesh.raised.uniforms=mesh.folded.uniforms;
-      mesh.raised.defines.PREEN_WINGS=1;
-    }
-    mesh.material=open ? mesh.raised : mesh.folded;
-  }
-}
 
 /* Closed rings in counterclockwise order, looking back along the path.
    Share the first vertex across the seam to keep highlights smooth. */
@@ -1087,7 +1044,6 @@ function section(table,u){
 }
 
 const billRows=108, billSides=160;
-const billTip=new V3();
 let poseBill;
 // Separate the two halves at the cutting edges, retaining the original
 // normals and grain. Only the open pose needs the extra surfaces.
@@ -1443,7 +1399,6 @@ uniform sampler2D hornGrain;
   }
   billGeometry.setAttribute('billSurface',new THREE.Float32BufferAttribute(billSurface,4));
 
-  billTip.fromBufferAttribute(P,P.count-1);
   poseBill=makeMouth(billGeometry,mat,closedBill);
 
   // Bake the distance to the back of the mandibles once. Only the
@@ -1519,8 +1474,7 @@ const contacts=[], toeHinges=[];
     return ss(-.42,.52,n)*(.5+.5*Math.cos(2*Math.PI*phase))**3;
   };
   const bump=(x,w)=>Math.exp(-((x/w)**2));
-  for(const legData of LEG){
-    const {sg,E,F}=legData;
+  for(const {sg,E,F} of LEG){
     F.y=woodY(F.z)+.031;
     const J=E.clone().lerp(F,-.42);
     // Keep the hip and the pad fixed. Tuck the hock back and let
@@ -1546,7 +1500,6 @@ const contacts=[], toeHinges=[];
     pad.position.copy(F);
     pad.position.z+=.007;
     bird.add(pad);
-    Object.assign(legData,{pad,shank:tarsus,digits:[]});
     // The feet land a little fore and aft on the rail. Spread the
     // leading foot farther and oppose the middle toe with the hallux.
     // Offsets and joint positions leave about .28 of the crown-to-belly
@@ -1603,7 +1556,6 @@ const contacts=[], toeHinges=[];
       hinge.add(toe);
       bird.add(hinge);
       toeHinges.push({hinge,side:Math.sign(dz)});
-      legData.digits.push({hinge});
     }
   }
 }
@@ -1618,12 +1570,12 @@ const perch=new THREE.Mesh(perchGeo,new THREE.MeshStandardMaterial({
 perch.rotation.z=Math.PI/2; perch.position.copy(PC); perch.scale.set(PR,1,PD); scene.add(perch);
 const shadePerch=(()=>{
   const P=perchGeo.attributes.position, C=new THREE.BufferAttribute(new Float32Array(P.count*3),3);
-  const grain=[], shadows=[[],[]], toes=[[],[]];
-  const shade=(x,z,h,foot=true)=>{
+  const grain=[], shadows=[[],[]];
+  const shade=(x,z,h)=>{
     // The leg and belly cast a broader, lighter penumbra than the toes.
     if(h<-.2) return 0;
     let contact=0;
-    if(foot && Math.abs(x)<.54){
+    if(Math.abs(x)<.54){
       for(const p of contacts){
         const d=(x-p.x)**2+(z-p.z)**2;
         if(d<4*p.spread) contact=Math.max(contact,p.weight*Math.exp(-d/p.spread));
@@ -1639,15 +1591,12 @@ const shadePerch=(()=>{
     const u=z+.10*h+.027*vnoise(x*1.3,z*3);
     grain.push(.86+.16*vnoise(1.9*x,31*u)+.10*vnoise(4*x,88*u));
     shadows[0].push(shade(x,z,h)); shadows[1].push(shade(-x,-z,h));
-    toes[0].push(x>0 ? shadows[0][i]-shade(x,z,h,false) : 0);
-    toes[1].push(x<0 ? shadows[1][i]-shade(-x,-z,h,false) : 0);
   }
   perchGeo.setAttribute('color',C);
-  return (raised=0)=>{
-    const side=Math.cos(bird.rotation.y)<0?1:0;
-    const shadow=shadows[side], k=Math.exp(-17*bird.position.y);
+  return ()=>{
+    const shadow=shadows[Math.cos(bird.rotation.y)<0?1:0], k=Math.exp(-17*bird.position.y);
     for(let i=0;i<P.count;i++){
-      const v=grain[i]*(1-k*(shadow[i]-toes[side][i]*raised));
+      const v=grain[i]*(1-k*shadow[i]);
       C.setXYZ(i,v,v,v);
     }
     C.needsUpdate=true;
@@ -1718,12 +1667,7 @@ class FeatherLayer{
         y=Ny; Ny=c*y-s*Nz; Nz=s*y+c*Nz;
         y=Sy; Sy=c*y-s*Sz; Sz=s*y+c*Sz;
       }
-      // On long reaches the rim feathers slip under the collar.
-      let k=m?SW[i]:0;
-      if(m && env.reaching){
-        const h=(ly-NP.y)*ND.y+(lz-NP.z)*ND.z-.016;
-        k=h>0?1:0;
-      }
+      const k=m?SW[i]:0;
       if(k>0){                                   // neck feathers follow the head by the same weight as the skin under them
         const rx=lx-NP.x, ry=ly-NP.y, rz=lz-NP.z;
         lx+=(m[0]*rx+m[4]*ry+m[8]*rz+m[12]-lx)*k; ly+=(m[1]*rx+m[5]*ry+m[9]*rz+m[13]-ly)*k; lz+=(m[2]*rx+m[6]*ry+m[10]*rz+m[14]-lz)*k;
@@ -1731,14 +1675,10 @@ class FeatherLayer{
         a=Nx;b=Ny;c=Nz; Nx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Ny+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Nz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
         a=Sx;b=Sy;c=Sz; Sx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Sy+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Sz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
       }
-      if(m && env.loft>0 && !(env.reaching&&k)){
+      if(m && env.loft>0){
         lx+=env.loft*this.loft[i3];
         ly+=env.loft*this.loft[i3+1];
         lz+=env.loft*this.loft[i3+2];
-      }
-      if(env.reaching && m && !k){
-        yieldMantle(_q.set(lx,ly,lz));
-        lx=_q.x; ly=_q.y; lz=_q.z;
       }
       const wx=e[0]*lx+e[4]*ly+e[8]*lz+e[12], wy=e[1]*lx+e[5]*ly+e[9]*lz+e[13], wz=e[2]*lx+e[6]*ly+e[10]*lz+e[14];
       const tx=e[0]*Tx+e[4]*Ty+e[8]*Tz, ty=e[1]*Tx+e[5]*Ty+e[9]*Tz, tz=e[2]*Tx+e[6]*Ty+e[10]*Tz;
@@ -1774,13 +1714,7 @@ class FeatherLayer{
       this.th[i]=th; this.om[i]=om; this.ph[i]=ph; this.op[i]=op;
       const c=Math.cos(ph), sn=Math.sin(ph), ct=Math.cos(th), st=Math.sin(th);
       const t1x=Tx*c+Sx*sn, t1y=Ty*c+Sy*sn, t1z=Tz*c+Sz*sn, s1x=Sx*c-Tx*sn, s1y=Sy*c-Ty*sn, s1z=Sz*c-Tz*sn;
-      let reach=1;
-      if(env.reaching && (m || this.parent===headG)){
-        const h=(R[i3+1]-(m?NP.y:0))*ND.y+(R[i3+2]-(m?NP.z:0))*ND.z-.016;
-        reach=h>=0 ? ss(.079,.144,h) : ss(-.085,-.209,h);
-        if(m) reach*=1-(lx>0?preen.left:preen.right)*ss(.065,.218,Math.abs(lx))*ss(.68,.33,lz);
-      }
-      const w=this.W[i]*reach, L=this.L[i]*reach, o=i*16;
+      const w=this.W[i], L=this.L[i], o=i*16;
       arr[o]=s1x*w; arr[o+1]=s1y*w; arr[o+2]=s1z*w; arr[o+3]=0;
       arr[o+4]=(t1x*ct+Nx*st)*L; arr[o+5]=(t1y*ct+Ny*st)*L; arr[o+6]=(t1z*ct+Nz*st)*L; arr[o+7]=0;
       arr[o+8]=(Nx*ct-t1x*st)*L; arr[o+9]=(Ny*ct-t1y*st)*L; arr[o+10]=(Nz*ct-t1z*st)*L; arr[o+11]=0;
@@ -1789,7 +1723,7 @@ class FeatherLayer{
     this.started=true; this.mesh.instanceMatrix.needsUpdate=true;
     this.mesh.geometry.attributes.lift.needsUpdate=true;
   }
-  pet(hp,v,R,comb=false){
+  pet(hp,v,R){
     if(!this.pettable) return;
     const {pw,tw,sw}=this, R2=R*R;
     for(let i=0;i<this.n;i++){
@@ -1797,12 +1731,7 @@ class FeatherLayer{
       if(d2>R2) continue;
       const wgt=(1-Math.sqrt(d2)/R)**2;
       const along=v.x*tw[i3]+v.y*tw[i3+1]+v.z*tw[i3+2], side=v.x*sw[i3]+v.y*sw[i3+1]+v.z*sw[i3+2];
-      if(comb){
-        const pull=Math.abs(along)*wgt;
-        this.ruf[i]=Math.min(.32,this.ruf[i]+pull*.017);
-        this.om[i]+=pull*.20;
-        this.rufY[i]=Math.min(.35,Math.max(-.35,this.rufY[i]+side*wgt*.058));
-      }else if(along<0){
+      if(along<0){
         const a=-along*wgt*(0.6+0.8*this.rv[i]);
         this.ruf[i]=Math.min(1.1,this.ruf[i]+a*0.05); this.om[i]+=a*3;
         this.rufY[i]=Math.max(-0.5,Math.min(0.5,this.rufY[i]+(this.rv[i]-0.5)*a*0.08));
@@ -2246,249 +2175,6 @@ const layers=[
   new FeatherLayer(body,tailDefs,featherTexture(true),{bend:.03,cup:.045,wind:30,edge:0}),
 ];
 
-/* Deep bends use a sliding collar under the cheek and mantle.
-   A single welded skin would wind the entire throat around the spine
-   as the skull turns. Keep the original bind pose for small motions. */
-const skull=new V3(0,.442,.766).sub(NP), shoulder=new V3(0,.212,.525);
-const collarLevel=p=>(p.y-NP.y)*ND.y+(p.z-NP.z)*ND.z-.016;
-
-// Tuck the two rims into the round ends of the neck. Each cross section
-// stays in its own plane. Transform the normals by the inverse transpose.
-function bindCollar(){
-  const {P0,N0}=skin, pos=P0.slice(), norm=N0.slice(), loft=skin.loft.slice();
-  const skullSide=new Uint8Array(skin.W.length);
-  const p=new V3(), n=new V3(), radial=new V3();
-  for(const i of skin.idx){
-    const k=3*i;
-    p.fromArray(P0,k);
-    const h=collarLevel(p), top=h>=0;
-    skullSide[i]=+top;
-    const span=top ? .113 : -.156, f=1-h/span;
-    if(f<=0) continue;
-    const scale=1-.89*f**3, slope=2.67*f*f/span;
-    const stretch=top ? -.037 : .054;
-    // Puff the mantle without pulling its tucked edge out of the neck.
-    if(!top) for(let j=k;j<k+3;j++) loft[j]*=1-f*f;
-    radial.copy(p).sub(NP).addScaledVector(ND,-h-.016);
-    radial.y+=.041*ND.z; radial.z-=.041*ND.y;
-    p.addScaledVector(radial,scale-1).addScaledVector(ND,stretch*f*f).toArray(pos,k);
-    n.fromArray(N0,k);
-    n.addScaledVector(ND,(scale*ND.dot(n)-slope*radial.dot(n))/(1-2*stretch*f/span)-ND.dot(n)).normalize();
-    // Keep a broad highlight across the mantle as the down folds over.
-    if(!top) n.lerp(radial.fromArray(N0,k),.54).normalize();
-    n.toArray(norm,k);
-  }
-  const whole=skinGeo.index, I=whole.array, split=[];
-  for(let i=0;i<I.length;i+=3){
-    const a=I[i], b=I[i+1], c=I[i+2];
-    if(skullSide[a]===skullSide[b] && skullSide[b]===skullSide[c]) split.push(a,b,c);
-  }
-  return {whole,cut:new THREE.BufferAttribute(new I.constructor(split),1),pos,norm,loft,skullSide};
-}
-
-// Three telescoping links between the shoulders and occiput. Solve the
-// two middle joints in the bend plane. Sweep the down along their cubic
-// centreline, keeping section planes parallel. Head twist is free at the
-// round terminal joint, so even 180 degrees cannot collapse a ring.
-function makeNeck(){
-  const sides=64, rows=52, cap=14;
-  const geo=new THREE.SphereGeometry(1,sides,rows);
-  const {position:P,normal:N,uv}=geo.attributes, group=new THREE.Group();
-  const attr=(key,n)=>{
-    const field=new THREE.BufferAttribute(new Float32Array(P.count*n),n);
-    geo.setAttribute(key,field);
-    return field;
-  };
-  const coat=attr('dcol',3);
-  attr('rest',3);
-  for(const key of ['headWeight','cheekMask','sm','bk','billGap']) attr(key,1).array.fill(key==='sm'||key==='bk'?1:0);
-  attr('browCoord',2);
-  for(let i=0;i<P.count;i++){
-    const x=uv.getX(i), v=uv.getY(i);
-    const g=.132+.041*ss(.51,.32,v)+.065*(vnoise(19*x,8*v)-.5)+.024*(vnoise(35*x,15*v)-.5);
-    coat.setXYZ(i,g,g*.98,g*1.032);
-  }
-  // The sleeve has its own longitudinal grain. Body coordinates would
-  // project the wing bars and face atlas across the turning throat.
-  const down=LIGHT_GLSL+`uniform float uLayer;
-    uniform sampler2D uGrain,uTex;
-    uniform vec3 uKey,uRim,uFill;
-    varying vec3 vC,vN,vV;
-    varying vec2 vUv;
-    void main(){
-      vec3 n=normalize(vN), view=normalize(vV);
-      vec2 uv=vUv*vec2(5.,3.2);
-      float wave=texture2D(uGrain,uv*.39).r-.5;
-      uv.x+=.038*wave;
-      float grain=texture2D(uGrain,uv).r-.5;
-      float groups=texture2D(uGrain,uv*vec2(1.4,.85)).g-.5;
-      float a=texture2D(uTex,vUv*vec2(9.,6.)).r;
-      float fade=1.-smoothstep(.13,.95,uLayer-.26*a+.28*grain);
-      if(uLayer>.2 && fade<.02)discard;
-      vec3 light=softLight(n,view,uKey,uRim,uFill)+transmittedLight(n,uKey,vC);
-      vec3 color=vC*(1.+grain*1.14+.47*groups+.28*wave);
-      gl_FragColor=vec4(color*light+rimGlow(n,view),uLayer<.2?1.:fade*.71);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`;
-  addShells(geo,group,[8,6],down);
-  for(const shell of group.children) shell.material.defines.TURNING_DOWN=1;
-  const frame=new THREE.Quaternion();
-  const axis=new V3(), across=new V3(), side=new V3(), bend=new V3();
-  const center=new V3(), dir=new V3(), n=new V3(), mantle=new V3();
-  const chain=new THREE.CubicBezierCurve3(shoulder);
-  const bind=bindCollar();
-  const bow1=.126, bow2=.107;
-  function solve(end,puff){
-    const dip=ss(.391,.264,end.y)*ss(.668,.501,end.z);
-    const lift=preen.underWing+.59*preen.shoulder;
-    shoulder.set(.153*(preen.left-preen.right)*preen.underWing,
-      .212-.068*dip-.09*lift,.525-.084*dip-.112*lift-.065*preen.shoulder+.056*ss(.652,.529,end.z));
-    axis.subVectors(end,shoulder);
-    const length=axis.length();
-    axis.normalize();
-    across.copy(XX).applyQuaternion(frame.setFromUnitVectors(ND,axis));
-    side.crossVectors(across,axis);
-    // The flexible links arch away from the beak.
-    bend.copy(billTip).sub(skull).applyQuaternion(headG.quaternion).normalize().negate();
-    bend.addScaledVector(Y,.60);
-    bend.addScaledVector(axis,-axis.dot(bend));
-    bend.multiplyScalar(ss(.21,.49,length)*(.53+.55*ss(.14,.47,Math.abs(end.x))));
-    // Carry the nape outside the flank. Fold the neck down behind
-    // the skull so the connecting down cannot cover the far cheek.
-    bend.multiplyScalar(1-.96*lift);
-    chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,bow1);
-    chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,bow2);
-    chain.v3.copy(end);
-    const r0=.261+.026*puff+.025*ss(.65,.49,end.z)-.022*dip-.109*lift, r1=.173-.039*lift;
-    for(let j=0;j<=rows;j++){
-      const t=THREE.MathUtils.clamp((rows-cap-j)/(rows-2*cap),0,1);
-      chain.getPoint(t,center);
-      const r=THREE.MathUtils.lerp(r0,r1,ss(.04,.92,t));
-      const polar=(j<cap ? cap-j : j>rows-cap ? rows-cap-j : 0)*Math.PI/(2*cap);
-      center.addScaledVector(axis,r*Math.sin(polar));
-      const radius=r*Math.cos(polar);
-      const f=THREE.MathUtils.clamp((t-.04)/.88,0,1), dr=(r1-r0)*6*f*(1-f)/.88;
-      // Half-sphere normals do not inherit the spine tangent.
-      const db=polar ? 0 : 3*(bow1*(1-t)*(1-3*t)+bow2*t*(2-3*t));
-      for(let k=0;k<=sides;k++){
-        const phi=k*2*Math.PI/sides, i=j*(sides+1)+k;
-        dir.copy(across).multiplyScalar(-Math.cos(phi)).addScaledVector(side,Math.sin(phi));
-        const axial=Math.sin(polar)-(dr+db*bend.dot(dir))/length;
-        n.copy(dir).multiplyScalar(Math.cos(polar)).addScaledVector(axis,axial).normalize();
-        dir.multiplyScalar(radius).add(center);
-        // Scatter light across the shoulder, where the mantle overlaps
-        // the shorter down.
-        const blend=ss(.52,.06,t)*ss(.62,.19,Math.abs(polar));
-        if(blend){
-          mantle.set(dir.x,dir.y-.043,(dir.z-.232)*.55).normalize();
-          n.lerp(mantle,.29*blend).normalize();
-        }
-        N.setXYZ(i,n.x,n.y,n.z);
-        P.setXYZ(i,dir.x,dir.y,dir.z);
-      }
-    }
-    P.needsUpdate=N.needsUpdate=true;
-  }
-  const tail=[];
-  for(let i=0;i<skin.P0.length;i+=3) if(skin.P0[i+2]<-.55) tail.push(i/3);
-  return {bind,solve,group,geo,down,tail};
-}
-// The shoulder yields to the skull. In each column parallel to the
-// compression axis, progressively shorten the space above the breast.
-// Keep positive thickness even at maximum compression.
-const mantleAxis=new V3();
-function yieldMantle(p,n){
-  // The low flank stays planted while the shoulder above it yields.
-  // Ease out the compression around the contact patch, including its down.
-  const free=preen.flank ? preen.flank*ss(.295,.072,p.distanceTo(preen.flankPoint)) : 0;
-  if(free===1) return;
-  const open=p.x>0 ? preen.left : preen.right;
-  if(open){
-    const scale=1-open*(.066+.218*ss(.25,-.37,p.z))*ss(-.49,-.259,p.z)*ss(.47,.19,p.z);
-    p.x*=scale;
-    if(n){ n.x/=scale;n.normalize(); }
-  }
-  // Follow the working shoulder without rotating the far wing or feet.
-  // Shear by depth only. Move the outer down and skin together and
-  // apply the inverse transpose to the surface normals.
-  if(preen.underWing){
-    const turn=(preen.left-preen.right)*preen.underWing;
-    const k=ss(.26,.705,p.z);
-    p.x+=.134*k*turn;
-    p.y-=.049*k*preen.underWing;
-    if(n){
-      const f=THREE.MathUtils.clamp((p.z-.26)/.445,0,1);
-      n.z-=(.134*n.x*turn-.049*n.y*preen.underWing)*6*f*(1-f)/.445;
-      n.normalize();
-    }
-  }
-  const a=mantleAxis, c=preen.center;
-  const tuck=ss(.658,.49,c.z);
-  if(tuck){
-    p.z-=.057*(1-free)*tuck*ss(-.32,.26,p.y)*ss(.206,.63,p.z);
-  }
-  const x=p.x-c.x,y=p.y-c.y,z=p.z-c.z;
-  const depth=-(a.x*x+a.y*y+a.z*z);
-  const radial=x*x+y*y+z*z-depth*depth;
-  const curvature=.26*preen.underWing+(.76-.32*ss(.16,.31,Math.abs(c.x))-.09*ss(.33,.22,c.y))+.72*ss(.78,.916,c.z)*ss(.30,.398,c.y);
-  const start=.407+.014*preen.underWing-curvature*radial;
-  if(depth>=start) return;
-  const k=1/(1+6.7*(start-depth));
-  const offset=(start-depth)*(1-k)*(1-free);
-  p.addScaledVector(a,-offset);
-  if(n){
-    const w=n.dot(a)*(1/(k*k)-1);
-    n.addScaledVector(a,w*(1-2*curvature*depth));
-    n.x-=w*2*curvature*x; n.y-=w*2*curvature*y; n.z-=w*2*curvature*z;
-    n.normalize();
-  }
-}
-
-let neck;
-function reachNeck(amount,angle,preen){
-  const {bind:{pos,norm,loft,skullSide}}=neck;
-  const {position:P,normal:N}=skinGeo.attributes;
-  if(!neck.group.parent){
-    body.add(neck.group);
-  }
-  skinGeo.setIndex(wingRig.cuts[(preen.right>0?1:0)+(preen.left>0?2:0)]);
-  const q=headG.quaternion;
-  headG.position.copy(skull).applyQuaternion(q).negate().add(preen.center);
-  mantleAxis.copy(preen.center).sub(new V3(0,.02-.092*preen.underWing,.28)).normalize();
-  // Sink the collar along its own axis to keep the far breast round.
-  if(preen.underWing || preen.shoulder) mantleAxis.lerp(ND,.58*preen.underWing+.21*preen.shoulder).normalize();
-  neck.solve(_q.copy(ND).multiplyScalar(-.035).applyQuaternion(q).add(preen.center),amount);
-  for(const i of skin.idx){
-    const k=i*3;
-    _q.fromArray(pos,k);
-    _r.fromArray(norm,k);
-    if(skullSide[i]){
-      _q.sub(NP);
-      if(angle){
-        if(skin.jaw[i]) followHorn(_q,_r,lowerJaw,skin.jaw[i]);
-        if(skin.brow[i]) followHorn(_q,_r,upperJaw,skin.brow[i]);
-        _q.z-=.061*angle*skin.hollow[i];
-      }
-      _q.applyQuaternion(q).add(headG.position);
-      _r.applyQuaternion(q);
-    }else{
-      _q.x+=amount*loft[k];
-      _q.y+=amount*loft[k+1];
-      _q.z+=amount*loft[k+2];
-      yieldMantle(_q,_r);
-      const blend=ss(.525,.349,_q.distanceTo(shoulder));
-      if(blend){
-        moved.set(_q.x,_q.y-.043,(_q.z-.232)*.55).normalize();
-        _r.lerp(moved,blend*.946).normalize();
-      }
-    }
-    _q.toArray(P.array,k); _r.toArray(N.array,k);
-  }
-  P.needsUpdate=N.needsUpdate=true;
-}
-
-
 /* ---------- wind streaks ---------- */
 const WN=70, wpos=new Float32Array(WN*6), wps=[...Array(WN)].map(()=>({p:new V3(rnd()*6-3,rnd()*3.4-1.5,rnd()*6-3),l:0.25+rnd()*0.4}));
 const wgeo=new THREE.BufferGeometry(); wgeo.setAttribute('position',new THREE.BufferAttribute(wpos,3));
@@ -2571,7 +2257,7 @@ yawnButton.addEventListener('click',()=>{
   if(sleep||yawn) return;
   yawn={t:0,initial:blink.closed,yaw:head.y,roll:head.r,stretch:0,angle:0};
   blink.t=-1;
-  preenButton.disabled=yawnButton.disabled=true;
+  yawnButton.disabled=true;
 });
 function updateYawn(dt){
   yawn.t+=dt;
@@ -2603,7 +2289,7 @@ function updateYawn(dt){
   }
   yawn=null;
   if(!sleep){
-    preenButton.disabled=yawnButton.disabled=false;
+    yawnButton.disabled=false;
     blink.next=env.time+1.5+rnd()*4.5;
     head.next=env.time+.61;
   }
@@ -2616,7 +2302,7 @@ function showHint(){
 }
 function setSleep(on){
   if(on === (sleep?.on ?? false)) return;
-  preenButton.disabled=yawnButton.disabled=true;
+  yawnButton.disabled=true;
   if(yawn&&!yawn.release) yawn.release={t:0,angle:yawn.angle,stretch:yawn.stretch};
   const start={closed:blink.closed,fluff:sleep?.fluff??0,tuck:sleep?.tuck??0,
     yaw:head.y,pitch:head.p,roll:head.r};
@@ -2653,7 +2339,7 @@ function updateSleep(dt){
     head.next=env.time+.65;
     blink.next=env.time+1.8;
     sleep=null;
-    preenButton.disabled=yawnButton.disabled=false;
+    yawnButton.disabled=false;
   }
 }
 function updateBlink(dt){
@@ -2677,549 +2363,11 @@ function updateBlink(dt){
     globe.position.z=-.016*fold;
   }
 }
-/* Preening. Targets live on the perched bird, in body coordinates.
-   The distance grid precedes the perch bend and puff. Use the triangles
-   in each small neighbourhood to query the current signed distance. */
-function preenPatch(anchor){
-  const {cut, pos:P0, skullSide, loft}=neck.bind;
-  const I=cut.array, faces=[];
-  const q=new V3();
-  for(let i=0;i<I.length;i+=3){
-    if(!skullSide[I[i]] && q.fromArray(P0,3*I[i]).distanceToSquared(anchor)<.21*.21) faces.push(I[i],I[i+1],I[i+2]);
-  }
-  return nearestPatch(faces.length,(p,index,posed)=>{
-    const i=3*faces[index];
-    if(posed) return p.fromArray(skinGeo.attributes.position.array,i);
-    p.set(P0[i]+env.loft*loft[i],P0[i+1]+env.loft*loft[i+1],P0[i+2]+env.loft*loft[i+2]);
-  });
-}
-function nearestPatch(count,vertex){
-  const tri=new THREE.Triangle(), q=new V3(), closest=new V3(), normal=new V3();
-  return (point,hit,outward)=>{
-    let best=Infinity;
-    for(let i=0;i<count;i+=3){
-      vertex(tri.a,i,!hit); vertex(tri.b,i+1,!hit); vertex(tri.c,i+2,!hit);
-      tri.closestPointToPoint(point,q);
-      const d=q.distanceToSquared(point);
-      if(d<best){ best=d; closest.copy(q); tri.getNormal(normal); }
-    }
-    if(hit) hit.copy(closest);
-    if(outward) outward.copy(normal);
-    return Math.sqrt(best)*(q.subVectors(point,closest).dot(normal)<0?-1:1);
-  };
-}
-// The Blender mesh welds both folded wings to the torso. Split the
-// actual dorsal triangles out of the draw list. Their UVs and rest
-// coordinates carry the painted coverts and flights through the bend.
-function splitWings(){
-  const I=neck.bind.cut.array;
-  const wings=[[],[]], torso=[], v=new V3(), q=new V3();
-  for(let k=0;k<I.length;k+=3){
-    const a=I[k],b=I[k+1],c=I[k+2];
-    v.fromArray(skin.P0,3*a).add(q.fromArray(skin.P0,3*b)).add(q.fromArray(skin.P0,3*c)).multiplyScalar(1/3);
-    const u=.431-v.z, across=Math.atan2(Math.abs(v.x),v.y+.035-.40*v.z);
-    const onWing=(2*u-1)**4+((across-1.088)/1.016)**2<1;
-    (onWing?wings[+(v.x>0)]:torso).push(a,b,c);
-  }
-  const index=values=>new THREE.BufferAttribute(new I.constructor(values),1);
-  const cuts=[neck.bind.cut,index(torso.concat(wings[1])),index(torso.concat(wings[0])),index(torso)];
-  return {cuts,arms:wings.map((faces,i)=>makePreenWing(i*2-1,faces,index(faces)))};
-}
-
-// Span from the back hinge to the tips, rise of the elbow, roll of
-// the chord, fan width. The leading edge rolls over on a high lift.
-const wingPose={
-  shoulder:[.173,-.382,-.777,.086,1.142,.417],
-  primaries:[.697,-.593,-.308,.057,.388,.576],
-  scratch:[.128,-.731,-.52,.055,.41,.241],
-  ruffle:[.282,-.512,-.466,.039,1.86,.34]
-};
-function makePreenWing(side,faces,indices){
-  const root=new THREE.Group(), pivot=new V3(side*.286,.254,.287);
-  root.position.copy(pivot);
-  const geo=new THREE.BufferGeometry(), ids=Array.from(new Set(faces));
-  const lookup=new Map(ids.map((n,i)=>[n,i]));
-  const count=ids.length;
-  geo.setIndex(faces.map(i=>lookup.get(i)));
-  const I=geo.index.array;
-  for(const [key,src] of Object.entries(skinGeo.attributes)){
-    if(key==='tangent') continue;
-    const attr=new THREE.BufferAttribute(new Float32Array(count*src.itemSize),src.itemSize);
-    ids.forEach((id,i)=>attr.copyAt(i,src,id));
-    geo.setAttribute(key,attr);
-  }
-  const P=geo.attributes.position;
-  const top=new THREE.Mesh(geo,skinMat);
-  top.frustumCulled=false;
-  root.add(top);
-  addShells(geo,root,[16,16]);
-  for(const layer of root.children){
-    if(layer!==top) layer.material.defines.OPEN_COVERTS=1;
-  }
-
-  // Replace the exposed patch with the yielding flank. Use the same
-  // rim vertices as the torso so the seam stays closed at every puff.
-  const flank=new THREE.BufferGeometry();
-  for(const [key,attr] of Object.entries(skinGeo.attributes)) flank.setAttribute(key,attr);
-  flank.setIndex(indices);
-  const lining=new THREE.Group();
-  lining.add(new THREE.Mesh(flank,skinMat));
-  addShells(flank,lining,[16,16]);
-  for(const layer of lining.children){
-    layer.frustumCulled=false;
-    if(layer.material.isShaderMaterial) layer.material.defines.BARE_FLANK=1;
-  }
-
-  // Weld UV seams for the perimeter walk only. Both skins meet at
-  // the edge, even where the UV atlas cuts across a flight feather.
-  const rim=new Map(), weld=new Map();
-  const keys=ids.map((id,i)=>{
-    const key=new V3().fromArray(skin.P0,3*id).toArray().map(x=>Math.round(x*1e5)).join();
-    if(!weld.has(key)) weld.set(key,i);
-    return weld.get(key);
-  });
-  for(let i=0;i<I.length;i+=3){
-    for(let j=0;j<3;j++){
-      const a=I[i+j],b=I[i+(j+1)%3],k=keys[a]*count+keys[b],op=keys[b]*count+keys[a];
-      if(!rim.delete(op)) rim.set(k,[a,b]);
-    }
-  }
-  const underside=new THREE.BufferGeometry();
-  const U=new THREE.BufferAttribute(new Float32Array(3*count),3);
-  const C=new THREE.BufferAttribute(new Float32Array(3*count),3);
-  const spanUV=new THREE.BufferAttribute(new Float32Array(2*count),2);
-  const bottom=[];
-  for(let i=0;i<I.length;i+=3) bottom.push(I[i],I[i+2],I[i+1]);
-  const border=new Set();
-  for(const [a,b] of rim.values()){border.add(keys[a]);border.add(keys[b]);}
-  underside.setIndex(bottom);
-  underside.setAttribute('position',U); underside.setAttribute('color',C);
-  const liner=new THREE.Mesh(underside,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94}));
-  liner.frustumCulled=false;
-  const liningMat=liner.material;
-  underside.setAttribute('uv',spanUV);
-  // The lining faces into the shadow of the elbow. Lay the feather
-  // shafts along the span, continuous across the outer UV seams.
-  const flightMat=new THREE.ShaderMaterial({
-    vertexShader:`varying vec2 span;
-      varying vec3 N;
-      void main(){
-        span=uv;
-        N=normalMatrix*normal;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-      }`,
-    fragmentShader:`varying vec2 span;
-      varying vec3 N;
-      void main(){
-        float u=span.x,v=span.y;
-        float flights=smoothstep(.19,.60,u);
-        float q=6.2*(v+.37*(1.-u)*(1.-u)+.15*v*v);
-        float t=fract(q);
-        float rachis=1.-smoothstep(.0,.034,abs(t-.48));
-        float shading=.9+.09*t-.52*pow(t,6.)+.10*rachis+.073*sin(floor(q)*5.);
-        float barbs=sin(447.*u-15.*abs(t-.48));
-        vec3 col=mix(vec3(.204,.182,.166),vec3(.72,.616,.488),flights);
-        float base=.66+.27*dot(normalize(N),vec3(0.,.66,.75));
-        gl_FragColor=vec4(col*(base+.014*barbs)*mix(1.,shading,flights),1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`
-  });
-  root.add(liner);
-  const pinions=[];
-  const vaneMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88});
-  for(let j=0;j<10;j++){
-    const v=(j-4.5)/5;
-    const stone=col('#646062'), ivory=col('#eadfce');
-    const g=loft(26,24,(u,w)=>{
-      const top=Math.sin(w*2*Math.PI);
-      const stripe=Math.cos(w*2*Math.PI);
-      const c=stone.clone().lerp(ivory,Math.max(ss(.1,-.45,-side*top),
-        .73*ss(.66,.99,Math.abs(stripe)),ss(.08,.43,v)*ss(.08,.53,u)));
-      c.multiplyScalar(.885+.148*ss(.24,.02,Math.abs(stripe))+.15*u+.06*Math.cos(94*u+6*Math.abs(stripe)));
-      return [new V3(),c];
-    },vaneMat,root);
-    const vane=root.children[root.children.length-1]; vane.frustumCulled=false;
-    pinions.push({g,v,vane});
-  }
-
-  const point=new V3(),turned=new V3(),low=new V3(),across=new V3(),out=new V3(),axis=new V3();
-  const coords=ids.map((id,i)=>{
-    point.fromArray(skin.P0,3*id);
-    const u=.431-point.z;
-    const v=(Math.atan2(Math.abs(point.x),point.y+.035-.40*point.z)-1.088)/1.016;
-    const scallop=Math.cos(23*v+2*u);
-    const edge=Math.max(0,1-(2*u-1)**4-v*v);
-    const color=col('#e3ded3').multiplyScalar(.73+.2*u+.029*scallop+.08*(vnoise(u*45,v*114)-.5));
-    C.setXYZ(i,color.r,color.g,color.b);
-    spanUV.setXY(i,u,v);
-    return {u,v,edge,scallop,coat:geo.attributes.bk.getX(i)};
-  });
-  function bend(name,k){
-    const raised=name==='under-wing', fanned=name==='primaries';
-    const shape=wingPose[name];
-    liner.material=raised ? flightMat : liningMat;
-    if(raised) out.set(side*.545,.794,-.286);
-    else{
-      const [x,drop,z,,roll]=shape;
-      axis.set(side*x,drop+(name==='ruffle'?side*.094:0),z).normalize();
-      across.set(0,-1,0).addScaledVector(axis,axis.y).normalize().applyAxisAngle(axis,-side*roll);
-      out.crossVectors(across,axis).multiplyScalar(side);
-    }
-    // Rock the coverts about the sloped back. Most of the lift is at
-    // the elbow. The trailing primaries keep their folded curvature,
-    // and the near edge rolls back down around the working cheek.
-    function archWing(p,u,v){
-      const reach=ss(1.18,.51,u)*ss(-.14,.22,u)*ss(-.55,-.17,v);
-      const angle=(1.05-.68*ss(.237,.697,u))*reach, c=Math.cos(angle), sn=Math.sin(angle);
-      const a=side*p.x+.042,b=p.y-.107+.46*u;
-      const elbow=.17*reach-.082*ss(.38,.85,v)*reach;
-      const hand=.174*ss(.45,1,u), seat=(.149-.163*ss(-.165,.31,v))*ss(.217,0,u);
-      turned.set(side*(a*c-b*sn-.042+.067*reach+.312*ss(.22,.85,u)),
-        a*sn+b*c+.107-.46*u+elbow-hand-seat+.071*reach*ss(.447,-.32,v),
-        p.z+.081*reach-.084*ss(.28,0,u)+.124*ss(.44,-.194,v)*reach);
-    }
-    const thickness=raised ? ss(.97,1,k) : k;
-    function surface(p,u,v){
-      const [x,drop,z,rise,,width]=shape;
-      const y=drop+(name==='ruffle'?side*.094:0);
-      const f=u-.084, arch=16*u*u*(1-u)**2;
-      const chord=width*v*(.39+.179*u);
-      const archSide=name==='ruffle' ? .073 : fanned ? .078 : .053;
-      const seat=ss(.33,.015,u);
-      return p.set(side*(x*f+archSide*arch-.018*seat),
-        y*f+rise*arch-.033*seat,z*f+(fanned ? .134 : .159)*arch-.038*seat)
-        .addScaledVector(across,chord);
-    }
-    const spread=ss(.385,.962,k);
-    for(const {g,v,vane} of pinions){
-      // Only the spread primaries extend beyond the coverts.
-      if(!fanned){
-        vane.visible=false;
-        continue;
-      }
-      vane.visible=true;
-      const Q=g.attributes.position;
-      const end=1.106-.117*v*v-.077*Math.sin(4.01*v+.97);
-      for(let j=0;j<=26;j++){
-        const t=j/26;
-        const u=.392+(end-.392)*t;
-        const w=j===26?0:Math.sin(Math.PI*t)**.382;
-        for(let m=0;m<24;m++){
-          const h=2*m*Math.PI/24, b=Math.cos(h);
-          const shift=w*b*.209;
-          surface(turned,u,(v+shift)*(.616+.514*t));
-          turned.addScaledVector(out,(-.021*w*Math.sin(h)*side-.01*w*b*b-.009*b*w+.007*v));
-          turned.multiplyScalar(spread);
-          Q.setXYZ(j*24+m,turned.x,turned.y,turned.z);
-        }
-      }
-      Q.needsUpdate=true;
-      g.computeVertexNormals();
-    }
-
-    for(let i=0;i<count;i++){
-      const {u,v,edge,scallop,coat}=coords[i];
-      const t=u-(fanned ? .108 : .076)*ss(.51,1,u);
-      // Keep the short feather fringe close to the rim when turned up.
-      geo.attributes.bk.setX(i,coat*(raised ? 1-.91*k*ss(.52,.02,edge) : 1));
-      const j=3*ids[i];
-      point.fromArray(skin.P0,j).sub(pivot);
-      if(k<1) point.addScaledVector(low.fromArray(skin.loft,j),env.loft*(1-k));
-      if(raised) archWing(point,u,v);
-      else{
-        surface(turned,t,v);
-        turned.addScaledVector(out,(.143-.091*u)*edge+.0022*scallop*u);
-      }
-      point.lerp(turned,k);
-      P.setXYZ(i,point.x,point.y,point.z);
-      low.copy(point);
-      if(!border.has(keys[i])){
-        low.addScaledVector(out,-thickness*((raised ? .126 : .18)-.114*u)*edge*edge);
-      }
-      U.setXYZ(i,low.x,low.y,low.z);
-    }
-    geo.attributes.bk.needsUpdate=true;
-    P.needsUpdate=U.needsUpdate=true;
-    geo.computeVertexNormals();
-    underside.computeVertexNormals();
-  }
-  function sampler(anchor,inside){
-    const data=[], p=new V3(), q=new V3();
-    // Copy the contact patch at full extension. Every nibble falls
-    // on this plateau, between the lift and the return to the back.
-    const g=inside ? underside : geo;
-    const idx=g.index.array, V=g.attributes.position;
-    for(let i=0;i<idx.length;i+=3){
-      p.fromBufferAttribute(V,idx[i]).add(pivot);
-      if(p.distanceToSquared(anchor)>.228**2) continue;
-      data.push(p.x,p.y,p.z);
-      for(let j=1;j<=2;j++){
-        q.fromBufferAttribute(V,idx[i+j]).add(pivot);
-        data.push(q.x,q.y,q.z);
-      }
-    }
-    if(!data.length) throw Error('Wing target outside the contact patch');
-    return nearestPatch(data.length/3,(v,i)=>v.fromArray(data,3*i));
-  }
-  let previous=null;
-  function move(t,detached=false){
-    let name,k=0;
-    for(const [at,site] of preen.bouts){
-      if(site.side!==side || !site.wing) continue;
-      const u=t-at;
-      if(u<=-15 || u>=60) continue;
-      k=ss(-15,0,u)*ss(60,45,u);
-      name=site.name;
-    }
-    if(side===1 && t>scratchAt-28 && t<scratchAt+96){
-      k=ss(-28,0,t-scratchAt)*ss(96,68,t-scratchAt);
-      name='scratch';
-    }
-    if(t>shakeAt+3 && t<shakeAt+122){
-      k=ss(3,27,t-shakeAt)*ss(122,91,t-shakeAt);
-      name='ruffle';
-    }
-    if(!k){
-      root.removeFromParent(); lining.removeFromParent(); previous=null;
-      return 0;
-    }
-    if(k<1 || previous!==name) bend(name,k);
-    previous=k===1?name:null;
-    if(!detached && !root.parent) body.add(root,lining);
-    return k;
-  }
-  return {move,sampler};
-}
-let wingRig;
-
-// Author in 120ths of a second so half frames at 60 Hz do not accumulate.
-function tract(name,side,x,y,z,yaw,pitch,tilt,flow){
-  const wing=name==='shoulder' || name==='primaries' || name==='under-wing';
-  const site={name,side,wing,anchor:new V3(x*side,y,z),yaw:yaw*side,pitch,tilt:tilt*side,
-    flow:new V3(flow[0]*side,flow[1],flow[2]).normalize()};
-  return site;
-}
-const breast=side=>tract('breast',side,.062,.033,.908,2,84,17,[-.12,-1,.04]);
-const scapula=side=>tract('shoulder',side,.389,.259,.401,121,20,0,[.16,-.39,-1]);
-const comb=side=>tract('primaries',side,.571,.103,.375,127,33,3,[.12,-.48,-1]);
-const under=side=>tract('under-wing',side,.47,.315,.135,157,-6,0,[.14,-.86,-.8]);
-const flank=side=>tract('flank',side,.298,-.026,.701,32,72,18,[.12,-.74,-1]);
-// Groups of short combs on one side, crossing the breast between turns.
-const buttonBouts=[
-  [48,breast(1)], [123,scapula(-1)], [198,flank(-1)], [273,breast(-1)],
-  [348,scapula(1)], [423,flank(1)], [498,breast(1)], [573,flank(-1)]
-];
-// Keep the original approach to both wing poses for the isolated freeze hook.
-const studyBouts=[
-  [48,breast(1)], [123,scapula(-1)], [198,under(-1)], [273,breast(-1)],
-  [348,scapula(1)], [423,comb(1)], [498,under(1)], [573,under(-1)]
-];
-const scratchAt=687, shakeAt=821, preenEnd=(shakeAt+131)/120;
-const preenFrames={breast:36,shoulder:186,primaries:223,'under-wing':111,scratch:362,ruffle:441};
-const preenButton=$('bPreen');
-let preen=null;
-preenButton.addEventListener('click',()=>startPreen(buttonBouts));
-function startPreen(bouts){
-  if(preen || sleep || yawn) return;
-  neck??=makeNeck();
-  wingRig??=splitWings();
-  exposeFlanks(true);
-  preen={t:0,center:new V3(),angle:0,contact:null,bouts,keys:preenTimeline(bouts)};
-  for(const [start,site] of bouts){
-    if(site.sample) continue;
-    if(!site.wing) site.sample=preenPatch(site.anchor);
-    else{
-      const arm=wingRig.arms[+(site.side>0)];
-      arm.move(start+12,true);
-      site.sample=arm.sampler(site.anchor,site.name==='under-wing');
-      arm.move(0);
-    }
-  }
-  preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=true;
-  head.ty=head.tp=head.tr=0;
-}
-function preenPose(x,y,z,yaw,pitch,tilt,lean=0,shift=0){
-  const d=Math.PI/180;
-  // Bow first, turn about the vertical, then incline the whole arc.
-  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch*d,yaw*d,tilt*d,'ZYX'));
-  return {center:new V3(x,y,z),q,lean,shift};
-}
-function stroke(site,u,contact){
-  const f=ss(0,1,u)-.5;
-  const bow=site.name==='breast', high=site.name==='under-wing';
-  const lean=bow ? -.063 : high ? .055 : .058;
-  const pose=preenPose(0,0,0,site.yaw+2*f,site.pitch+3*f,site.tilt,lean,site.side*(high ? .136 : .045));
-  // Roll around the line to the contact so the cheek can clear the rim.
-  if(high){
-    const axis=billTip.clone().sub(skull).normalize();
-    pose.q.multiply(new THREE.Quaternion().setFromAxisAngle(axis,site.side*.718));
-  }
-  const hit=new V3(), n=new V3();
-  const target=site.anchor.clone().addScaledVector(site.flow,.049*f);
-  site.sample(target,hit,n);
-  const gape=contact ? .076*Math.sin((u*2.5+.12)*Math.PI)**2*ss(1,.96,u)*ss(0,.06,u) : 0;
-  if(contact){ preen.angle=gape; poseBill(gape); }
-  const tip=joint=>{
-    const v=billTip.clone();
-    if(gape) v.applyMatrix4(joint.matrix);
-    return v.sub(skull).applyQuaternion(pose.q);
-  };
-  const upper=tip(upperJaw), lower=tip(lowerJaw);
-  // Pin the nearer mandible just above the skin, within the innermost down.
-  const near=upper.dot(n)<lower.dot(n) ? upper : lower;
-  pose.center.copy(hit).sub(near).addScaledVector(n,.0016);
-  if(contact) preen.contact={site,hit,n,gape};
-  return pose;
-}
-const home=()=>preenPose(0,.405-.025*env.loft,.754-.027*env.loft,0,0,0);
-// The right foot bears the weight. Swing the left hock clear of the
-// dropped wing, then bring the pads up along the cheek. Rotate the actual
-// scaled shank and toes about the pad, preserving the grip on return.
-function scratch(t){
-  const leg=LEG[1], {F,E,pad,shank}=leg;
-  const u=t-scratchAt, k=ss(-32,0,u)*ss(97,68,u);
-  if(!k && !leg.raised) return;
-  leg.raised=k>0;
-  shadePerch(ss(0,.24,k));
-  const rub=Math.sin(u*.32)*ss(0,5,u)*ss(68,61,u);
-  const foot=F.clone().lerp(new V3(.354,.079+.013*rub,.721),k);
-  foot.x+=.175*Math.sin(Math.PI*k);
-  const toe=new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.33*k,-.31*k,(.632+.045*rub)*k,'ZYX'));
-  const shin=new THREE.Quaternion().setFromUnitVectors(F.clone().sub(E).normalize(),
-    new V3(-.027,.199,.232).normalize());
-  shank.quaternion.identity().slerp(shin,k);
-  shank.position.copy(F).applyQuaternion(shank.quaternion).negate().add(foot);
-  // The hock comes out from under the flank. Keep the proximal end
-  // inside the thigh as the shank bends outward to clear the wing.
-  const P=shank.geometry.attributes.position;
-  if(!leg.bind) leg.bind=P.array.slice();
-  const fold=new V3(-.20,.081,-.093).applyQuaternion(shank.quaternion.clone().invert());
-  for(let i=0;i<P.count;i++){
-    const weight=k*ss(.36,.0,i/P.count);
-    _q.fromArray(leg.bind,3*i).addScaledVector(fold,weight).toArray(P.array,3*i);
-  }
-  P.needsUpdate=true;
-  shank.geometry.computeVertexNormals();
-  shank.frustumCulled=!k;
-  pad.position.copy(foot).add(new V3(0,0,.007).applyQuaternion(toe));
-  pad.quaternion.copy(toe);
-  for(const {hinge,side} of leg.digits){
-    hinge.position.copy(foot);
-    hinge.quaternion.copy(toe);
-    if(side<0) hinge.rotateY(.51*k);
-  }
-}
-
-// Flex the fan from its root. The baked skin and the long vanes share
-// the same rotation at the quills. Return unweighted tail vertices too.
-function flickTail(angle){
-  const {position,normal}=skinGeo.attributes;
-  for(const i of neck.tail){
-    const j=i*3, a=angle*ss(-.58,-.93,skin.P0[j+2]);
-    _q.fromArray(skin.P0,j);
-    _q.z+=.49; _q.y+=.18;
-    _q.applyAxisAngle(XX,a);
-    _q.z-=.49; _q.y-=.18;
-    _q.toArray(position.array,j);
-    _r.fromArray(skin.N0,j).applyAxisAngle(XX,a).toArray(normal.array,j);
-  }
-  const fan=layers[2].mesh;
-  fan.rotation.x=angle;
-  fan.position.set(0,.18,.49).applyAxisAngle(XX,angle).sub(new V3(0,.18,.49));
-}
-
-const scratchPose=()=>preenPose(.168,.398,.737,67,-13,3,.033,.118);
-const shakePose=()=>preenPose(.047,.404,.747,-15,16,-4,.158);
-function preenTimeline(bouts){
-  const preenKeys=[[18,home]];
-  for(const [start,site] of bouts){
-    const last=preenKeys[preenKeys.length-1][2];
-    if(last){
-      const turn=last.name==='breast'?site.side:last.side;
-      const both=last.name!=='breast' && site.name!=='breast' && last.side===site.side;
-      // Check over the same shoulder on the way out from under the wing.
-      const look=(both || last.name==='under-wing') ? 65 : 59;
-      preenKeys.push([start-15,()=>preenPose(.069*turn,.489,.702,look*turn,2,-4*turn,.045)]);
-    }
-    preenKeys.push([start,()=>stroke(site,0,false),site],[start+45,()=>stroke(site,1,false),site]);
-  }
-  preenKeys.push([649,()=>preenPose(0,.462,.725,-45,-4,1)],
-    [scratchAt,scratchPose],[scratchAt+68,scratchPose],[shakeAt-20,home],
-    [shakeAt+27,shakePose],[shakeAt+108,shakePose],[preenEnd*120,home]);
-  return preenKeys;
-}
-function updatePreen(){
-  const t=Math.min(preenEnd*120-1e-6,preen.t*120+1e-7);
-  preen.right=wingRig.arms[0].move(t);
-  preen.left=wingRig.arms[1].move(t);
-  shellU.uWings.value.set(preen.left,preen.right);
-  const preenKeys=preen.keys;
-  const i=preenKeys.findIndex(k=>k[0]>t);
-  const [a,start,from]=preenKeys[i-1], [b,end,to]=preenKeys[i];
-  preen.angle=0; preen.contact=null;
-  let goal;
-  if(from && from===to){
-    goal=stroke(from,(t-a)/(b-a),true);
-  }else{
-    goal=start();
-    const next=end(), f=ss(a,b,t);
-    goal.center.lerp(next.center,f); goal.q.slerp(next.q,THREE.MathUtils.lerp(f,(t-a)/(b-a),.64));
-    goal.lean+=(next.lean-goal.lean)*f;
-    goal.shift+=(next.shift-goal.shift)*f;
-    const arc=4*f*(1-f);
-    if(from || to){
-      goal.center.y+=.038*arc;
-      goal.center.z+=(.045+.084*ss(.41,.19,goal.center.y))*arc;
-    }
-    poseBill(0);
-  }
-  // Shift the weight around the hips while the feet stay on the perch.
-  const opening=preen.right-preen.left;
-  const flankSite=to?.name==='flank' ? to : from?.name==='flank' ? from : null;
-  preen.flank=flankSite ? (from===to ? 1 : to===flankSite ? ss(a,b,t) : ss(b,a,t)) : 0;
-  preen.flankPoint=flankSite?.anchor;
-  const lifting=to?.name==='under-wing', lowering=from?.name==='under-wing';
-  preen.underWing=lifting && lowering ? 1 : lifting ? ss(a,b,t) : lowering ? ss(b,a,t) : 0;
-  pose.rotation.y=t<scratchAt-33 ? opening*(.299-.391*ss(.366,.22,goal.center.y)-.028*preen.underWing) : 0;
-  // Carry the nape toward the working shoulder on the short combs.
-  preen.shoulder=preen.bouts===buttonBouts && t<scratchAt-33 ? Math.abs(opening) : 0;
-  pose.rotation.y+=.428*opening*preen.shoulder;
-  pose.rotation.x+=goal.lean;
-  pose.rotation.z+=goal.shift;
-  if(t>=shakeAt && !preen.shook){ preen.shook=true; shake.t=0; }
-  if(preen.shook) goal.q.premultiply(body.quaternion.clone().invert());
-  scratch(t);
-  const rasp=ss(-18,0,t-scratchAt)*ss(84,68,t-scratchAt);
-  if(rasp){
-    preen.angle=.131*rasp;
-    poseBill(preen.angle);
-    goal.center.y+=.006*rasp*Math.sin((t-scratchAt)*.32);
-  }
-  const fan=(t-shakeAt-80)/45;
-  preen.flick=fan>0 && fan<1 ? .232*Math.sin(fan*Math.PI*2)*Math.sin(fan*Math.PI) : 0;
-  preen.center.copy(goal.center);
-  headG.quaternion.copy(goal.q);
-}
-
-
 function updateHead(dt){
   const t=env.time;
-  if(preen){
-    preen.t+=dt;
-    if(preen.t>=preenEnd){
-      exposeFlanks(false);
-      skinGeo.setIndex(neck.bind.whole);
-      skinGeo.attributes.normal.array.set(skin.N0);
-      neck.group.removeFromParent();
-      preen=null;
-      preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=false;
-      head.next=t+.42;
-    }
-  }
   if(yawn) updateYawn(dt);
   if(sleep) updateSleep(dt);
-  else if(!preen && !yawn && idleEl.checked){
+  else if(!yawn && idleEl.checked){
     if(t>head.next){
       head.ty=(rnd()*2-1)*.68;
       head.tr=(rnd()*2-1)*(rnd()<.45?.38:.12);
@@ -3237,7 +2385,6 @@ function frame(){
   // Leave the slider at the awake setting. The sleeping bird can
   // fluff up independently, even if the user adjusts it mid-nap.
   let pt=+puffEl.value;
-  if(preen) pt+=.60*(1-pt);
   if(yawn) pt+=.21*(1-pt)*yawn.stretch;
   if(fluff>0) pt=THREE.MathUtils.lerp(pt,Math.max(pt,.92),fluff);
   if(shake.t>=0&&shake.t<0.9) pt=1;
@@ -3271,31 +2418,14 @@ function frame(){
   }
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
-  env.reaching=!!preen && preen.t*120>preen.keys[0][0];
-  if(env.reaching){
-    updatePreen();
-    env.jaw=preen.angle;
-    reachNeck(env.loft,env.jaw,preen);
-    if(preen.flick || preen.tailMoving){
-      flickTail(preen.flick);
-      preen.tailMoving=!!preen.flick;
-    }
-  }else{
-    env.jaw=yawn?.angle||0;
-    poseBill(env.jaw);
-    skinNeck(env.loft,tuck,env.jaw,yawn?.stretch||0);
-  }
+  env.jaw=yawn?.angle||0;
+  poseBill(env.jaw);
+  skinNeck(env.loft,tuck,env.jaw,yawn?.stretch||0);
   scene.updateMatrixWorld();
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
   env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
-  if(preen?.contact){
-    const {hit,site,gape}=preen.contact;
-    const point=hit.clone().applyMatrix4(body.matrixWorld);
-    const velocity=site.flow.clone().transformDirection(body.matrixWorld).multiplyScalar(dt*(80+1100*gape));
-    layers[0].pet(point,velocity,.156,true);
-  }
   for(const l of layers) l.update(dt,env);
   shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
