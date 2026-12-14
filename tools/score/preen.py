@@ -135,6 +135,30 @@ function inspectWings(name){
   const seen=new Set(skinGeo.index.array);
   const inverse=body.matrixWorld.clone().invert();
   const center=skull.clone().applyMatrix4(headG.matrix);
+  // A rigid hinge alone can pass while the breast is compressed away
+  // from it. Look for a patch of contact on the posed skin, away from
+  // the head and tail. Bin vertices by distance to avoid all pairs.
+  const cells=new Map(), radius=.018;
+  const cell=(x,y,z)=>x*65536+y*256+z;
+  const bucket=p=>cell(Math.floor(p.x/radius),Math.floor(p.y/radius),Math.floor(p.z/radius));
+  const shoulder=p=>Math.abs(p.x)>.08 && p.z>-.075 && p.z<.39 && p.y>-.045;
+  for(const i of skin.idx){
+    if(neck.bind.skullSide[i]) continue;
+    const p=new V3().fromBufferAttribute(skinGeo.attributes.position,i);
+    if(!shoulder(p)) continue;
+    const key=bucket(p);
+    if(!cells.has(key)) cells.set(key,[]);
+    cells.get(key).push(p);
+  }
+  function touches(p){
+    if(!shoulder(p)) return false;
+    const base=bucket(p);
+    for(let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++){
+      const row=cells.get(base+cell(x,y,z));
+      if(row && row.some(q=>p.distanceToSquared(q)<radius*radius)) return true;
+    }
+    return false;
+  }
   const result=[];
   for(const sign of [-1,1]){
     const side=sign>0?'left':'right';
@@ -154,7 +178,7 @@ function inspectWings(name){
     // of a lift. Older rigs use unnamed groups for articulated wings.
     const root=body.children.find(o=>o.isGroup && o!==headG && o!==neck.group &&
       Math.sign(o.position.x)===sign);
-    let highest=-Infinity,front=-Infinity,above=0,gap=Infinity;
+    let highest=-Infinity,front=-Infinity,above=0,gap=Infinity,contact=0;
     const geometries=new Set();
     root?.traverseVisible(o=>{
       if(!o.isMesh || geometries.has(o.geometry)) return;
@@ -165,6 +189,7 @@ function inspectWings(name){
       const hinge=new V3(.29*sign,.265,.30);
       for(const i of indices){
         p.fromBufferAttribute(geo.attributes.position,i).applyMatrix4(matrix);
+        if(touches(p)) contact++;
         highest=Math.max(highest,p.y);
         front=Math.max(front,p.z);
         // A back hinge sits near the high point of the folded wing.
@@ -175,13 +200,13 @@ function inspectWings(name){
     const present=geometries.size>0;
     const arch=name==='under-wing' && active;
     const checks={
-      attached:present && gap<.125 && front<=.49,
+      attached:present && gap<.125 && front<=.49 && contact>=12,
       uncovered:folded<.25,
       ...(arch?{over_head:sign*center.x>.045 && above>0}:{}),
     };
     const round=v=>Number.isFinite(v)?+v.toFixed(4):null;
     result.push({side,expected_open:active,present,folded_fraction:round(folded),
-      forward_z:round(front),hinge_distance:round(gap),peak_y:round(highest),
+      join_vertices:contact,forward_z:round(front),hinge_distance:round(gap),peak_y:round(highest),
       ...(arch?{vertices_over_head:above}:{}),...(active?checks:{}),
       pass:active?Object.values(checks).every(Boolean):!present && folded>.75});
   }
