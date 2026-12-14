@@ -154,6 +154,9 @@ async def capture(path, out, visual_only):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(args=score.GL_ARGS)
         pg = await score.open_page(browser, score.prep(src))
+        # Shader compilation failures appear as console errors, not
+        # page exceptions. Do not score a partially rendered bird.
+        pg.on('console', lambda m: pg.errs.append(m.text) if m.type == 'error' else None)
         frames = await pg.evaluate('window.preenSchedule')
         await pg.evaluate('flag=>window.auditMotion=flag', not visual_only)
         results = {}
@@ -261,6 +264,12 @@ def diagnose(trace):
                   site_s={k: round(v/FPS, 3) for k, v in sites.items()},
                   longest_site=sites.most_common(1)[0][0] if sites else None,
                   side_changes=int(np.count_nonzero(np.diff(sides))))
+    timing['delta'] = {key: round(timing[key] - timing['targets'][key], 4)
+                       if timing[key] is not None else None
+                       for key in ('run_s', 'check_s', 'nibble_hz')}
+    low, high = timing['targets']['turn_deg_s']
+    timing['turn_in_range'] = bool(speeds) and low <= timing['turn_deg_s'] <= high
+    timing['longest_site_matches'] = timing['longest_site'] == timing['targets']['longest_site']
     mechanics = dict(frames=len(trace), contact_frames=len(distances),
                      tip_range=[round(fn(distances), 6) for fn in (min, max)] if distances else [],
                      max_inverted=max(flips), inverted_frames=sum(v > 0 for v in flips),
@@ -289,4 +298,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
