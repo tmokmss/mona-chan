@@ -2264,7 +2264,10 @@ function placeLeg(side,goal,shankDir,pole,orientation){
   const knee=pole.addScaledVector(axis,-axis.dot(pole)).setLength(Math.sqrt(Math.max(0,f*f-along*along)))
     .addScaledVector(axis,along);
   const align=(joint,child,v,parent)=>{
-    const q=new THREE.Quaternion().setFromUnitVectors(child.position.clone().normalize(),v.normalize());
+    // Transport the previous link's frame through the hinge. Aligning
+    // each link independently adds a large axial twist at the hock.
+    const from=child.position.clone().normalize().applyQuaternion(parent);
+    const q=new THREE.Quaternion().setFromUnitVectors(from,v.normalize()).multiply(parent);
     joint.quaternion.copy(parent).invert().multiply(q);
     return q;
   };
@@ -2403,7 +2406,8 @@ function chinLandmark(){
 }
 let chinPoint;
 function balance(scratch){
-  asset('Feet').morphTargetInfluences[1]=1;
+  // The single-support hock is still mostly under the flank.
+  asset('Feet').morphTargetInfluences[1]=scratch ? 1 : .32;
   pelvis.rotation.z=scratch ? .34 : .12;
   pelvis.position.add(new V3(scratch?-.12:-.163,-.037,.008));
   plant('R');
@@ -2422,13 +2426,13 @@ function balance(scratch){
     const reach=new V3(-.21,.215,.108).setLength(lead.length());
     goal.copy(target).sub(reach);
     rotation.setFromUnitVectors(lead.normalize(),reach.normalize());
-    placeLeg('L',goal,new V3(-.32,.98,.32),new V3(1,-.84,-.02),rotation);
+    placeLeg('L',goal,new V3(-.255,.98,.316),new V3(-.64,-.86,.19),rotation);
     bones.Toe2_1L.rotation.y=.33;
     bones.Toe4_1L.rotation.y=-.36;
-    bones.Toe1_1L.rotation.x=-1.78;
+    bones.Toe1_1L.rotation.set(-1.68,-.295,.06);
     bones.Claw1L.rotation.x=-.53;
   }else{
-    goal.set(.116,-.301,.293);
+    goal.set(.139,-.34,.32);
     rotation.setFromAxisAngle(XX,.46);
     placeLeg('L',goal,new V3(-.35,.35,.91),new V3(.6,-.12,1),rotation);
     for(const {hinge,side} of toeHinges){
