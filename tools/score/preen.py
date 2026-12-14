@@ -5,18 +5,20 @@ not separate poses. The camera is fixed; fit only translation and uniform scale
 as in score.py. 35 silhouette IoU, 15 bill position, 20 head direction, 15
 pattern, 15 colour. Mechanics and timing are independent diagnostics, not
 bonuses to the visual score. All distances in the motion log use model units.
+--vlm adds an independent, non-deterministic visual review in preen-vlm.json.
 """
 import argparse
 import asyncio
 import io
 import json
 import math
+import subprocess
 from collections import Counter
 from itertools import groupby
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from playwright.async_api import async_playwright
 from scipy import ndimage as ndi
 from scipy.signal import find_peaks
@@ -125,6 +127,67 @@ function overlap(bind){
   }
   return max;
 }
+// A dorsal wing is part of the neutral skin. Measure the fraction of
+// the marked back surface still drawn there when that side opens. Check
+// original mesh indices, independently of the paint on those triangles.
+function inspectWings(name){
+  const seen=new Set(skinGeo.index.array);
+  const inverse=body.matrixWorld.clone().invert();
+  const center=skull.clone().applyMatrix4(headG.matrix);
+  const result=[];
+  for(const sign of [-1,1]){
+    const side=sign>0?'left':'right';
+    const expected=({shoulder:1,primaries:1,'under-wing':-1,scratch:1})[name];
+    const active=expected===sign || name==='ruffle';
+    let total=0,retained=0;
+    const p=new V3(),rest=new V3();
+    for(let i=0;i<skin.W.length;i++){
+      rest.fromArray(skin.P0,3*i);
+      if(sign*rest.x<.09 || rest.z<-.44 || rest.z>.04 || rest.y<.54*rest.z-.022) continue;
+      total++;
+      p.fromBufferAttribute(skinGeo.attributes.position,i);
+      if(seen.has(i) && p.distanceTo(rest)<.09) retained++;
+    }
+    const folded=retained/total;
+    // Traverse real geometry rather than taking the pose label as proof
+    // of a lift. Older rigs use unnamed groups for articulated wings.
+    const root=body.children.find(o=>o.isGroup && o!==headG && o!==neck.group &&
+      Math.sign(o.position.x)===sign);
+    let highest=-Infinity,front=-Infinity,above=0,gap=Infinity;
+    const geometries=new Set();
+    root?.traverseVisible(o=>{
+      if(!o.isMesh || geometries.has(o.geometry)) return;
+      geometries.add(o.geometry);
+      const matrix=inverse.clone().multiply(o.matrixWorld);
+      const geo=o.geometry;
+      const indices=geo.index?new Set(geo.index.array):Array(geo.attributes.position.count).keys();
+      const hinge=new V3(.29*sign,.265,.30);
+      for(const i of indices){
+        p.fromBufferAttribute(geo.attributes.position,i).applyMatrix4(matrix);
+        highest=Math.max(highest,p.y);
+        front=Math.max(front,p.z);
+        // A back hinge sits near the high point of the folded wing.
+        gap=Math.min(gap,p.distanceTo(hinge));
+        if(p.y>center.y+.13 && Math.hypot(p.x-center.x,p.z-center.z)<.185) above++;
+      }
+    });
+    const present=geometries.size>0;
+    const arch=name==='under-wing' && active;
+    const checks={
+      attached:present && gap<.125 && front<=.49,
+      uncovered:folded<.25,
+      ...(arch?{over_head:sign*center.x>.045 && above>0}:{}),
+    };
+    const round=v=>Number.isFinite(v)?+v.toFixed(4):null;
+    result.push({side,expected_open:active,present,folded_fraction:round(folded),
+      forward_z:round(front),hinge_distance:round(gap),peak_y:round(highest),
+      ...(arch?{vertices_over_head:above}:{}),...(active?checks:{}),
+      pass:active?Object.values(checks).every(Boolean):!present && folded>.75});
+  }
+  return result;
+}
+window.inspectWings=inspectWings;
+
 function sample(){
   const site=preen?.contact?.site;
   const distance=site?Math.min(site.sample(tip(upperJaw)),site.sample(tip(lowerJaw))):null;
@@ -148,7 +211,65 @@ window.finishPreen=()=>{
 };
 """
 
-async def capture(path, out, visual_only):
+def ask_vlm(out, poses):
+    """Optional stochastic assessment. Keep the deterministic report separate."""
+    fields = ('same_activity', 'same_side', 'same_wing_state', 'single_attached_wing_per_side')
+    schema = {
+        'type': 'object', 'additionalProperties': False, 'required': ['poses'],
+        'properties': {'poses': {'type': 'array', 'items': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['name', *fields, 'differences'],
+            'properties': {'name': {'type': 'string', 'enum': list(TARGET)},
+                           **{k: {'type': 'boolean'} for k in fields},
+                           'differences': {'type': 'string'}}}}}}
+    prompt = """Judge each pose independently. Each sheet shows a reference drawing (top left),
+the corresponding render (top right), then two unmirrored diagnostic views of the same
+render from the working side and rear below. The shoulder pair is a rear comparison with
+anatomical left on image right. The other pairs are frontal. In the top row, are they
+doing the same activity, on the same side, with the same wing state? Check all views
+of the model for an extra wing, retained folded wing, detached stump or chest attachment.
+For under-wing the head must actually tuck beneath its own raised wing. For primaries
+look for a drooping, fanned wing and the head bent to it. For scratch check foot to cheek.
+Use false for a missing or clearly different action, side or wing state. Briefly describe
+visible differences in Japanese. Sheets in order: """ + ', '.join(TARGET)
+    spec = out / 'preen-schema.json'
+    spec.write_text(json.dumps(schema))
+    response = out / 'preen-response.json'
+    images = ','.join(str(out / f'activity-{name}.png') for name in TARGET)
+    subprocess.run(['codex', 'exec', '-s', 'read-only', '--skip-git-repo-check',
+                    '--output-schema', str(spec), '-o', str(response), '-i', images, '-'],
+                   input=prompt, text=True, check=True, capture_output=True, cwd=out)
+    rows = json.loads(response.read_text())['poses']
+    if len(rows) != len(TARGET) or {row['name'] for row in rows} != set(TARGET):
+        raise ValueError('Expected one VLM result per pose')
+    for row in rows:
+        result = poses[row['name']]
+        row['score'] = result['score']
+        row['geometry_pass'] = all(w['pass'] for w in result['wings'])
+    text = json.dumps(rows, indent=2, ensure_ascii=False)
+    (out / 'preen-vlm.json').write_text(text + '\n')
+    print(text)
+
+
+async def activity_sheet(pg, name, out):
+    size = SIZE * 3 // 2
+    pair = Image.open(out / f'preen-{name}.png').crop((0, 0, 2*size, size))
+    sheet = Image.new('RGB', (2*size, 2*size), 'white')
+    sheet.paste(pair)
+    sign = -1 if name == 'under-wing' else 1
+    for i, direction in enumerate([(sign, .12, 0), (0, .16, -1)]):
+        v = np.array(direction)
+        score.VIEWS['diagnostic'] = (v/np.linalg.norm(v), (0, 1, 0))
+        await score.set_view(pg, 'diagnostic')
+        rgba = Image.open(io.BytesIO(await score.shoot(pg))).convert('RGBA')
+        crop = rgba.crop(rgba.getbbox())
+        crop.thumbnail((size-36, size-36), Image.Resampling.LANCZOS)
+        sheet.paste(crop, (i*size+(size-crop.width)//2, size+(size-crop.height)//2), crop)
+    sheet.resize((1056, 1056), Image.Resampling.LANCZOS).save(out / f'activity-{name}.png')
+
+
+
+async def capture(path, out, visual_only, vlm):
     start = "$('msg').style.display='none';"
     src = path.read_text().replace(start, HOOK + start, 1)
     async with async_playwright() as pw:
@@ -162,12 +283,24 @@ async def capture(path, out, visual_only):
         results = {}
         for name in sorted(TARGET, key=frames.get):
             el = math.radians(TARGET[name][0])
-            score.VIEWS[name] = ((0, math.sin(el), math.cos(el)), (0, 1, 0))
+            # The approved shoulder drawing looks down the back, with
+            # Mona's left on screen right. Reflect the rear projection
+            # and all its landmarks together, never the source drawing.
+            rear = name == 'shoulder'
+            score.VIEWS[name] = ((0, math.sin(el), (-1 if rear else 1)*math.cos(el)), (0, 1, 0))
             await score.set_view(pg, name)
             points = await pg.evaluate('name=>window.preenPose(name)', name)
             png = await score.shoot(pg)
-            (out / f'model-preen-{name}.png').write_bytes(png)
-            results[name] = compare(name, Image.open(io.BytesIO(png)), points, out)
+            image = Image.open(io.BytesIO(png))
+            if rear:
+                image = ImageOps.mirror(image)
+                points = [(1-x, y) for x, y in points]
+            image.save(out / f'model-preen-{name}.png')
+            results[name] = compare(name, image, points, out)
+            results[name]['camera'] = 'rear_mirrored' if rear else 'front'
+            results[name]['wings'] = await pg.evaluate('window.inspectWings', name)
+            if vlm:
+                await activity_sheet(pg, name, out)
             results[name]['frame'] = frames[name]
         trace = [] if visual_only else await pg.evaluate('window.finishPreen()')
         await browser.close()
@@ -283,9 +416,11 @@ def main():
     parser.add_argument('--html', type=Path, default=HERE.parents[1] / 'index.html')
     parser.add_argument('--out', type=Path, default=HERE / 'out')
     parser.add_argument('--visual-only', action='store_true', help='Skip motion diagnostics')
+    parser.add_argument('--vlm', action='store_true', help='Also review the activity and wings with Codex CLI')
     args = parser.parse_args()
+    args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
-    poses, trace = asyncio.run(capture(args.html, args.out, args.visual_only))
+    poses, trace = asyncio.run(capture(args.html, args.out, args.visual_only, args.vlm))
     total = round(sum(p['score'] for p in poses.values()) / len(poses), 2)
     report = dict(total=total, poses=poses)
     if trace:
@@ -294,6 +429,8 @@ def main():
     text = json.dumps(report, indent=2, allow_nan=False)
     (args.out / 'preen.json').write_text(text + '\n')
     print(text)
+    if args.vlm:
+        ask_vlm(args.out, poses)
 
 
 if __name__ == '__main__':
