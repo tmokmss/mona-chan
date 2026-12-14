@@ -27,7 +27,9 @@ class Rig:
         self.bone('Trunk', 'Pelvis', hip, [0, .045, .244])
         eye = np.mean([meta['eyeL'], meta['eyeR']], axis=0)
         self.center = np.array([0, eye[1]-.02, eye[2]-.09])
-        self.pivot = self.center+[0, -.142, -.13]
+        # The finish in the viewer inflates eye landmarks 3.5% about
+        # the original head centre. Use the same post-fit socket frame.
+        self.pivot = self.center+.035*np.array([0, .02, .09])+[0, -.142, -.13]
         # The caudal loop folds forward over the crop. The upper loop
         # doubles back below the occiput, leaving slack for extension.
         spine = [[0, .016, .222], [0, .025, .378], [0, .072, .519],
@@ -50,6 +52,7 @@ class Rig:
             e = [sign*.318, -.005, -.012]
             w = [sign*.374, .052, .276]
             self.bone('Humerus'+side, 'Trunk', s, e)
+            self.bone('Scapular'+side, 'Humerus'+side, s, [sign*.301, .136, .153])
             self.bone('Ulna'+side, 'Humerus'+side, e, w)
             self.bone('Hand'+side, 'Ulna'+side, w, [sign*.291, -.104, -.073])
         self.bone('Pygostyle', 'Trunk', [0, -.225, -.415], [0, -.304, -.596])
@@ -80,7 +83,7 @@ class Rig:
         u = ease(-.02, .20, (points-c+d) @ unit(d))
         p = (points+.035*u[:, None]*(points-c)).astype('f').astype(float)
         x, y, z = abs(p[:, 0]), p[:, 1], p[:, 2]
-        angle = np.arcsin(np.clip(unit(p-self.pivot) @ unit(c-self.pivot), -1, 1))
+        angle = np.arcsin(np.clip(unit(p-self.pivot) @ unit(np.array([0, .142, .130])), -1, 1))
         t = np.clip((angle+1.015)/1.66, 0, 1)
         k = .125
         down = np.where(t < k, t*t/(2*k*(1-k)),
@@ -131,8 +134,9 @@ class Rig:
             # overlap the carpus and give way to the long primaries.
             primary = ease(.185, -.235, c+.22*(b-.4*c))
             upper = (1-primary)*ease(.038, .326, c)*ease(-.188, .146, b-.4*c)
-            skin[idx] = self.pack({'Humerus'+side: upper, 'Ulna'+side: 1-primary-upper,
-                                   'Hand'+side: primary})
+            slide = mantle[idx]
+            skin[idx] = self.pack({'Humerus'+side: upper*(1-slide), 'Ulna'+side: (1-primary-upper)*(1-slide),
+                                   'Hand'+side: primary*(1-slide), 'Scapular'+side: slide})
             wings.append((side, idx, inv.reshape(-1, 3)))
         return source, faces, skin, mantle, down, wings
 
@@ -250,7 +254,8 @@ def bind(blob, meta):
         pale = ease(.01, -.224, y-.36*z)[:, None]
         color = [.14, .137, .14]+pale*[.61, .575, .53]
         surface('Flank'+side, p-n*(.027*depth[:, None]), n, color, triangles,
-                rig.pack({'Trunk': np.ones(len(p))}))
+                rig.mantle(p)[0])
+        doc['meshes'][-1]['extras'] = dict(source=idx.tolist())
         surface('Lining'+side, p-n*(.021*depth[:, None]), -n, [.365, .35, .336]+pale*.27,
                 triangles[:, ::-1], skin[idx])
 

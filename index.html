@@ -237,7 +237,18 @@ for(const k of ['eyeL','eyeR']) META[k]=inflate.fwd(new V3(...META[k])).toArray(
 for(const k of ['base','tip']){ const q=inflate.fwd(new V3(0,...META.beak[k])); META.beak[k]=[q.y,q.z]; }
 META.beak.height*=1+HEAD_GROW;
 const BILL_ROOT=new V3(0,META.beak.base[0]-.002,META.beak.base[1]-.0025);
-const skinSrc=gltf.scene.getObjectByProperty('isMesh',true);
+const asset=name=>gltf.scene.getObjectByName(name);
+const skinSrc=asset('Plumage'), skeleton=skinSrc.skeleton;
+const bones=Object.fromEntries(skeleton.bones.map(b=>[b.name,b]));
+const bindPoint=b=>new V3().setFromMatrixPosition(skeleton.boneInverses[skeleton.bones.indexOf(b)]).negate();
+const identity=new THREE.Matrix4();
+function skinned(geometry,material){
+  const mesh=new THREE.SkinnedMesh(geometry,material);
+  mesh.bind(skeleton,identity);
+  mesh.frustumCulled=false;
+  return mesh;
+}
+skinSrc.removeFromParent();
 {
   const {position,normal}=skinSrc.geometry.attributes, p=new V3(), n=new V3();
   for(let i=0;i<position.count;i++){
@@ -273,25 +284,16 @@ const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+MET
 // feather line, leaving the lateral gaze independent of the eyelid angle.
 const eyesB=[-1,1].map(side=>new V3(side*(EX-.029),EY-.012,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
-const NP=CH.clone().add(new V3(0,-0.142,-0.130));  // neck pivot
+const NP=bindPoint(bones.Skull);
 const ND=CH.clone().sub(NP).normalize();
-// Blend by angle around the pivot. A thin planar band folds over on
-// the outside of the cheeks when the head turns during a shake.
-function headW(p){
+// This angle selects short head down vs. long contours when planting.
+// Pose weights come from the armature, including at the cheek boundary.
+function downTract(p){
   const angle=Math.asin(THREE.MathUtils.clamp(p.clone().sub(NP).normalize().dot(ND),-1,1));
-  // Ease the ends of a linear ramp, keeping the middle slope shallow.
-  const t=THREE.MathUtils.clamp((angle+1.015)/1.66,0,1), k=0.125;
+  const t=THREE.MathUtils.clamp((angle+1.015)/1.66,0,1), k=.125;
   if(t<k) return t*t/(2*k*(1-k));
   if(t>1-k) return 1-(1-t)**2/(2*k*(1-k));
   return (t-k/2)/(1-k);
-}
-// Let the cheek turn as a unit, easing back into the angular neck
-// weights across the shoulder. Keep the original ramp for puffing and
-// feather placement so the chest still fills out independently.
-function turnWeight(p,w){
-  const side=ss(.032,.148,Math.abs(p.x))*ss(.998,.89,p.z);
-  const radius=Math.hypot((p.z-.751)*.847,p.y-.406)+.038*ss(.374,.483,p.y);
-  return w+(1-w)*side*ss(.466,.015,radius);
 }
 const CHEEK_EDGE=.95;
 const AX=new V3(0,0.45,0.89).normalize(), XX=new V3(1,0,0);   // body axis (tail to neck), pitch axis
@@ -324,15 +326,81 @@ const sockets=eyesB.map((origin,k)=>{
   };
 });
 /* ---------- scene graph ---------- */
-const bird=new THREE.Group(), pose=new THREE.Group(), body=new THREE.Group(), headG=new THREE.Group();
-scene.add(bird); bird.add(pose); pose.add(body); body.add(headG);
-const PITCH=-1.65*Math.PI/180, HIP=new V3(...META.legRoots[0]).add(new V3(...META.legRoots[1])).multiplyScalar(0.5);   // the whole body leans forward by PITCH about the hips; the legs stay upright
-pose.position.copy(HIP); pose.rotation.x=PITCH; body.position.copy(HIP).negate();
-// Narrow the plumage through the shoulders, keeping the foot stance
-// and the head-to-body width ratio fixed.
+const bird=new THREE.Group(), pose=bones.Trunk, body=new THREE.Group(), headG=bones.Skull;
+scene.add(bird); bird.add(gltf.scene); pose.add(body);
+const PITCH=-1.65*Math.PI/180, HIP=bindPoint(pose);
+body.position.copy(HIP).negate();
+pose.rotation.x=PITCH;
 pose.scale.set(.963,1.018,1);
-const toBird=v=>v.clone().sub(HIP).applyAxisAngle(XX,PITCH).add(HIP);
-headG.position.copy(NP); headG.rotation.order='YXZ';
+const shakeRotation=new THREE.Quaternion(), restRotation=new THREE.Quaternion();
+
+// FABRIK on the internal cervical chain. The head is an orientation
+// target at its tip. No link, including the last, changes length.
+const neck=Array.from({length:6},(_,i)=>bones['Neck'+(i+1)]);
+const spine=[...neck,headG].map(bindPoint);
+const links=neck.map((_,i)=>spine[i+1].clone().sub(spine[i]));
+const joints=spine.map(p=>p.clone());
+const ruff=neck.map((_,i)=>bones['Ruff'+(i+1)]);
+for(const b of ruff) b.matrixAutoUpdate=false;
+const skullPoint=new V3(), skullRotation=new THREE.Quaternion(), gaze=new THREE.Euler(0,0,0,'YXZ');
+const turnMatrix=new THREE.Matrix4();
+const q0=new THREE.Quaternion(), q1=new THREE.Quaternion(), q2=new THREE.Quaternion();
+const dir=new V3(), delta=new V3(), mat=new THREE.Matrix4(), local=new THREE.Matrix4();
+function bendNeck(target,rotation){
+  const end=neck.length;
+  for(let i=0;i<=end;i++) joints[i].copy(spine[i]);
+  for(let pass=0;pass<18;pass++){
+    joints[end].copy(target);
+    for(let i=end-1;i>=0;i--)
+      joints[i].sub(joints[i+1]).setLength(links[i].length()).add(joints[i+1]);
+    joints[0].copy(spine[0]);
+    for(let i=0;i<end;i++)
+      joints[i+1].sub(joints[i]).setLength(links[i].length()).add(joints[i]);
+    if(joints[end].distanceToSquared(target)<1e-16) break;
+  }
+  const angle=2*Math.acos(Math.min(1,Math.abs(rotation.w)));
+  const wrap=ss(.67,1.56,angle);
+  q0.identity();
+  for(let i=0;i<end;i++){
+    const t=(i+1)/(end+1);
+    dir.subVectors(joints[i+1],joints[i]).normalize();
+    q1.setFromUnitVectors(delta.copy(links[i]).normalize(),dir);
+    // Spread axial twist along the chain while keeping the end of
+    // each link on its solved position.
+    q2.setFromAxisAngle(dir,rotation.y*t*angle);
+    q1.premultiply(q2);
+    neck[i].quaternion.copy(q0).invert().multiply(q1);
+    q0.copy(q1);
+
+    // Broad down slides over the narrow S. At large turns interpolate
+    // rotations around the collar instead of blending opposite matrices.
+    // Express each surface joint in its own vertebra's local frame.
+    local.makeRotationFromQuaternion(q1).setPosition(joints[i]).invert();
+    q2.identity().slerp(rotation,t);
+    mat.makeRotationFromQuaternion(rotation);
+    const e=mat.elements;
+    for(let k=0;k<12;k++) e[k]=identity.elements[k]+t*(e[k]-identity.elements[k]);
+    if(wrap){
+      const full=turnMatrix.makeRotationFromQuaternion(q2).elements;
+      for(let k=0;k<12;k++) e[k]+=(full[k]-e[k])*wrap;
+    }
+    delta.subVectors(spine[i],NP).applyMatrix4(mat).add(NP);
+    delta.addScaledVector(dir.subVectors(joints[end],NP),t);
+    mat.setPosition(delta);
+    ruff[i].matrix.multiplyMatrices(local,mat);
+    ruff[i].matrixWorldNeedsUpdate=true;
+  }
+  headG.quaternion.copy(q0).invert().multiply(rotation);
+  // The scapulars overlap the sliding ruff while folded. Release
+  // them onto the humerus when the shoulder opens.
+  for(const side of ['R','L']){
+    const cap=bones['Scapular'+side], arm=bones['Humerus'+side];
+    const slide=ss(.73,.03,arm.quaternion.angleTo(restRotation))*(1-wrap);
+    cap.position.subVectors(arm.position,dir.subVectors(NP,HIP)).applyQuaternion(rotation)
+      .add(joints[end]).sub(HIP).sub(arm.position).multiplyScalar(slide);
+    cap.quaternion.identity().slerp(rotation,slide);
+  }
+}
 
 /* The lower breast blends into the softly shaded flanks of the baked wings. */
 const BELLY=col('#eee6dc');
@@ -472,14 +540,6 @@ const skin={};
 const upperJaw=new THREE.Group(), lowerJaw=new THREE.Group();
 const upperLift=THREE.MathUtils.degToRad(14), lowerDrop=THREE.MathUtils.degToRad(25);
 const fullGape=upperLift+lowerDrop;
-function browWeight(x,y,z){
-  return ss(.826,.933,z)*ss(.169,.072,Math.abs(x))
-    *ss(.384,.493,y)*ss(.658,.582,y);
-}
-function chinWeight(x,y,z){
-  return ss(.809,.946,z)*ss(.177,.048,Math.abs(x))
-    *ss(.147,.294,y)*ss(.426,.318,y);
-}
 {
   // Read the atlas once for vertex colours. Only the GPU needs it after setup.
   const im=skinSrc.material.map.image, canvas=document.createElement('canvas');
@@ -493,13 +553,12 @@ function chinWeight(x,y,z){
     return new THREE.Color().setRGB(pixels[i]/255,pixels[i+1]/255,pixels[i+2]/255,THREE.SRGBColorSpace);
   };
 
-  const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=new Float32Array(P.count), sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3();
+  const P=skinGeo.attributes.position, U=skinGeo.attributes.uv, cols=new Float32Array(P.count*3), W=skinGeo.attributes._mantle.array, sm=new Float32Array(P.count), bk=new Float32Array(P.count), p=new V3();
   const nn=new V3(), neckGrey=new THREE.Color(.162,.16,.17);
   const loft=new Float32Array(P.count*3), idx=[], cheekMask=new Float32Array(P.count);
   for(let i=0;i<P.count;i++){
     p.fromBufferAttribute(P,i);
-    const w=headW(p);
-    W[i]=turnWeight(p,w);
+    const w=skinGeo.attributes._down.getX(i);
     cheekMask[i]=ss(.38,.477,p.z)*ss(.091,.171,Math.abs(p.x))*ss(.161,.212,p.y)*ss(.543,.476,p.y);
     // Ease the forehead into the upper bill and round the back of the crown.
     p.z+=.01*ss(.822,.96,p.z)*ss(.48,.562,p.y)*ss(.639,.585,p.y);
@@ -508,7 +567,6 @@ function chinWeight(x,y,z){
     const radii=sockets.map(s=>s.radius(p)), r=Math.min(...radii);
     if(r<2.16){
       const socket=sockets[radii.indexOf(r)];
-      W[i]=THREE.MathUtils.lerp(W[i],1,ss(2.16,1.49,r));
       socket.recess(p,r);
     }
     // Let the jaw enter the cheek below the eye.
@@ -560,65 +618,38 @@ function chinWeight(x,y,z){
   }
   // Store the coordinates before neck skinning so the fine grain turns
   // with the bird and stays attached when the shells inflate.
-  skinGeo.setAttribute('headWeight',new THREE.BufferAttribute(W,1));
+  skinGeo.setAttribute('mantleShade',new THREE.BufferAttribute(W,1));
   skinGeo.setAttribute('cheekMask',new THREE.BufferAttribute(cheekMask,1));
   skinGeo.setAttribute('rest',skinSrc.geometry.attributes.position);
   skinGeo.computeBoundingSphere(); skinGeo.boundingSphere.radius+=0.4;
   skinGeo.setAttribute('dcol',new THREE.BufferAttribute(cols,3)); skinGeo.setAttribute('sm',new THREE.BufferAttribute(sm,1)); skinGeo.setAttribute('bk',new THREE.BufferAttribute(bk,1));
-  P.setUsage(THREE.DynamicDrawUsage); skinGeo.attributes.normal.setUsage(THREE.DynamicDrawUsage);
-  const jaw=new Float32Array(P.count), brow=new Float32Array(P.count), hollow=new Float32Array(P.count);
+  P.setUsage(THREE.DynamicDrawUsage);
+  const hollow=new Float32Array(P.count);
   for(const i of idx){
     const x=Math.abs(P.getX(i)), y=P.getY(i), z=P.getZ(i);
-    jaw[i]=chinWeight(x,y,z);
-    brow[i]=browWeight(x,y,z);
-    // Recess the patch covered by the mouth so its down stays behind the lining.
     hollow[i]=ss(.806,.94,z)*ss(.129,.082,x)*ss(.283,.368,y)*ss(.485,.424,y);
   }
-  Object.assign(skin,{idx,W,loft,jaw,brow,hollow,P0:P.array.slice(),N0:skinGeo.attributes.normal.array.slice()});
+  Object.assign(skin,{idx,W,loft,hollow,P0:P.array.slice()});
 }
 function loftAt(p,weight){
   const k=ss(-.51,.07,p.z)*(1-ss(.32,.93,weight));
   return new V3(.164*p.x,.054*(p.y+.026),.074*(p.z-.19)).multiplyScalar(k);
 }
-/* the neck bends: vertices follow the head rotation by their head weight */
-const _q=new V3(), _r=new V3(), moved=new V3();
-function followHorn(p,n,joint,weight){
-  p.lerp(moved.copy(p).applyMatrix4(joint.matrix),weight);
-  n.lerp(moved.copy(n).applyQuaternion(joint.quaternion),weight);
-}
-function skinNeck(amount,tuck=0,angle=0,stretch=0){
-  const q=headG.quaternion, P=skinGeo.attributes.position.array, N=skinGeo.attributes.normal.array, {idx,W,P0,N0,loft}=skin;
-  // Settle the head between the shoulders as the breast fills out.
-  headG.position.set(NP.x,NP.y-.037-.054*amount-.032*tuck,NP.z-.012-.036*amount-.066*tuck);
-  headG.position.y+=.016*stretch;
-  headG.position.z+=.062*stretch;
+// The only shape changes before skeletal deformation are breathing
+// room for loft and the soft recess behind the mouth lining.
+function shapeCoat(amount,angle){
+  const P=skinGeo.attributes.position, {idx,P0,loft,hollow}=skin;
   for(const i of idx){
-    const i3=i*3, w=W[i];
-    P[i3]=P0[i3]+loft[i3]*amount;
-    P[i3+1]=P0[i3+1]+loft[i3+1]*amount;
-    P[i3+2]=P0[i3+2]+loft[i3+2]*amount;
-    if(w<=1e-3) continue;
-    _q.set(P0[i3]-NP.x,P0[i3+1]-NP.y,P0[i3+2]-NP.z);
-    _r.set(N0[i3],N0[i3+1],N0[i3+2]);
-    // Apply the bill motion before the head turns. The feathered
-    // forehead seam follows the upper horn right up to its apex.
-    if(angle){
-      if(skin.jaw[i]) followHorn(_q,_r,lowerJaw,skin.jaw[i]);
-      if(skin.brow[i]) followHorn(_q,_r,upperJaw,skin.brow[i]);
-      _q.z-=.061*angle*skin.hollow[i];
-    }
-    _q.applyQuaternion(q).add(headG.position);
-    P[i3]+=(_q.x-P0[i3])*w; P[i3+1]+=(_q.y-P0[i3+1])*w; P[i3+2]+=(_q.z-P0[i3+2])*w;
-    _r.applyQuaternion(q);
-    _q.set(N0[i3]+(_r.x-N0[i3])*w,N0[i3+1]+(_r.y-N0[i3+1])*w,N0[i3+2]+(_r.z-N0[i3+2])*w).normalize();
-    N[i3]=_q.x; N[i3+1]=_q.y; N[i3+2]=_q.z;
+    const j=i*3;
+    P.setXYZ(i,P0[j]+loft[j]*amount,P0[j+1]+loft[j+1]*amount,
+      P0[j+2]+loft[j+2]*amount-.061*angle*hollow[i]);
   }
-  skinGeo.attributes.position.needsUpdate=true; skinGeo.attributes.normal.needsUpdate=true;
+  P.needsUpdate=true;
 }
 skinGeo.setAttribute('color',skinGeo.attributes.dcol);   // the skin under the down uses the painted vertex colours, so nothing of the raw texture shows through gaps as dark specks
 // Keep the opaque down layer in front where the shell offset tapers to zero.
 const skinMat=new THREE.MeshStandardMaterial({vertexColors:true,color:0xd9d9d9,roughness:1,polygonOffset:true,polygonOffsetUnits:2});
-const skinMesh=new THREE.Mesh(skinGeo,skinMat); skinMesh.frustumCulled=false;
+const skinMesh=skinned(skinGeo,skinMat);
 body.add(skinMesh);
 
 /* Fine, tapered strokes in the direction of feather growth. The tile
@@ -698,20 +729,27 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
   return vec3(1.,.99,.97)*.21*pale*through*smoothstep(.02,.61,-n.y);
 }
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
-const SVS=`attribute vec2 browCoord; varying vec2 vBrow;
-attribute float headWeight; attribute float cheekMask; attribute float billGap;
+const SVS=`
+#include <skinning_pars_vertex>
+attribute vec2 browCoord; varying vec2 vBrow;
+attribute float mantleShade; attribute float cheekMask; attribute float billGap;
 varying vec3 vCheek;
 attribute vec3 rest; varying vec3 vRest; uniform float uLayer;uniform float uOff;uniform float uFluff;attribute vec3 dcol;attribute float sm;attribute float bk;varying float vSm;varying vec3 vC;varying vec2 vUv;varying vec3 vN;varying vec3 vV;
 void main(){
-vCheek=vec3(headWeight,cheekMask,billGap);vRest=rest;vSm=sm;vBrow=browCoord;
+vCheek=vec3(mantleShade,cheekMask,billGap);vRest=rest;vSm=sm;vBrow=browCoord;
 // Raise the inner down to meet the longer contour feathers without
 // spreading the outer layers into separate bands.
 float coat=(1.-smoothstep(.06,.35,rest.y))*smoothstep(-.36,.23,rest.z);
 float off=uOff+(.017/uLayer-.018)*coat*uFluff;
-vec3 p=position+normal*off*uLayer*sm*bk;
+#include <skinbase_vertex>
+vec3 transformed=position,objectNormal=normal;
+#include <skinning_vertex>
+#include <skinnormal_vertex>
+vec3 downNormal=normalize(objectNormal);
+vec3 p=transformed+downNormal*off*uLayer*sm*bk;
 // Keep the tiny forehead tips close to the horn even at full puff.
-if(uLayer>.99 && vBrow.y>.85) p=position+normal*.0051;
-vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*normal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+if(uLayer>.99 && vBrow.y>.85) p=transformed+downNormal*.0051;
+vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*downNormal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const SFS=LIGHT_GLSL+`uniform float uFluff;
 varying vec2 vBrow;
 varying vec3 vCheek;
@@ -1009,7 +1047,7 @@ gl_FragColor=vec4(vC*t.rgb*light+rimGlow(n,normalize(vV))*smoothstep(.35,.6,fv),
 #include <colorspace_fragment>
 }`;
 function addShells(geo,parent,rep){
-  for(let i=1;i<=8;i++){ const m=new THREE.Mesh(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader:SFS,transparent:i>1,depthWrite:i===1})); m.renderOrder=i; m.frustumCulled=false; parent.add(m); }
+  for(let i=1;i<=8;i++){ const m=skinned(geo,new THREE.ShaderMaterial({uniforms:{...shellU,uLayer:{value:i/8},uRep:{value:new THREE.Vector2(...rep)}},vertexShader:SVS,fragmentShader:SFS,transparent:i>1,depthWrite:i===1})); m.renderOrder=i; m.frustumCulled=false; parent.add(m); }
 }
 addShells(skinGeo,body,[16,16]);
 
@@ -1049,7 +1087,11 @@ let poseBill;
 // normals and grain. Only the open pose needs the extra surfaces.
 function makeMouth(bill,material,closed){
   const open=new THREE.Group();
-  open.add(upperJaw,lowerJaw);
+  // The horn meshes are authored in skull space. Offset them once
+  // into the imported bone frames and keep the lining flexible.
+  upperJaw.position.copy(bones.UpperBill.position).negate();
+  lowerJaw.position.copy(bones.Mandible.position).negate();
+  const upperPose=new THREE.Matrix4(), lowerPose=new THREE.Matrix4();
   const {position:P,billSurface}=bill.attributes;
   // Find the last lower-jaw column before the weight drops below half.
   let cut=0;
@@ -1117,12 +1159,6 @@ function makeMouth(bill,material,closed){
   // The first section sweeps back at the corners to meet the hinge.
   const first=27, across=64;
   const edge=i=>new V3().fromBufferAttribute(P,i*billSides+cut);
-  const hinge=edge(first);
-  hinge.x=0;
-  // Set the flexion axis just under the feathered point, at the base
-  // of the culmen. Each half of the horn rotates as a rigid shell.
-  const forehead=billPeak.clone().sub(NP);
-  forehead.y-=.039;
   const origin=BILL_ROOT.clone().sub(NP);
   const pearl=col('#ffdbc7'), pink=col('#ee9590'), rose=col('#c5746e'), shade=col('#774143');
   function inner(i,u,roof){
@@ -1194,35 +1230,35 @@ function makeMouth(bill,material,closed){
 
   let lastLight=0;
   const v=new V3(), other=new V3();
-  function swing(joint,pivot,angle){
-    joint.rotation.x=angle;
-    joint.position.copy(pivot).sub(v.copy(pivot).applyQuaternion(joint.quaternion));
-    joint.updateMatrix();
-  }
   return angle=>{
     if(!angle && closed.visible) return;
     closed.visible=!angle;
+    bones.UpperBill.rotation.x=-upperLift*angle/fullGape;
+    bones.Mandible.rotation.x=lowerDrop*angle/fullGape;
     if(!angle){
-      // Detached geometry must not change the resting camera bounds.
       open.removeFromParent();
+      upperJaw.removeFromParent(); lowerJaw.removeFromParent();
       return;
     }
-    if(!open.parent) headG.add(open);
+    if(!open.parent){
+      headG.add(open);
+      bones.UpperBill.add(upperJaw); bones.Mandible.add(lowerJaw);
+    }
     const exposure=ss(0,.5,angle);
     if(exposure!==lastLight){
       for(let i=0;i<delta.length;i++) horn.array[i]=source[i]+exposure*delta[i];
       horn.needsUpdate=true;
       lastLight=exposure;
     }
-    // Prokinesis lifts the upper mandible at the forehead. The lower
-    // jaw drops at the gape. Interpolate only the flexible lining.
-    swing(upperJaw,forehead,-upperLift*angle/fullGape);
-    swing(lowerJaw,hinge,lowerDrop*angle/fullGape);
+    bones.UpperBill.updateMatrix(); bones.Mandible.updateMatrix();
+    upperJaw.updateMatrix(); lowerJaw.updateMatrix();
+    upperPose.multiplyMatrices(bones.UpperBill.matrix,upperJaw.matrix);
+    lowerPose.multiplyMatrices(bones.Mandible.matrix,lowerJaw.matrix);
     tongue.position.y=-.012*ss(.47,0,angle);
     for(let i=0;i<wall.count;i++){
       const k=i*3, t=Math.floor(i/(across+1))/folds;
-      v.fromArray(rest,k).applyMatrix4(upperJaw.matrix);
-      other.fromArray(rest,k).applyMatrix4(lowerJaw.matrix);
+      v.fromArray(rest,k).applyMatrix4(upperPose);
+      other.fromArray(rest,k).applyMatrix4(lowerPose);
       v.lerp(other,t);
       // Recess the throat without separating either end from the rim.
       v.z-=.070*angle*t*(1-t);
@@ -1421,143 +1457,14 @@ uniform sampler2D hornGrain;
   skinGeo.setAttribute('billGap',new THREE.BufferAttribute(gap,1));
 }
 
-/* Scaled tarsi and anisodactyl feet. The cut across the top of the wood
-   is an ellipse. Sample that same surface under the pads and claw tips. */
-const LEG=[-1,1].map((sg,i)=>{
-  const E=toBird(new V3(...META.legRoots[i]));
-  const [dx,dy,dz]=META.ankleOffset;
-  const F=E.clone().add(new V3(sg*(dx+.011),dy-.014,dz-.003+.032*sg));
-  return {sg,E,F};
-});
-const PR=.144, PD=.346;
-// Set the staggered pads astride the crest so the leading claw
-// can hook over the steeper part of the rail.
-const PC=new V3(0,LEG[0].F.y-PR-.031,(LEG[0].F.z+LEG[1].F.z)/2-.008);
-const woodY=z=>PC.y+PR*Math.sqrt(Math.max(0,1-((z-PC.z)/PD)**2));
-const contacts=[], toeHinges=[];
-{
-  const footMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.59});
-  const coral=col('#d8776e'), light=col('#ffb6a6'), nail=col('#f0cbad'), sole=col('#a7514e');
-  // Sweep rounded sections along a centre line. The top follows the
-  // curve so the transverse scales stay on the front of each leg.
-  function sweep(path,steps,paint,grounded=false){
-    const sides=18, pos=[], colors=[], idx=[];
-    for(let i=0;i<=steps;i++){
-      const t=i/steps, p=path(t);
-      const T=path(Math.min(1,t+.001)).sub(path(Math.max(0,t-.001))).normalize();
-      // A nearly vertical shank has no reliable horizontal tangent.
-      // Face its scutes forward through the bend at the hock.
-      const up=grounded ? new V3(0,1,0) : new V3(0,.68,1);
-      const S=T.clone().cross(up).normalize(), N=new V3().crossVectors(S,T);
-      for(let j=0;j<sides;j++){
-        const a=j*Math.PI*2/sides, top=Math.cos(a);
-        const [w,h,c,offset=0]=paint(t,top);
-        const q=p.clone().addScaledVector(S,Math.sin(a)*w).addScaledVector(N,top*h+offset);
-        if(grounded) q.y=Math.max(q.y,woodY(q.z)+.0003);
-        pos.push(q.x,q.y,q.z);
-        colors.push(c.r,c.g,c.b);
-        if(i<steps){
-          const k=i*sides+j,l=i*sides+(j+1)%sides;
-          idx.push(k,l,k+sides,l,l+sides,k+sides);
-        }
-      }
-    }
-    const g=new THREE.BufferGeometry();
-    g.setIndex(idx); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-    g.computeVertexNormals();
-    return new THREE.Mesh(g,footMat);
-  }
-  // Shallow curved scutes, pale across the centre and warm in the folds.
-  const scale=(u,n)=>{
-    const phase=u+.083*Math.sin(u*1.74)-.29*n*n;
-    return ss(-.42,.52,n)*(.5+.5*Math.cos(2*Math.PI*phase))**3;
-  };
-  const bump=(x,w)=>Math.exp(-((x/w)**2));
-  for(const {sg,E,F} of LEG){
-    F.y=woodY(F.z)+.031;
-    const J=E.clone().lerp(F,-.42);
-    // Keep the hip and the pad fixed. Tuck the hock back and let
-    // the shank curve out to meet the weight-bearing pad.
-    const hock=E.clone().lerp(F,.17).add(new V3(sg*.005,0,-.018));
-    const shin=E.clone().lerp(F,.66).add(new V3(-sg*.007,.008,-.015));
-    const leg=new THREE.CatmullRomCurve3([J,E,hock,shin,
-      F,F.clone().add(new V3(sg*.009,-.009,.041))]);
-    const tarsus=sweep(t=>leg.getPointAt(t),160,(t,n)=>{
-      const u=t*17.5+.13*sg+.36*Math.sin(t*10);
-      const fold=scale(u,n), lip=scale(u+.24,n);
-      // Widen the slim shank only at the hock and the foot pad.
-      const r=.017+.002*ss(.73,.88,t)+.005*bump(t-.343,.101)+.012*bump(t-.931,.081);
-      const c=coral.clone().lerp(light,.32+.20*n+.10*lip).lerp(sole,.25*fold);
-      c.multiplyScalar(.48+.46*ss(.26,.66,t));
-      const w=(r-.00060*fold+.00032*lip)*ss(1,.945,t);
-      return [w,w*1.10,c];
-    });
-    bird.add(tarsus);
-    const padMat=new THREE.MeshStandardMaterial({color:coral.clone().lerp(light,.2),roughness:.81});
-    const pad=new THREE.Mesh(new THREE.SphereGeometry(1,28,18),padMat);
-    pad.scale.set(.034,.030,.043);
-    pad.position.copy(F);
-    pad.position.z+=.007;
-    bird.add(pad);
-    // The feet land a little fore and aft on the rail. Spread the
-    // leading foot farther and oppose the middle toe with the hallux.
-    // Offsets and joint positions leave about .28 of the crown-to-belly
-    // height visible from the front of the pad to the middle claw tip.
-    const lead=sg>0;
-    for(const [dx,dz,r,joints,claw,bow] of [
-      [-.065,lead ? .212 : .208,.021,[.49,.84],.041,-.022],
-      [lead ? .069 : .046, lead ? .2624 : .2887,.023,[.31,.59,.83],.044,.004],
-      [lead ? .156 : .144,lead ? .217 : .209,.021,[.29,.54,.82],.037,.028],
-      [-.058,lead ? -.265 : -.247,.023,[.43,.82],.049,-.028]
-    ]){
-      const len=Math.hypot(dx,dz), end=1+claw/len;
-      const knuckles=u=>joints.reduce((s,x)=>s+bump(u-x,.082),0);
-      // Use the original pad depth for the path over the rail. Scale
-      // the toe section separately so the grip stays fixed.
-      const radius=u=>r*(1.09-.35*u+.15*knuckles(u));
-      // The pads rest on the rail between flexed joints. Beyond the
-      // last pad the claw turns steeply back into contact with the wood.
-      function point(t){
-        const u=t*end, v=Math.max(0,(u-1)/(end-1));
-        const reach=u+(end-1)*.82*v*(1-v);
-        const z=F.z+reach*dz, x=F.x+sg*(dx*reach+bow*Math.sin(Math.PI*ss(0,1,u)));
-        const base=.78*radius(Math.min(u,1));
-        const y=u<1
-          ? base+.010*(1-ss(.04,.37,u))+.012*ss(.67,1,u)+.004*knuckles(u)+.009*bump(u-.23,.18)
-          : (base+.012)*(1-v*v)+.003*Math.sin(v*Math.PI);
-        return new V3(x,woodY(z)+y,z);
-      }
-      // Pads cast a soft shadow over most of their width. Near the
-      // point of the claw it fades to a much tighter contact.
-      for(let i=0;i<=24;i++){
-        const u=i/24*end, root=point(i/24);
-        const nailEnd=ss(1,end,u);
-        const blur=THREE.MathUtils.lerp(.027,.014,nailEnd);
-        const weight=THREE.MathUtils.lerp(.74,.72,nailEnd);
-        contacts.push({x:root.x,z:root.z-PC.z,spread:blur*blur,weight});
-      }
-      const toe=sweep(point,144,(t,n)=>{
-        const u=t*end, v=ss(.966,1.013,u);
-        const fold=scale(u*len/.021,n)*(1-v);
-        const taper=Math.max(0,(end-u)/(end-1));
-        const w=(1-v)*radius(u)*(1-.068*fold)+v*r*.55*taper**.72;
-        const c=coral.clone().lerp(light,.355+.22*n).lerp(sole,.34*fold+.36*ss(0,-.76,n));
-        c.lerp(nail,v*(.51+.49*ss(1,end,u))).multiplyScalar(.63+.31*ss(0,.74,u)-.35*ss(1,end,u));
-        // Reduce each section about its sole so the pads and claws
-        // meet the same points on the curved rail.
-        const width=w*THREE.MathUtils.lerp(.69,.88,v);
-        const height=w*.98*THREE.MathUtils.lerp(.80,.88,v);
-        return [width,height,c,height-w*.98];
-      },true);
-      const hinge=new THREE.Group();
-      hinge.position.copy(F);
-      toe.position.copy(F).negate();
-      hinge.add(toe);
-      bird.add(hinge);
-      toeHinges.push({hinge,side:Math.sign(dz)});
-    }
-  }
+// The perch and fitted contact shadow samples come from the same
+// build as the articulated pads and claws.
+const {center,radius:PR,depth:PD,contacts}=gltf.scene.userData.rail;
+const PC=new V3(...center);
+const toeHinges=[];
+for(const side of ['R','L']){
+  for(let i=1;i<=4;i++) toeHinges.push({hinge:bones['Toe'+i+'_1'+side],side:i===1?-1:1});
+  asset('Flank'+side).visible=asset('Lining'+side).visible=false;
 }
 
 /* A broad, gently rounded wooden rail. Bake the soft contact shadows in
@@ -1605,9 +1512,35 @@ const shadePerch=(()=>{
 shadePerch();
 
 /* ---------- feather layer: every feather is a card on a hinge with a spring ---------- */
+// Barycentric attachments on the split mesh. Never interpolate across
+// the wing cut, even when a resting root sits directly on the flank.
+const palette=skeleton.bones.map(()=>new THREE.Matrix4());
+const facePalette=skeleton.bones.map(()=>new THREE.Matrix4());
+const faceInv=new THREE.Matrix4();
+const bodyInv=new THREE.Matrix4();
+function updatePalette(){
+  bodyInv.copy(body.matrixWorld).invert();
+  faceInv.copy(headG.matrixWorld).invert();
+  skeleton.bones.forEach((b,i)=>{
+    palette[i].multiplyMatrices(bodyInv,b.matrixWorld).multiply(skeleton.boneInverses[i]);
+    facePalette[i].multiplyMatrices(faceInv,b.matrixWorld).multiply(skeleton.boneInverses[i]);
+  });
+}
+function attachment(t,u,v,w){
+  const {skinIndex,skinWeight}=skinGeo.attributes, faces=skinGeo.index.array;
+  const influences=new Map();
+  for(const [j,k] of [[0,w],[1,u],[2,v]]){
+    const p=faces[t*3+j]*4;
+    for(let i=p;i<p+4;i++){
+      const b=skinIndex.array[i], f=skinWeight.array[i]*k;
+      if(f>0) influences.set(b,(influences.get(b)||0)+f);
+    }
+  }
+  return Array.from(influences);
+}
 class FeatherLayer{
   constructor(parent,defs,tex,o){
-    const n=this.n=defs.length; this.parent=parent; this.wg=o.wind; this.neck=o.neck; this.pettable=o.pet!==false;
+    const n=this.n=defs.length; this.parent=parent; this.wg=o.wind; this.contour=o.contour; this.pettable=o.pet!==false;
     const geo=new THREE.PlaneGeometry(1,1,2,6); geo.translate(0,0.5,0);
     const P=geo.attributes.position;
     for(let i=0;i<P.count;i++){ const x=P.getX(i), y=P.getY(i); P.setZ(i,-o.bend*y*y-o.cup*x*x); }
@@ -1623,19 +1556,17 @@ class FeatherLayer{
     }
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled=false; parent.add(m);
     const F=k=>new Float32Array(n*k);
-    Object.assign(this,{loft:F(3),R:F(3),T:F(3),N:F(3),S:F(3),SW:F(1),jaw:F(1),brow:F(1),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
+    Object.assign(this,{loft:F(3),R:F(3),T:F(3),N:F(3),S:F(3),W:F(1),L:F(1),rest:F(1),pg:F(1),K:F(1),Cd:F(1),ig:F(1),
       th:F(1),om:F(1),ph:F(1),op:F(1),ruf:F(1),rufY:F(1),rv:F(1),pw:F(3),pv:F(3),tw:F(3),sw:F(3)});
+    this.bindings=[];
+    this.transforms=parent===headG?facePalette:palette;
+    this.blend=new THREE.Matrix4();
     this.started=false; const col2=new Float32Array(n*3);
     defs.forEach((d,i)=>{
       const s=new V3().crossVectors(d.t,d.n).normalize(), i3=i*3;
-      const p=parent===headG?d.root.clone().add(NP):d.root;
-      this.jaw[i]=chinWeight(p.x,p.y,p.z);
-      this.brow[i]=browWeight(p.x,p.y,p.z);
+      this.bindings.push(d.binding);
       this.R.set([d.root.x,d.root.y,d.root.z],i3); this.T.set([d.t.x,d.t.y,d.t.z],i3);
-      if(o.neck){
-        loftAt(d.root,d.sw).toArray(this.loft,i3);
-        this.SW[i]=turnWeight(d.root,d.sw);
-      }
+      if(o.contour) loftAt(d.root,d.sw).toArray(this.loft,i3);
       this.N.set([d.n.x,d.n.y,d.n.z],i3); this.S.set([s.x,s.y,s.z],i3);
       this.W[i]=d.w; this.L[i]=d.L; this.rest[i]=this.th[i]=d.rest; this.pg[i]=d.puff;
       this.K[i]=d.k; this.Cd[i]=2*Math.sqrt(d.k)*(d.zeta||0.3); this.ig[i]=d.inG; this.rv[i]=rnd();
@@ -1647,35 +1578,25 @@ class FeatherLayer{
   }
   update(dt,env){
     const e=this.parent.matrixWorld.elements, arr=this.mesh.instanceMatrix.array;
-    const {R,T,N,S,SW,pw,pv,tw,sw}=this, Wd=env.wind*this.wg, wv=env.windV, tt=env.time, sub=2, h=dt/sub, m=this.neck&&this.neck.matrix.elements;
+    const {R,T,N,S,pw,pv,tw,sw}=this, Wd=env.wind*this.wg, wv=env.windV, tt=env.time, sub=2, h=dt/sub, m=this.blend.elements;
     const decay=Math.exp(-dt/env.rufTau);
     for(let i=0;i<this.n;i++){
       const i3=i*3;
       let lx=R[i3], ly=R[i3+1], lz=R[i3+2], Tx=T[i3],Ty=T[i3+1],Tz=T[i3+2],Nx=N[i3],Ny=N[i3+1],Nz=N[i3+2],Sx=S[i3],Sy=S[i3+1],Sz=S[i3+2];
-      if(env.jaw && (this.jaw[i]||this.brow[i])){
-        _q.set(lx,ly,lz);
-        if(m) _q.sub(NP);
-        // Move the roots and rotate the vane axes in the same frame as
-        // the down. The bill hinges rotate only about the local X axis.
-        const joint=this.brow[i]?upperJaw:lowerJaw;
-        const weight=this.brow[i]||this.jaw[i];
-        _q.lerp(moved.copy(_q).applyMatrix4(joint.matrix),weight);
-        if(m) _q.add(NP);
-        ly=_q.y; lz=_q.z;
-        const angle=joint.rotation.x*weight, c=Math.cos(angle), s=Math.sin(angle);
-        let y=Ty; Ty=c*y-s*Tz; Tz=s*y+c*Tz;
-        y=Ny; Ny=c*y-s*Nz; Nz=s*y+c*Nz;
-        y=Sy; Sy=c*y-s*Sz; Sz=s*y+c*Sz;
+      const joints=this.bindings[i];
+      if(joints){
+        m.fill(0);
+        for(let j=0;j<joints.length;j++){
+          const pair=joints[j], b=this.transforms[pair[0]].elements, w=pair[1];
+          for(let k=0;k<15;k++) m[k]+=b[k]*w;
+        }
+        let a=lx,b=ly,c=lz;
+        lx=m[0]*a+m[4]*b+m[8]*c+m[12]; ly=m[1]*a+m[5]*b+m[9]*c+m[13]; lz=m[2]*a+m[6]*b+m[10]*c+m[14];
+        a=Tx;b=Ty;c=Tz; Tx=m[0]*a+m[4]*b+m[8]*c; Ty=m[1]*a+m[5]*b+m[9]*c; Tz=m[2]*a+m[6]*b+m[10]*c;
+        a=Nx;b=Ny;c=Nz; Nx=m[0]*a+m[4]*b+m[8]*c; Ny=m[1]*a+m[5]*b+m[9]*c; Nz=m[2]*a+m[6]*b+m[10]*c;
+        a=Sx;b=Sy;c=Sz; Sx=m[0]*a+m[4]*b+m[8]*c; Sy=m[1]*a+m[5]*b+m[9]*c; Sz=m[2]*a+m[6]*b+m[10]*c;
       }
-      const k=m?SW[i]:0;
-      if(k>0){                                   // neck feathers follow the head by the same weight as the skin under them
-        const rx=lx-NP.x, ry=ly-NP.y, rz=lz-NP.z;
-        lx+=(m[0]*rx+m[4]*ry+m[8]*rz+m[12]-lx)*k; ly+=(m[1]*rx+m[5]*ry+m[9]*rz+m[13]-ly)*k; lz+=(m[2]*rx+m[6]*ry+m[10]*rz+m[14]-lz)*k;
-        let a=Tx,b=Ty,c=Tz; Tx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Ty+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Tz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
-        a=Nx;b=Ny;c=Nz; Nx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Ny+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Nz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
-        a=Sx;b=Sy;c=Sz; Sx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Sy+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Sz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
-      }
-      if(m && env.loft>0){
+      if(this.contour && env.loft>0){
         lx+=env.loft*this.loft[i3];
         ly+=env.loft*this.loft[i3+1];
         lz+=env.loft*this.loft[i3+2];
@@ -2045,7 +1966,7 @@ const bodyDefs=[], headDefs=[];
     }
     const eyeDistance=Math.min(...sockets.map(s=>s.radius(p)));
     if(eyeDistance<1.73) continue;
-    const head=headW(p)>=CHEEK_EDGE;
+    const head=downTract(p)>=CHEEK_EDGE;
     // Reserve the last draws for the finer head down. The tail beyond
     // the folded primaries has its own layer of long moving feathers.
     if(!head&&(k>=6000||p.z<-0.51)) continue;
@@ -2067,7 +1988,13 @@ const bodyDefs=[], headDefs=[];
     const sh=0.95+0.1*rnd(), color=colNear(root.clone().lerp(p,0.7)).multiplyScalar(sh), color2=colNear(root.clone().addScaledVector(tt,L*0.95)).multiplyScalar(sh);   // the card shades from the colour under its root to the colour under its tip
     if(head){
       const eyeK=ss(0.86,0.72,Math.max(...eyeDirs.map(e=>p.clone().sub(CH).normalize().dot(e))));
-      headDefs.push({root:root.sub(NP).addScaledVector(n,-0.025),t:tt,n,L,w:L*0.62,color,color2,rest:0.05,puff:0.42*eyeK,k:280+rnd()*80,inG:0.2*L/0.3});
+      // The short crown feathers sit on the skull. Only the
+      // brow and chin cross a mobile bone within this tract.
+      const binding=attachment(t,u,v,w).map(([i,f])=>{
+        const joint=skeleton.bones[i];
+        return [joint===bones.UpperBill||joint===bones.Mandible?i:skeleton.bones.indexOf(headG),f];
+      });
+      headDefs.push({binding,root:root.addScaledVector(n,-0.025),t:tt,n,L,w:L*0.62,color,color2,rest:0.05,puff:0.42*eyeK,k:280+rnd()*80,inG:0.2*L/0.3});
     } else {
       // Stiffer vanes lie against the rump. Let the loose feathers
       // above the shoulders and along the flanks lift independently.
@@ -2076,7 +2003,7 @@ const bodyDefs=[], headDefs=[];
         *ss(-.04,.103,p.y+.177-.341*p.z-.104*p.z*p.z);
       const wm=Math.max(side,flights);
       root.addScaledVector(n,-0.025);
-      bodyDefs.push({root,sw:headW(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.82*wm),k:200+rnd()*90+212*flights,inG:0.1*L/0.3});
+      bodyDefs.push({binding:attachment(t,u,v,w),root,sw:downTract(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.82*wm),k:200+rnd()*90+212*flights,inG:0.1*L/0.3});
     }
   }
 }
@@ -2094,7 +2021,7 @@ const tailDefs=[];
     const root=new V3(g*.061,fanHeight(-.359,-.68)-.009-.007*g*g,-.68);
     const t=dir.clone().applyAxisAngle(up,-g*.078).normalize(), n=up.clone().addScaledVector(t,-up.dot(t)).normalize();
     const c=new THREE.Color('#302f33').multiplyScalar(.87+.26*rnd()), c2=new THREE.Color('#2b2a2d');
-    tailDefs.push({root,t,n,L:.475-.058*g*g-.038*Math.exp(-((g/.32)**2)),w:.072,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
+    tailDefs.push({binding:[[skeleton.bones.indexOf(bones['Tail'+o]),1]],root,t,n,L:.475-.058*g*g-.038*Math.exp(-((g/.32)**2)),w:.072,color:c,color2:c2,rest:0.02,puff:0.06,k:700+rnd()*100,zeta:0.35,inG:0.05});
   }
 }
 
@@ -2155,7 +2082,7 @@ const tailDefs=[];
     posePlumage(p.fromBufferAttribute(position,i),n.fromBufferAttribute(normal,i));
     position.setXYZ(i,p.x,p.y,p.z);
     normal.setXYZ(i,n.x,n.y,n.z);
-    p.toArray(skin.P0,i*3); n.toArray(skin.N0,i*3);
+    p.toArray(skin.P0,i*3);
   }
   for(const f of bodyDefs){
     posePlumage(f.root,f.n,f.t);
@@ -2170,7 +2097,7 @@ const tailDefs=[];
   }
 }
 const layers=[
-  new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,neck:headG}),
+  new FeatherLayer(body,bodyDefs,contourTex,{bend:0.15,cup:0.1,wind:85,contour:true}),
   new FeatherLayer(headG,headDefs,contourTex,{bend:0.15,cup:0.1,wind:85}),
   new FeatherLayer(body,tailDefs,featherTexture(true),{bend:.03,cup:.045,wind:30,edge:0}),
 ];
@@ -2394,15 +2321,15 @@ function frame(){
   const breath=Math.sin(t*2*Math.PI/1.8);
   env.puff=puffCur+THREE.MathUtils.lerp(.025*Math.sin(t*2*Math.PI*1.5),.05*breath,fluff);
   pose.scale.y=1.018+.011*tuck*breath;
-  pose.rotation.x=PITCH-.009*tuck*breath;
+  pose.rotation.set(PITCH-.009*tuck*breath,0,0);
   pose.rotation.z=.023*tuck*Math.sin(t*2.1)*ss(.15,.95,Math.sin(t*.78));
   let extraRoll=0;
   if(shake.t>=0){
     shake.t+=dt; const st=shake.t-0.28;
     const ang=(st>0&&st<0.6)?0.3*Math.sin(2*Math.PI*13*st)*Math.sin(Math.PI*st/0.6):0;
-    body.quaternion.setFromAxisAngle(AX,ang); extraRoll=ang*1.2;
+    shakeRotation.setFromAxisAngle(AX,ang); extraRoll=ang*1.2;
     if(st>0&&st<0.75) layers.forEach(l=>l.tidy(Math.exp(-dt/0.12)));
-    if(shake.t>1.05){ shake.t=-1; body.quaternion.identity(); }
+    if(shake.t>1.05){ shake.t=-1; shakeRotation.identity(); }
   }
   if(hop.t>=0){
     hop.t+=dt; const s=Math.min(1,hop.t/0.42);
@@ -2416,12 +2343,18 @@ function frame(){
     shadePerch();
     if(s>=1){ hop.t=-1; bird.position.y=0; }
   }
-  headG.rotation.set(head.p,head.y,head.r+extraRoll);
+  pose.quaternion.multiply(shakeRotation);
+  skullRotation.setFromEuler(gaze.set(head.p,head.y,head.r+extraRoll));
   env.loft=ss(.15,1,puffCur);
   env.jaw=yawn?.angle||0;
   poseBill(env.jaw);
-  skinNeck(env.loft,tuck,env.jaw,yawn?.stretch||0);
+  const stretch=yawn?.stretch||0;
+  skullPoint.set(0,NP.y-.037-.054*env.loft-.032*tuck+.016*stretch,
+    NP.z-.012-.036*env.loft-.066*tuck+.062*stretch);
+  bendNeck(skullPoint,skullRotation);
+  shapeCoat(env.loft,env.jaw);
   scene.updateMatrixWorld();
+  updatePalette();
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
