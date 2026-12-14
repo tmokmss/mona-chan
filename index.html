@@ -66,6 +66,7 @@ button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#f
       <button id="bFuku">ふくら雀</button>
       <button id="bShake">ぶるぶる</button>
       <button id="bHop">ぴょん (向き変え)</button>
+      <button id="bPreen">羽繕い</button>
       <button id="bYawn">あくび</button>
       <button id="bSleep" aria-pressed="false">寝る</button>
       <button id="bPet" aria-pressed="false">なでるモード</button>
@@ -1669,7 +1670,12 @@ class FeatherLayer{
         y=Ny; Ny=c*y-s*Nz; Nz=s*y+c*Nz;
         y=Sy; Sy=c*y-s*Sz; Sz=s*y+c*Sz;
       }
-      const k=m?SW[i]:0;
+      // On long reaches the rim feathers slip under the collar.
+      let k=m?SW[i]:0;
+      if(m && env.reaching){
+        const h=(ly-NP.y)*ND.y+(lz-NP.z)*ND.z-.016;
+        k=h>0?1:0;
+      }
       if(k>0){                                   // neck feathers follow the head by the same weight as the skin under them
         const rx=lx-NP.x, ry=ly-NP.y, rz=lz-NP.z;
         lx+=(m[0]*rx+m[4]*ry+m[8]*rz+m[12]-lx)*k; ly+=(m[1]*rx+m[5]*ry+m[9]*rz+m[13]-ly)*k; lz+=(m[2]*rx+m[6]*ry+m[10]*rz+m[14]-lz)*k;
@@ -1677,7 +1683,7 @@ class FeatherLayer{
         a=Nx;b=Ny;c=Nz; Nx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Ny+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Nz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
         a=Sx;b=Sy;c=Sz; Sx+=(m[0]*a+m[4]*b+m[8]*c-a)*k; Sy+=(m[1]*a+m[5]*b+m[9]*c-b)*k; Sz+=(m[2]*a+m[6]*b+m[10]*c-c)*k;
       }
-      if(m && env.loft>0){
+      if(m && env.loft>0 && !(env.reaching&&k)){
         lx+=env.loft*this.loft[i3];
         ly+=env.loft*this.loft[i3+1];
         lz+=env.loft*this.loft[i3+2];
@@ -1716,7 +1722,12 @@ class FeatherLayer{
       this.th[i]=th; this.om[i]=om; this.ph[i]=ph; this.op[i]=op;
       const c=Math.cos(ph), sn=Math.sin(ph), ct=Math.cos(th), st=Math.sin(th);
       const t1x=Tx*c+Sx*sn, t1y=Ty*c+Sy*sn, t1z=Tz*c+Sz*sn, s1x=Sx*c-Tx*sn, s1y=Sy*c-Ty*sn, s1z=Sz*c-Tz*sn;
-      const w=this.W[i], L=this.L[i], o=i*16;
+      let reach=1;
+      if(env.reaching && (m || this.parent===headG)){
+        const h=(R[i3+1]-(m?NP.y:0))*ND.y+(R[i3+2]-(m?NP.z:0))*ND.z-.016;
+        reach=h>=0 ? ss(.079,.144,h) : ss(-.085,-.209,h);
+      }
+      const w=this.W[i]*reach, L=this.L[i]*reach, o=i*16;
       arr[o]=s1x*w; arr[o+1]=s1y*w; arr[o+2]=s1z*w; arr[o+3]=0;
       arr[o+4]=(t1x*ct+Nx*st)*L; arr[o+5]=(t1y*ct+Ny*st)*L; arr[o+6]=(t1z*ct+Nz*st)*L; arr[o+7]=0;
       arr[o+8]=(Nx*ct-t1x*st)*L; arr[o+9]=(Ny*ct-t1y*st)*L; arr[o+10]=(Nz*ct-t1z*st)*L; arr[o+11]=0;
@@ -1725,7 +1736,7 @@ class FeatherLayer{
     this.started=true; this.mesh.instanceMatrix.needsUpdate=true;
     this.mesh.geometry.attributes.lift.needsUpdate=true;
   }
-  pet(hp,v,R){
+  pet(hp,v,R,comb=false){
     if(!this.pettable) return;
     const {pw,tw,sw}=this, R2=R*R;
     for(let i=0;i<this.n;i++){
@@ -1733,7 +1744,12 @@ class FeatherLayer{
       if(d2>R2) continue;
       const wgt=(1-Math.sqrt(d2)/R)**2;
       const along=v.x*tw[i3]+v.y*tw[i3+1]+v.z*tw[i3+2], side=v.x*sw[i3]+v.y*sw[i3+1]+v.z*sw[i3+2];
-      if(along<0){
+      if(comb){
+        const pull=Math.abs(along)*wgt;
+        this.ruf[i]=Math.min(.32,this.ruf[i]+pull*.022);
+        this.om[i]+=pull*.27;
+        this.rufY[i]=Math.min(.35,Math.max(-.35,this.rufY[i]+side*wgt*.058));
+      }else if(along<0){
         const a=-along*wgt*(0.6+0.8*this.rv[i]);
         this.ruf[i]=Math.min(1.1,this.ruf[i]+a*0.05); this.om[i]+=a*3;
         this.rufY[i]=Math.max(-0.5,Math.min(0.5,this.rufY[i]+(this.rv[i]-0.5)*a*0.08));
@@ -2227,7 +2243,7 @@ function makeNeck(){
   for(let i=0;i<P.count;i++){
     const x=uv.getX(i), v=uv.getY(i);
     rest.setXYZ(i,1.86*(x-.5)+.023*Math.sin(16*v+x*29),.46*v-.27+.037*Math.cos(29*x),.596);
-    const g=.151+.042*(vnoise(19*x,8*v)-.5);
+    const g=.148+.112*(vnoise(19*x,8*v)-.5)+.04*(vnoise(35*x,15*v)-.5);
     coat.setXYZ(i,g,g*.98,g*1.032);
   }
   addShells(geo,group,[8,6]);
@@ -2242,20 +2258,23 @@ function makeNeck(){
     axis.normalize();
     across.copy(XX).applyQuaternion(frame.setFromUnitVectors(ND,axis));
     side.crossVectors(across,axis);
-    bend.copy(Y).addScaledVector(axis,-axis.y);
-    chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,.081);
-    chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,.064);
+    // The flexible links arch away from the beak.
+    bend.copy(billTip).sub(skull).applyQuaternion(headG.quaternion).normalize().negate();
+    bend.addScaledVector(Y,.60);
+    bend.addScaledVector(axis,-axis.dot(bend));
+    chain.v1.copy(shoulder).lerp(end,1/3).addScaledVector(bend,.126);
+    chain.v2.copy(shoulder).lerp(end,2/3).addScaledVector(bend,.107);
     chain.v3.copy(end);
-    const r0=.296+.023*puff, r1=.171;
+    const r0=.278+.018*puff, r1=.164;
     for(let j=0;j<=rows;j++){
       const t=THREE.MathUtils.clamp((rows-cap-j)/(rows-2*cap),0,1);
       chain.getPoint(t,center);
-      const r=THREE.MathUtils.lerp(r0,r1,ss(.07,.93,t));
+      const r=THREE.MathUtils.lerp(r0,r1,ss(.04,.92,t));
       const polar=(j<cap ? cap-j : j>rows-cap ? rows-cap-j : 0)*Math.PI/(2*cap);
       center.addScaledVector(axis,r*Math.sin(polar));
       const radius=r*Math.cos(polar);
-      const f=THREE.MathUtils.clamp((t-.07)/.86,0,1), dr=(r1-r0)*6*f*(1-f)/.86;
-      const db=3*(.081*(1-t)*(1-3*t)+.064*t*(2-3*t));
+      const f=THREE.MathUtils.clamp((t-.04)/.88,0,1), dr=(r1-r0)*6*f*(1-f)/.88;
+      const db=3*(.126*(1-t)*(1-3*t)+.107*t*(2-3*t));
       for(let k=0;k<=sides;k++){
         const phi=k*2*Math.PI/sides, i=j*(sides+1)+k;
         dir.copy(across).multiplyScalar(-Math.cos(phi)).addScaledVector(side,Math.sin(phi));
@@ -2493,11 +2512,134 @@ function updateBlink(dt){
     globe.position.z=-.016*fold;
   }
 }
+/* Preening. Targets live on the perched bird, in body coordinates.
+   The distance grid precedes the perch bend and puff. Use the triangles
+   in each small neighbourhood to query the current signed distance. */
+function preenPatch(anchor){
+  const {cut:{array:I},pos:P0,skullSide}=neck.bind, {loft}=skin, faces=[];
+  const tri=new THREE.Triangle(), q=new V3(), closest=new V3(), normal=new V3();
+  for(let i=0;i<I.length;i+=3){
+    if(!skullSide[I[i]] && q.fromArray(P0,3*I[i]).distanceToSquared(anchor)<.21*.21) faces.push(I[i],I[i+1],I[i+2]);
+  }
+  function vertex(p,i){
+    p.set(P0[i]+env.loft*loft[i],P0[i+1]+env.loft*loft[i+1],P0[i+2]+env.loft*loft[i+2]);
+  }
+  return (point,hit,outward)=>{
+    let best=Infinity;
+    for(let i=0;i<faces.length;i+=3){
+      vertex(tri.a,faces[i]*3); vertex(tri.b,faces[i+1]*3); vertex(tri.c,faces[i+2]*3);
+      tri.closestPointToPoint(point,q);
+      const d=q.distanceToSquared(point);
+      if(d<best){ best=d; closest.copy(q); tri.getNormal(normal); }
+    }
+    if(hit) hit.copy(closest);
+    if(outward) outward.copy(normal);
+    return Math.sqrt(best)*(q.subVectors(point,closest).dot(normal)<0?-1:1);
+  };
+}
+const preenSites=[
+  {name:'breast',at:.87,anchor:new V3(.196,-.042,.794),flow:new V3(-.14,-1,-.41),angles:[30,122,-12]},
+  {name:'back',at:3.10,anchor:new V3(-.221,.29,.06),flow:new V3(.09,-.65,-1),angles:[-178,56,-51]},
+  {name:'flank',at:5.18,anchor:new V3(-.358,.104,.436),flow:new V3(.05,-.48,-1),angles:[-196,55,-72]}
+];
+const preenButton=$('bPreen');
+let preen=null;
+preenButton.addEventListener('click',()=>{
+  if(preen || sleep || yawn) return;
+  neck??=makeNeck();
+  for(const site of preenSites) site.sample??=preenPatch(site.anchor);
+  preen={t:0,center:new V3(),angle:0,contact:null};
+  preenButton.disabled=yawnButton.disabled=$('bSleep').disabled=true;
+  head.ty=head.tp=head.tr=0;
+});
+function preenPose(x,y,z,yaw,pitch,roll){
+  const d=Math.PI/180;
+  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch*d,yaw*d,roll*d,'YXZ'));
+  return {center:new V3(x,y,z),q};
+}
+function stroke(site,u,contact){
+  // Two short combs down the same tract. Lift between the two passes.
+  const beat=u*2, f=beat>=1?beat-1:beat;
+  const lift=ss(.68,.84,f)*(1-ss(.84,1,f));
+  const travel=ss(0,.73,f)-ss(.73,1,f);
+  const s=travel-.5, [yaw,pitch,roll]=site.angles;
+  const pose=preenPose(0,0,0,yaw+3*s,pitch+3*s,roll-5*s);
+  const hit=new V3(), n=new V3();
+  const target=site.anchor.clone().addScaledVector(site.flow,.075*s);
+  site.sample(target,hit,n);
+  const gape=(1-lift)*Math.sin(beat*4*Math.PI)**2*.084;
+  if(contact) preen.angle=gape;
+  poseBill(gape);
+  const tip=joint=>{
+    const v=billTip.clone();
+    if(gape) v.applyMatrix4(joint.matrix);
+    return v.sub(skull).applyQuaternion(pose.q);
+  };
+  const upper=tip(upperJaw), lower=tip(lowerJaw);
+  // End-effector constraint. Pin the nearer mandible and compensate
+  // for the small tip displacement from the two bill hinges.
+  const near=upper.dot(n)<lower.dot(n)?upper:lower;
+  pose.center.copy(hit).sub(near).addScaledVector(n,.0016+.046*lift);
+  if(contact && !lift) preen.contact={site,hit,n,gape};
+  return pose;
+}
+function updatePreen(){
+  const t=preen.t;
+  const home=preenPose(0,.405-.054*env.loft,.754-.036*env.loft,0,0,0);
+  const up=preenPose(.194,.503,.884,11,47,-8);
+  const over=preenPose(-.266,.708,.539,-99,6,-11);
+  const look=preenPose(-.346,.69,.337,-161,23,-19);
+  const reach=preenPose(-.52,.54,.693,-151,20,-39);
+  const keys=[[.20,home],[.54,up],[2.36,up],[2.56,preenPose(.015,.637,.784,-35,4,-9)],[2.78,over],[4.56,look],
+    [4.87,reach],[6.67,reach],[6.99,over],[7.46,home]];
+  let pose;
+  preen.angle=0; preen.contact=null;
+  for(const site of preenSites){
+    const u=(t-site.at)/1.15;
+    if(u>=0 && u<=1){ pose=stroke(site,u,true); break; }
+    keys.push([u<0?site.at:site.at+1.15,()=>stroke(site,u<0?0:1,false)]);
+  }
+  if(!pose){
+    keys.sort((a,b)=>a[0]-b[0]);
+    const i=keys.findIndex(k=>k[0]>=t);
+    const [a,l]=keys[i-1], [b,r]=keys[i];
+    const p=typeof l==='function'?l():l, end=typeof r==='function'?r():r;
+    const f=ss(a,b,t);
+    p.center.lerp(end.center,f); p.q.slerp(end.q,f);
+    // Lift clear of the surface on the approach as well as the return.
+    const arc=4*f*(1-f);
+    if(a===.54 || b===2.36) p.center.z+=.094*arc;
+    else if(b===3.10 || a===2.78 || b===4.56) p.center.y+=.057*arc;
+    pose=p;
+    poseBill(0);
+  }
+  // Transfer a little weight over the feet during each tuck.
+  const poseGroup=body.parent;
+  const crouch=ss(.38,.84,t)*ss(2.49,2.02,t);
+  const lean=ss(2.64,3.09,t)*ss(6.97,6.41,t);
+  poseGroup.rotation.x+=-.031*lean-.26*crouch;
+  poseGroup.rotation.z+=.106*crouch-.08*lean;
+  preen.center.copy(pose.center);
+  headG.quaternion.copy(pose.q);
+}
+
+
 function updateHead(dt){
   const t=env.time;
+  if(preen){
+    preen.t+=dt;
+    if(preen.t>=7.46){
+      skinGeo.setIndex(neck.bind.whole);
+      neck.group.removeFromParent();
+      preen=null;
+      yawnButton.disabled=$('bSleep').disabled=false;
+      shake.t=0;
+      head.next=t+1.22;
+    }
+  }
   if(yawn) updateYawn(dt);
   if(sleep) updateSleep(dt);
-  else if(!yawn && idleEl.checked){
+  else if(!preen && !yawn && idleEl.checked){
     if(t>head.next){
       head.ty=(rnd()*2-1)*.68;
       head.tr=(rnd()*2-1)*(rnd()<.45?.38:.12);
@@ -2515,6 +2657,7 @@ function frame(){
   // Leave the slider at the awake setting. The sleeping bird can
   // fluff up independently, even if the user adjusts it mid-nap.
   let pt=+puffEl.value;
+  if(preen) pt+=.31*(1-pt);
   if(yawn) pt+=.21*(1-pt)*yawn.stretch;
   if(fluff>0) pt=THREE.MathUtils.lerp(pt,Math.max(pt,.92),fluff);
   if(shake.t>=0&&shake.t<0.9) pt=1;
@@ -2548,14 +2691,28 @@ function frame(){
   }
   headG.rotation.set(head.p,head.y,head.r+extraRoll);
   env.loft=ss(.15,1,puffCur);
-  env.jaw=yawn?.angle||0;
-  poseBill(env.jaw);
-  skinNeck(env.loft,tuck,env.jaw,yawn?.stretch||0);
+  preenButton.disabled=!!(preen||sleep||yawn);
+  env.reaching=preen && preen.t>.20;
+  if(env.reaching){
+    updatePreen();
+    env.jaw=preen.angle;
+    reachNeck(env.loft,env.jaw,preen);
+  }else{
+    env.jaw=yawn?.angle||0;
+    poseBill(env.jaw);
+    skinNeck(env.loft,tuck,env.jaw,yawn?.stretch||0);
+  }
   scene.updateMatrixWorld();
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
   env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
+  if(preen?.contact){
+    const {hit,site,gape}=preen.contact;
+    const point=hit.clone().applyMatrix4(body.matrixWorld);
+    const velocity=site.flow.clone().transformDirection(body.matrixWorld).multiplyScalar(dt*(80+1100*gape));
+    layers[0].pet(point,velocity,.156,true);
+  }
   for(const l of layers) l.update(dt,env);
   shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
