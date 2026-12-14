@@ -368,15 +368,37 @@ const bowFit=[
   [-0.005221, 0.000169, -0.000127, 0.000111, 0.02363, 0.006821, -0.000228, 0.010723, 0.041739, -3e-05, -0.001081, -0.005709],
   [0.014002, -6e-06, -0.000138, -0.00014, -0.018931, 0.040986, -8.5e-05, -0.014806, -0.013258, 6e-06, 0.003247, 0.010026],
 ];
-function slideRuff(j,rotation,band){
-  const sign=Math.sign(rotation.y)||1;
+// Sliding neck skin for the rolled, chin-up reach. Four sine modes of
+// the collar weight vanish at each end. Their affine coefficients are
+// driven by the skull quaternion's vector part and lateral translation.
+const scratchFit=[
+  [[-0.024311, 0.029217, 0.037809, 0.012514, -0.005737, 0.012873, -0.003451, 0.035466, 0.023229, -0.012714, 0.002553, -0.002743],
+   [0.058474, 0.002618, -0.017739, -0.001773, 0.015134, 0.006252, -0.008181, 0.000209, 0.016269, 0.013366, -0.000166, -0.01847],
+   [-0.014994, -0.003535, 0.000467, -0.011632, 0.008811, -0.026414, -0.003183, -0.014167, -0.014436, -0.002198, -0.006268, 0.010457],
+   [0.008003, -0.008514, 0.034335, 0.008566, 0.000245, 0.019174, 0.018889, 0.019114, -0.012802, -0.008058, -0.00157, -0.003716]],
+  [[-0.068074, 0.112582, 0.300559, 0.142164, 0.119313, 0.118216, 0.009192, 0.067847, 0.084758, -0.075147, -0.008741, 0.013697],
+   [0.199135, 0.052357, 0.155931, -0.049247, 0.116753, 0.030586, -0.041042, 0.013245, 0.017947, 0.02362, 0.004187, -0.076329],
+   [-0.078367, -0.05283, -0.124283, -0.081683, -0.078999, -0.144642, -0.029101, -0.08821, -0.133669, 0.021926, 0.016902, 0.039235],
+   [0.019055, 0.024562, 0.055948, 0.070844, -0.007734, 0.046174, 0.103461, 0.063657, 0.004471, -0.026419, -0.01845, -0.023359]],
+  [[0.041362, -0.068695, -0.15304, -0.067973, -0.056865, -0.056571, -0.001305, -0.036966, -0.038794, 0.037491, 0.001721, -0.00856],
+   [-0.108597, 0.004817, -0.059469, 0.022617, -0.067936, -0.021724, 0.018076, -0.000121, -0.005566, -0.014994, 0.008435, 0.039641],
+   [0.044679, 0.002208, 0.042851, 0.04064, 0.039453, 0.073119, 0.011144, 0.037076, 0.061049, -0.007136, -0.012816, -0.020696],
+   [-0.014545, -0.017, -0.033298, -0.032958, -0.002844, -0.02715, -0.049801, -0.03188, -0.007779, 0.013308, 0.009289, 0.011324]],
+  [[0.025313, -0.004559, 0.053336, 0.020354, 0.040035, 0.00793, 0.01352, -0.043027, -0.003557, -0.004684, -0.003577, 0.009797],
+   [-0.054795, 0.006847, -0.004107, -0.018179, 0.008254, -0.004694, 0.01171, 0.020852, 0.014702, -0.018696, 0.006208, -0.012383],
+   [0.022674, -0.028992, -0.021302, 0.00359, -0.029217, 0.010409, -0.024256, -0.019268, -0.038077, 0.018385, -0.000253, -0.001213],
+   [-0.002533, 0.013071, -0.001475, 0.003498, 0.01, -0.023569, 0.007676, -0.010438, 0.01191, 0.004978, 0.006362, 0.013595]],
+];
+function slideRuff(j,angle,rotation,band){
+  const sign=scratch ? 1 : Math.sign(rotation.y)||1;
   const turning=Math.abs(rotation.y)>.5;
-  const modes=turning ? turnFit : bowFit;
-  const begin=16/25; // beyond the last shared scapular attachment
+  const modes=scratch ? scratch.modes : turning ? turnFit : bowFit;
+  const begin=scratch ? 11/25 : 16/25;
   const u=Math.max(0,(band-begin)/(1-begin));
-  const t=THREE.MathUtils.lerp(u,ss(0,1,u),.18);
+  const t=scratch ? u : THREE.MathUtils.lerp(u,ss(0,1,u),.18);
   q2.identity().slerp(swing,t).multiply(partial.identity().slerp(twist,t));
-  const k=1-.22*Math.sin(Math.PI*t);
+  if(scratch) q2.identity().slerp(rotation,t);
+  const k=1-(scratch ? .18*Math.min(1,1.37*Math.sin(angle*.5)) : .22)*Math.sin(Math.PI*t);
   mat.makeRotationFromQuaternion(q2).scale(dir.setScalar(k));
   delta.lerpVectors(NP,joints[6],t);
   for(let h=0;h<modes.length;h++){
@@ -402,9 +424,15 @@ function bendNeck(target,rotation){
       joints[i+1].sub(joints[i]).setLength(links[i].length()).add(joints[i]);
     if(joints[end].distanceToSquared(target)<1e-16) break;
   }
-  const deep=preview==='turnL'||preview==='turnR'||preview==='breast';
+  const slideAmount=scratch ? ss(.31,.58,scratch.time)*ss(4.75,4.43,scratch.time) : 1;
+  const deep=(scratch&&slideAmount>0)||preview==='turnL'||preview==='turnR'||preview==='breast';
+  if(scratch){
+    const driver=[rotation.x,rotation.y,rotation.z,2*target.x];
+    scratch.modes=scratchFit[0].map((row,h)=>row.map((_,k)=>
+      driver.reduce((a,c,i)=>a+c*scratchFit[i][h][k],0)));
+  }
   const angle=2*Math.acos(Math.min(1,Math.abs(rotation.w)));
-  const wrap=ss(.84,1.48,angle);
+  const wrap=scratch ? 0 : ss(.84,1.48,angle);
   // Twist the collar about its own oblique axis before bending it
   // into the shoulder. A pure world-yaw blend winds up the breast.
   const projection=rotation.x*ND.x+rotation.y*ND.y+rotation.z*ND.z;
@@ -429,7 +457,16 @@ function bendNeck(target,rotation){
     for(let j=i*4;j<(i+1)*4;j++){
       const band=(j+1)/(ruff.length+1);
       if(deep){
-        slideRuff(j,rotation,band);
+        slideRuff(j,angle,rotation,band);
+        if(slideAmount<1){
+          const full=turnMatrix.makeRotationFromQuaternion(rotation);
+          delta.subVectors(ruffRest[j],NP).applyMatrix4(full).add(joints[end]).lerp(ruffRest[j],1-band);
+          for(let k=0;k<12;k++){
+            const base=identity.elements[k]+band*(full.elements[k]-identity.elements[k]);
+            mat.elements[k]=THREE.MathUtils.lerp(base,mat.elements[k],slideAmount);
+          }
+          mat.setPosition(delta.lerp(dir.setFromMatrixPosition(mat),slideAmount));
+        }
         ruff[j].matrix.multiplyMatrices(local,mat);
         ruff[j].matrixWorldNeedsUpdate=true;
         continue;
@@ -460,7 +497,7 @@ function bendNeck(target,rotation){
   // them onto the humerus when the shoulder opens.
   for(const side of sides){
     const cap=bones['Scapular'+side], arm=bones['Humerus'+side];
-    const slide=ss(.73,.03,arm.quaternion.angleTo(restRotation))*(1-wrap);
+    const slide=(scratch||deep) ? 0 : ss(.73,.03,arm.quaternion.angleTo(restRotation))*(1-wrap);
     cap.position.subVectors(arm.position,dir.subVectors(NP,HIP)).applyQuaternion(rotation)
       .add(joints[end]).sub(HIP).sub(arm.position).multiplyScalar(slide);
     cap.quaternion.identity().slerp(rotation,slide);
@@ -2325,10 +2362,13 @@ function placeLeg(side,goal,shankDir,pole,orientation){
   const qt=align(shank,pad,shankDir,qs);
   pad.quaternion.copy(qt).invert().multiply(orientation);
 }
-function plant(side){
+function plant(side,bend=0){
   const inv=pelvis.quaternion.clone().invert();
   const goal=bindPoint(bones['Pad'+side]).sub(pelvis.position).applyQuaternion(inv);
-  placeLeg(side,goal,bones['Pad'+side].position.clone().applyQuaternion(inv),
+  const dir=bones['Pad'+side].position.clone();
+  dir.y+=.134*bend;
+  dir.z+=.08*bend;
+  placeLeg(side,goal,dir.applyQuaternion(inv),
     new V3(side==='L'?.12:-.12,0,1),inv);
 }
 
@@ -2386,10 +2426,10 @@ function extendWing(side,sign,mode){
     b.quaternion.copy(parent).invert().multiply(target);
     return target;
   };
-  const lift=mode==='lift', down=mode==='droop'||mode==='chin', tucked=mode==='chin';
+  const lift=mode==='lift', down=mode==='droop';
   const axes=lift
     ? [[.72,.66,-.51],[.53,.75,.05],[.53,-.046,-.89]]
-    : down ? [[tucked ? .44 : .66,-.35,-.87],[tucked ? .1 : -.12,-.69,.69],[tucked ? .07 : .37,-.38,-.9]]
+    : down ? [[.66,-.35,-.87],[-.12,-.69,.69],[.37,-.38,-.9]]
            : [[1,.205,-.52],[1,.12,.44],[1,-.2,-.25]];
   const vectors=axes.map(([x,y,z])=>new V3(sign*x,y,z));
   const top=lift?new V3(sign*.55,-.31,.74):down?new V3(sign,.11,.43):dorsal;
@@ -2423,9 +2463,9 @@ function extendWing(side,sign,mode){
                  :new V3(sign*(-.26+.23*t),-1,-.36+.1*t);
         normal=new V3(sign*.87,.20,.80);
       }else if(down){
-        v=primary?new V3(sign*(tucked ? .10 : .028+.137*t),-.908,-.46-.135*t)
-                 :new V3(sign*(tucked ? .13 : .24-.11*t),-.91,-.60+.11*t);
-        normal=new V3(sign,-.12,tucked ? .25 : .70);
+        v=primary?new V3(sign*(.028+.137*t),-.908,-.46-.135*t)
+                 :new V3(sign*(.24-.11*t),-.91,-.60+.11*t);
+        normal=new V3(sign,-.12,.70);
       }else{
         v=primary?new V3(sign*(.28+.785*t),-.48-.102*t,-1+.53*t)
                  :new V3(sign*(-.48+.69*t),-.52,-1);
@@ -2440,54 +2480,108 @@ function openWing(side,mode){
   asset('Flank'+side).visible=asset('Lining'+side).visible=true;
   extendWing(side,side==='L'?1:-1,mode);
 }
-// Seat the leading claw on the finished chin surface, below the
-// commissure. Use a skull-bound vertex so the landmark stays rigid.
-function chinLandmark(){
-  const anchor=BILL_ROOT.clone().add(new V3(.083,-.161,-.041));
-  const point=new V3(), hit=new V3();
-  let nearest=Infinity;
-  for(const i of skin.idx){
-    if(skin.W[i]<.9999) continue;
-    const d=point.fromArray(skin.P0,3*i).distanceToSquared(anchor);
-    if(d<nearest){ nearest=d; hit.copy(point); }
-  }
-  return hit;
-}
-let chinPoint;
-function balance(scratch){
-  // The single-support hock is still mostly under the flank.
-  asset('Feet').morphTargetInfluences[1]=scratch ? 1 : .32;
-  pelvis.rotation.z=scratch ? .34 : .12;
-  pelvis.position.add(new V3(scratch?-.12:-.163,-.037,.008));
-  plant('R');
-  const goal=new V3(), rotation=new THREE.Quaternion();
-  if(scratch){
-    openWing('L','chin');
-    skullPoint.set(.047,.260,.515);
-    skullRotation.setFromEuler(gaze.set(-.63,.52,-.48));
-    chinPoint??=chinLandmark();
-    const target=chinPoint.clone().sub(NP)
-      .applyQuaternion(skullRotation).add(skullPoint);
-    pose.updateMatrix();
-    target.sub(HIP).applyMatrix4(pose.matrix);
-    const claw=bones.Claw3L;
-    const lead=bindPoint(claw).sub(bindPoint(bones.PadL)).add(new V3(...claw.userData.tip));
-    const reach=new V3(-.21,.215,.108).setLength(lead.length());
-    goal.copy(target).sub(reach);
-    rotation.setFromUnitVectors(lead.normalize(),reach.normalize());
-    placeLeg('L',goal,new V3(-.255,.98,.316),new V3(-.64,-.86,.19),rotation);
-    bones.Toe2_1L.rotation.y=.33;
-    bones.Toe4_1L.rotation.y=-.36;
-    bones.Toe1_1L.rotation.set(-1.68,-.295,.06);
-    bones.Claw1L.rotation.x=-.53;
-  }else{
-    goal.set(.139,-.34,.32);
-    rotation.setFromAxisAngle(XX,.46);
-    placeLeg('L',goal,new V3(-.35,.35,.91),new V3(.6,-.12,1),rotation);
-    for(const {hinge,side} of toeHinges){
-      if(hinge.parent!==bones.PadL) continue;
-      for(let b=hinge;b;b=b.children[0]) b.rotation.x=side*(b===hinge ? .41 : .37);
+// Correct the short skin folds at flexed hocks and toe joints. Work on
+// the posed surface, then put only the small displacements back through
+// the inverse skin transform. IK endpoints and bone lengths stay fixed.
+function jointSkin(){
+  const mesh=asset('Feet'), geo=mesh.geometry;
+  const {position:P,skinIndex:J,skinWeight:W}=geo.attributes;
+  const key=geo.morphAttributes.position[1], rest=P.array.slice();
+  const index=geo.index.array, faces=[], vertices=new Map();
+  function vertex(i){
+    if(!vertices.has(i)){
+      const base=new V3().fromBufferAttribute(P,i);
+      vertices.set(i,{i,base,flex:new V3().fromBufferAttribute(key,i),
+        m:new THREE.Matrix4(),p:new V3(),start:new V3(),faces:[]});
     }
+    return vertices.get(i);
+  }
+  const ab=new V3(),ac=new V3(),ga=new V3(),gb=new V3(),gc=new V3();
+  const neutral=new THREE.Matrix4().makeRotationX(-PITCH).premultiply(
+    new THREE.Matrix4().makeScale(.963,1.018,1));
+  for(let k=0;k<index.length;k+=3){
+    const i=index[k], j=index[k+1], l=index[k+2];
+    if(P.getX(i)<0) continue;
+    if(!W.getY(i)&&!W.getY(j)&&!W.getY(l)&&!key.getY(i)&&!key.getY(j)&&!key.getY(l)) continue;
+    const a=vertex(i), b=vertex(j), c=vertex(l);
+    const normal=new V3().crossVectors(ab.subVectors(b.base,a.base),ac.subVectors(c.base,a.base));
+    const area=normal.length();
+    if(area<1e-9) continue;
+    normal.transformDirection(neutral).transformDirection(neutral.clone().transpose());
+    const face={a,b,c,normal,axis:new V3(),floor:.092*area,queued:-1};
+    faces.push(face);
+    for(const v of [a,b,c]) v.faces.push(face);
+  }
+  const inv=new THREE.Matrix4(), tmp=new V3();
+  let modified=false;
+  return on=>{
+    if(modified) P.array.set(rest);
+    if(!on){if(modified) P.needsUpdate=true; modified=false;return;}
+    for(const {i,m,base,flex,p,start} of vertices.values()){
+      const dst=m.elements;
+      dst.fill(0);
+      for(let j=i*4;j<i*4+4;j++){
+        const w=W.array[j];
+        if(!w) break;
+        const e=palette[J.array[j]].elements;
+        for(let a=0;a<16;a++) dst[a]+=w*e[a];
+      }
+      start.copy(base).addScaledVector(flex,mesh.morphTargetInfluences[1]).applyMatrix4(m);
+      p.copy(start);
+    }
+    for(const face of faces){
+      const {a,b,c,normal,axis}=face;
+      const aa=a.m.elements, bb=b.m.elements, cc=c.m.elements, m=inv.elements;
+      for(let k=0;k<12;k++) m[k]=aa[k]+bb[k]+cc[k];
+      axis.copy(normal).transformDirection(inv);
+      face.queued=-1;
+    }
+    // After the first pass visit only neighbours of points we moved.
+    const buffers=[[],[]];
+    let active=faces;
+    for(let pass=0;pass<180&&active.length;pass++){
+      const next=buffers[pass&1];
+      next.length=0;
+      for(const {a,b,c,axis,floor} of active){
+        ab.subVectors(b.p,a.p);
+        ac.subVectors(c.p,a.p);
+        const error=floor-tmp.crossVectors(ab,ac).dot(axis);
+        if(error<floor*.01) continue;
+        gb.crossVectors(ac,axis);
+        gc.crossVectors(axis,ab);
+        ga.addVectors(gb,gc).negate();
+        const h=1.36*error/(ga.lengthSq()+gb.lengthSq()+gc.lengthSq()+1e-14);
+        a.p.addScaledVector(ga,h); b.p.addScaledVector(gb,h); c.p.addScaledVector(gc,h);
+        for(const corner of [a,b,c]) for(const f of corner.faces){
+          if(f.queued===pass) continue;
+          f.queued=pass;
+          next.push(f);
+        }
+      }
+      active=next;
+    }
+    for(const {i,m,p,start,flex} of vertices.values()){
+      if(p.distanceToSquared(start)<1e-18) continue;
+      tmp.copy(p).applyMatrix4(inv.copy(m).invert()).addScaledVector(flex,-mesh.morphTargetInfluences[1]);
+      P.setXYZ(i,tmp.x,tmp.y,tmp.z);
+    }
+    modified=true;
+    P.needsUpdate=true;
+  };
+}
+let flexSkin;
+
+function standOnOneFoot(){
+  asset('Feet').morphTargetInfluences[1]=.32;
+  pelvis.rotation.z=.12;
+  pelvis.position.add(new V3(-.163,-.037,.008));
+  plant('R');
+  const goal=new V3(.139,-.34,.32);
+  const rotation=new THREE.Quaternion().setFromAxisAngle(XX,.46);
+  placeLeg('L',goal,new V3(-.35,.35,.91),new V3(.6,-.12,1),rotation);
+  for(const {hinge,side} of toeHinges){
+    if(hinge.parent!==bones.PadL) continue;
+    for(let b=hinge;b;b=b.children[0]) b.rotation.x=side*(b===hinge ? .41 : .37);
   }
 }
 
@@ -2519,18 +2613,294 @@ function rangePose(name){
   }else if(name==='droop'||name==='lift'||name==='spread'){
     openWing('L',name);
     if(name==='spread') openWing('R',name);
-  }else if(name==='chin'||name==='stand'){
-    balance(name==='chin');
+  }else if(name==='stand'){
+    standOnOneFoot();
   }else if(name==='fan'||name==='flick'){
     bones.Pygostyle.rotation.x=name==='fan' ? -.355 : .46;
     if(name==='fan') for(let i=0;i<12;i++)
       bones['Tail'+i].quaternion.setFromAxisAngle(new V3(0,.91,-.414).normalize(),-.772*(i-5.5)/5.5);
   }
 }
+// One indirect chin scratch. The clock is continuous, independent of
+// display cadence. Each interval ends at the outward flick, not contact.
+const sweepTimes=[50/60];
+for(const beats of [
+  [3,3,2,3,2,3,3,3,3,3,3,3,3,2],
+  [4,3,3,4,3,3,3,3,3,3,3,3,4,3,3,3,3,3,3,3],
+  [4,3,3,4,3,3,3,3,4,3,4,4,4,3,3,3,4,4,3,3,4,4,5,4,4,3,4,4]
+]){
+  for(const n of beats) sweepTimes.push(sweepTimes.at(-1)+n/60);
+}
+function rake(t){
+  const i=sweepTimes.findIndex(end=>t<=end);
+  const start=i>0?sweepTimes[i-1]:.77;
+  if(i<0 || t<start) return {out:1,touch:0,nod:0,fan:0,drag:0};
+  const u=(t-start)/(sweepTimes[i]-start);
+  const out=1-ss(0,.52,u)+ss(.72,1,u);
+  const touch=ss(.36,.52,u)*ss(.8,.66,u);
+  const nod=ss(.5,.7,u)*ss(.99,.7,u);
+  return {out,touch,nod,drag:ss(.45,.77,u)*ss(1,.77,u),fan:Math.sin(2*Math.PI*u)*(.8+.19*Math.sin(i*1.35))};
+}
+
+// Seconds, turn, chin elevation, roll towards the foot, gape, trunk
+// lean, forward pitch. The head rights itself before the wing recovers.
+const scratchKeys=[
+  [0, 0,-12,0,0,0,0],
+  [.19, -18,-22,8,0,6,3],
+  [.31, -4,-18,3,0,11,4],
+  [.48, 8,-21,0,0,16,5],
+  [.63, 15,-20,0,0,15,6],
+  [.70, 35,1,6,0,15,9],
+  [.78, 53,10,37,0,10,11],
+  [.92, 56,15,48,0,20,12],
+  [1.03, 57,21,53,14,20,12],
+  [1.18, 55,19,51,2,18,13],
+  [1.31, 55,23,48,10,18,14],
+  [1.39, 56,21,49,2,16,14],
+  [1.51, 59,20,40,19,18,15],
+  [1.69, 62,12,34,18,15,16],
+  [1.96, 64,19,38,19,19,14],
+  [2.33, 62,17,35,15,16,17],
+  [2.67, 66,14,37,18,18,16],
+  [3.05, 67,7,28,17,17,17],
+  [3.29, 75,-2,16,20,14,17],
+  [3.50, 77,4,17,22,11,18],
+  [3.76, 80,0,16,22,14,17],
+  [3.96, 80,2,12,23,7,18],
+  [4.14, 71,-3,5,19,3,18],
+  [4.2, 66,-5,3,10,5,17],
+  [4.24, 58,-11,1,0,7,16],
+  [4.33, 53,-23,-8,0,-3,18],
+  [4.47, 40,-26,-4,0,-10,23],
+  [4.59, 22,-32,0,0,-6,26],
+  [4.77, 16,-21,0,0,1,17],
+  [5, 0,-12,0,0,0,0]
+];
+function scratchMotion(t){
+  let i=1;
+  while(i<scratchKeys.length-1 && t>scratchKeys[i][0]) i++;
+  const a=scratchKeys[i-1], b=scratchKeys[i], f=ss(a[0],b[0],t);
+  const [,yaw,pitch,roll,gape,lean,dip]=a.map((v,j)=>v+(b[j]-v)*f);
+  const load=ss(.065,.29,t)*ss(4.50,4.30,t);
+  const drop=ss(.133,.417,t)*ss(4.305,4.25,t);
+  const flare=ss(4.318,4.394,t)*ss(4.66,4.46,t)*(.86+.115*Math.cos(40*(t-4.416)));
+  const flick=ss(4.36,4.54,t)*ss(4.96,4.68,t);
+  const r=rake(t), rad=Math.PI/180;
+  const arch=ss(.67,.793,t)*ss(4.29,4.18,t);
+  const bank=(lean+load*(12+6*ss(3,4,t)))*rad;
+  const hold=ss(1.385,1.45,t)*ss(4.24,4.196,t);
+  const open=THREE.MathUtils.lerp(gape,21.6+1.5*Math.sin(6*t)+r.nod,hold);
+  const late=ss(2.22,3.01,t)*ss(4.206,3.16,t);
+  const turn=(-8+28*arch-14*ss(1.78,3.68,t)+31*ss(4.18,4.28,t))*load+9*late;
+  const lower=5*late+8*ss(3.15,3.83,t)*ss(4.25,4.135,t);
+  const unwind=13*ss(4.19,4.27,t)*ss(4.47,4.31,t);
+  const face=new THREE.Quaternion().setFromEuler(new THREE.Euler(
+    (-pitch-12*Math.cos(roll*rad)+open*.21-r.nod*1.46-9*arch+lower)*rad,
+    (yaw+turn+.54*r.fan)*rad,(-.697*roll-5*arch-8*late-unwind-.7*r.nod)*rad,'YXZ'));
+  return {t,load,drop,flare,flick,r,arch,bank,dip:dip*rad,gape:open*rad,face};
+}
+
+// Keep the shoulder joint on the back. The hand drops as the elbow
+// folds, then trails the upper arm during the balancing flutter.
+function scratchWing(side,drop,flare){
+  if(!(drop+flare)) return;
+  const sign=side==='L' ? 1 : -1;
+  asset('Flank'+side).visible=asset('Lining'+side).visible=true;
+  const arm=bones['Humerus'+side], elbow=bones['Ulna'+side], wrist=bones['Hand'+side];
+  arm.rotation.set(-.584*drop-.53*flare-.18*Math.sin(Math.PI*flare),-sign*(.64*drop+.81*flare),sign*.17*flare,'YXZ');
+  elbow.rotation.x=.15*drop+.22*flare;
+  wrist.rotation.x=-.24*drop-.37*flare;
+  const panel=new THREE.Quaternion();
+  const e=elbow.position.clone().applyQuaternion(arm.quaternion);
+  const q=arm.quaternion.clone().multiply(elbow.quaternion);
+  const w=wrist.position.clone().applyQuaternion(q).add(e);
+  for(const row of ['Secondary','Primary']){
+    const primary=row==='Primary', ctrl=bones[row+'Coverts'+side];
+    panel.setFromEuler(new THREE.Euler(-(primary ? .996 : .77)*drop-.48*flare,
+      -sign*((primary ? .4 : .69)*drop+1.11*flare),sign*.1*flare,'YXZ'));
+    if(primary) q.multiply(wrist.quaternion);
+    const inv=q.clone().invert();
+    ctrl.quaternion.copy(inv).multiply(panel);
+    ctrl.position.copy(elbow.position);
+    if(primary) ctrl.position.add(wrist.position);
+    ctrl.scale.z=1+(primary ? .195 : .065)*drop;
+    ctrl.position.multiply(ctrl.scale).applyQuaternion(panel).sub(primary?w:e);
+    ctrl.position.x+=sign*((primary ? .049 : .103)*drop+.192*flare+.108*Math.sin(Math.PI*drop));
+    // Clear the rump first. Only then let the tips swing down.
+    ctrl.position.y+=(primary ? .19 : .117)*Math.sin(Math.PI*drop)+.038*Math.sin(Math.PI*flare);
+    ctrl.position.applyQuaternion(inv);
+  }
+}
+const gripR=bindPoint(bones.PadR), gripL=bindPoint(bones.PadL);
+function scratchBody(a){
+  const {t,load,drop,flare,flick,r,arch,bank,dip,face}=a;
+  resetPose();
+  poseBill(a.gape);
+  pose.rotation.x=PITCH+dip-.262*load-.235*flick;
+  pelvis.rotation.z=bank;
+  const swing=ss(4.222,4.298,t)*ss(4.44,4.32,t);
+  pelvis.position.copy(origin).sub(gripR).applyQuaternion(pelvis.quaternion).add(gripR);
+  pelvis.position.x+=(.172+.006*arch)*load-.159*swing;
+  pelvis.position.y-=(.077+.111*arch)*load+.01*swing;
+  bones.Pygostyle.rotation.x=.426*flick;
+  scratchWing('L',drop,flare);
+  scratchWing('R',0,flare);
+  const trunk=pelvis.quaternion.clone().multiply(pose.quaternion);
+  skullRotation.slerp(trunk.invert().multiply(face),ss(0,.23,t)*ss(5,4.78,t));
+  skullPoint.lerp(new V3(.196,.361,.677),arch);
+  const uncurl=ss(2.45,3.11,t)*ss(4.235,4.06,t);
+  skullPoint.y+=.043*uncurl;
+  skullPoint.z+=.041*uncurl;
+  plant('R',load*(.26+.74*arch));
+  const free=ss(.117,.285,t)*ss(4.396,4.341,t);
+  if(!free){ plant('L'); return; }
+
+  const lift=ss(.267,.473,t), reach=ss(.696,.773,t);
+  const clear=ss(4.19,4.295,t), land=ss(4.316,4.393,t);
+  const active=reach*(1-clear);
+  const inv=pelvis.quaternion.clone().invert();
+  const local=v=>v.sub(pelvis.position).applyQuaternion(inv);
+  const foot=local(gripL.clone());
+  foot.lerp(local(new V3(.036,-.485,-.004)),lift);
+  foot.lerp(local(new V3(.506,-.227,.443)),ss(.614,.701,t));
+  // Opposed hallux and three closely gathered forward digits. Aim
+  // using the real chain's endpoint after curling the phalanges.
+  const curl=free*(1-.8*clear);
+  bones.Toe2_1L.rotation.y=.34*curl;
+  bones.Toe4_1L.rotation.y=-.35*curl;
+  bones.Toe1_1L.rotation.set(-1.52*curl,-.28*curl,0);
+  bones.Claw1L.rotation.x=-.49*curl;
+  for(const n of [2,3,4]){
+    bones['Toe'+n+'_2L'].rotation.x=-.28*curl;
+    bones['Claw'+n+'L'].rotation.x=(.29+.09*r.fan)*curl;
+  }
+  const claw=bones.Claw3L, lead=new V3(...claw.userData.tip);
+  for(let b=claw;b!==bones.PadL;b=b.parent) lead.applyQuaternion(b.quaternion).add(b.position);
+  pose.updateMatrix();
+  const jaw=new V3(.069+.003*r.drag,.317,.966-.023*r.drag).sub(NP);
+  const hinge=bones.Mandible;
+  jaw.sub(hinge.position).applyQuaternion(hinge.quaternion).add(hinge.position);
+  a.chin=jaw.clone().add(NP);
+  jaw.applyQuaternion(skullRotation).add(skullPoint).sub(HIP).applyMatrix4(pose.matrix);
+  const tip=jaw.clone().add(new V3(.047*r.out,-.025*r.out,.025*r.out).applyQuaternion(inv));
+  const rakeDir=new V3(-.145+.03*r.out,.255-.018*r.out,.069+.017*r.fan)
+    .applyQuaternion(inv).setLength(lead.length());
+  foot.lerp(tip.sub(rakeDir),reach);
+  foot.lerp(local(new V3(.423,-.477,.424)),clear).lerp(local(gripL.clone()),land);
+  const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
+  const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
+  shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
+  shank.lerp(new V3(-.122,.273,.196+.025*uncurl).applyQuaternion(inv).normalize(),reach);
+  shank.lerp(new V3(.38,-.64,.72),clear).lerp(plantDir,land);
+  const rot=inv.clone().slerp(new THREE.Quaternion().setFromAxisAngle(XX,.92),lift);
+  const aim=v=>new THREE.Quaternion().setFromUnitVectors(lead.clone().normalize(),v.normalize());
+  rot.slerp(aim(rakeDir),reach).slerp(aim(new V3(.8,-.63,.07).applyQuaternion(inv)),clear).slerp(inv,land);
+  asset('Feet').morphTargetInfluences[1]=.28*free+.72*active;
+  const pole=new V3(-.25,.08,1).lerp(new V3(-.92,.34,-.42),active);
+  placeLeg('L',foot,shank,pole,rot);
+}
+function strokeFeathers(a){
+  if(!a.chin||!a.arch) return;
+  const {position:P,normal:N}=skinGeo.attributes;
+  for(const i of skin.idx){
+    if(skin.W[i]<.69) continue;
+    const d=dir.fromBufferAttribute(P,i).distanceToSquared(a.chin);
+    if(d>.03) continue;
+    const patch=ss(.011,.001,d), edge=(1-patch)*ss(.026,.004,d);
+    const h=a.arch*(.014*edge*a.r.nod-.012*patch*a.r.touch);
+    P.setXYZ(i,P.getX(i)+N.getX(i)*h,P.getY(i)+N.getY(i)*h,P.getZ(i)+N.getZ(i)*h);
+  }
+  P.needsUpdate=true;
+  lastJaw=-1;
+}
+// The loaded shoulder rounds out as the foot lifts. The scapulars
+// rise during the recovery flutter. Share the displacement across
+// both edges of the cut, the underlying flank and the lining.
+function scratchPlumage(){
+  const pads=[],throat=[];
+  // The down beneath the jaw tucks in as the chin rises.
+  const skinP=skinGeo.attributes.position;
+  for(const i of skin.idx){
+    const j=3*i;
+    const h=.035*Math.exp(-(((skin.P0[j]+.162)/.109)**2+((skin.P0[j+1]-.119)/.055)**2
+      +((skin.P0[j+2]-.843)/.121)**2));
+    if(h>.00008) throat.push(i,h);
+  }
+  function add(geo,source){
+    const p=geo.attributes.position;
+    const entries=[];
+    for(let i=0;i<p.count;i++){
+      const j=source ? source[i] : i;
+      const x=skin.P0[3*j], y=skin.P0[3*j+1], z=skin.P0[3*j+2];
+      const side=-.027*Math.exp(-(((x+.354)/.12)**2+((y-.152)/.124)**2+((z-.435)/.219)**2))
+        -.021*Math.exp(-(((x+.393)/.115)**2+((y+.057)/.132)**2+((z-.146)/.152)**2))
+        +Math.sign(x)*.019*Math.exp(-(((Math.abs(x)-.291)/.124)**2+((y+.32)/.092)**2+((z-.161)/.234)**2));
+      const mantle=.041*Math.exp(-(((y-.282-.61*z)/.182)**2+((z-.039)/.277)**2));
+      const crest=.018*Math.exp(-(((y-.25)/.188)**2+((z+.076)/.106)**2));
+      if(mantle+crest+Math.abs(side)>.00012) entries.push(i,p.getX(i),p.getY(i),side,mantle,crest);
+    }
+    pads.push({p,entries});
+  }
+  add(skinGeo);
+  for(const side of sides){
+    const flank=asset('Flank'+side);
+    add(flank.geometry,flank.userData.source);
+    add(asset('Lining'+side).geometry,flank.userData.source);
+  }
+  return (pressure,flutter,rise=0,arch=0)=>{
+    for(let j=0;j<throat.length;j+=2){
+      const i=throat[j];
+      skinP.setZ(i,skin.P0[i*3+2]-.061*env.jaw*skin.hollow[i]-arch*throat[j+1]);
+    }
+    for(const {p,entries:v} of pads){
+      for(let i=0;i<v.length;i+=6)
+        p.setXY(v[i],v[i+1]+pressure*v[i+3],v[i+2]+flutter*(v[i+4]+rise*v[i+5]));
+      p.needsUpdate=true;
+    }
+  };
+}
+let scratch=null,scratchButton,shoulderPlumes;
+const competing=['bSleep','bHop','bYawn','bShake'];
+function advanceScratch(dt){
+  if(scratch && preview!=='chin'){
+    scratch.time+=dt;
+    if(scratch.time>=5-1e-7){
+      scratch=null;
+      shoulderPlumes(0,0);
+      resetPose();
+      shadePerch();
+      head.next=env.time+.52;
+      blink.next=env.time+1;
+      for(const id of competing) $(id).disabled=false;
+    }
+  }
+  scratchButton.disabled=!!(scratch||yawn||sleep||shake.t>=0||hop.t>=0);
+  if(!scratch) return null;
+  scratch.motion=scratchMotion(scratch.time);
+  return scratch.motion;
+}
+
 if(new URLSearchParams(location.search).get('dev')==='1'){
+  scratchButton=document.createElement('button');
+  scratchButton.textContent='かく';
+  $('bYawn').after(scratchButton);
+  scratchButton.onclick=()=>{
+    if(scratchButton.disabled) return;
+    window.rigPose('');
+    scratch={time:0};
+    blink.next=Infinity;
+    scratchButton.disabled=true;
+    for(const id of competing) $(id).disabled=true;
+  };
   window.rigPose=name=>{
     if(name&&!checks.includes(name)) throw Error('Expected '+checks.join(', '));
+    // Freeze the same rig solution used during claw contact.
+    if(preview==='chin'){
+      shoulderPlumes?.(0,0);
+      scratch=null;
+    }
     preview=name||'';
+    if(preview==='chin') scratch={time:1.847};
     shadePerch(name==='chin'||name==='stand');
     resetPose();
   };
@@ -2665,7 +3035,7 @@ function updateHead(dt){
   const t=env.time;
   if(yawn) updateYawn(dt);
   if(sleep) updateSleep(dt);
-  else if(!yawn && idleEl.checked){
+  else if(!scratch && !yawn && idleEl.checked){
     if(t>head.next){
       head.ty=(rnd()*2-1)*.68;
       head.tr=(rnd()*2-1)*(rnd()<.45?.38:.12);
@@ -2677,7 +3047,9 @@ function updateHead(dt){
   for(let s=0;s<n;s++) for(const [k,vk,tk] of [['y','vy','ty'],['p','vp','tp'],['r','vr','tr']]){ head[vk]+=(w*w*(head[tk]-head[k])-2*w*head[vk])*h; head[k]+=head[vk]*h; }
 }
 function frame(){
-  const dt=Math.min(clock.getDelta(),1/30)||1/60; env.time+=dt; const t=env.time;
+  const elapsed=clock.getDelta()||1/60;
+  const action=scratchButton && advanceScratch(elapsed);
+  const dt=Math.min(elapsed,1/30); env.time+=dt; const t=env.time;
   updateHead(dt); updateBlink(dt);
   const tuck=sleep?.tuck??0, fluff=sleep?.fluff??0;
   // Leave the slider at the awake setting. The sleeping bird can
@@ -2717,16 +3089,28 @@ function frame(){
   pose.quaternion.multiply(shakeRotation);
   skullRotation.setFromEuler(gaze.set(head.p,head.y,head.r+extraRoll));
   env.loft=ss(.15,1,puffCur);
-  env.jaw=yawn?.angle||0;
-  poseBill(env.jaw);
+  env.jaw=action?.gape||yawn?.angle||0;
+  if(!action) poseBill(env.jaw);
   const stretch=yawn?.stretch||0;
   skullPoint.set(0,NP.y-.037-.054*env.loft-.032*tuck+.016*stretch,
     NP.z-.012-.036*env.loft-.066*tuck+.062*stretch);
-  if(preview) rangePose(preview);
+  if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.35); }
+  else if(preview) rangePose(preview);
   bendNeck(skullPoint,skullRotation);
   shapeCoat(env.loft,env.jaw);
+  if(action){
+    shoulderPlumes??=scratchPlumage();
+    const lift=.58*ss(.073,.166,action.t)*ss(.32,.18,action.t);
+    const recovery=ss(4.14,4.265,action.t)*ss(4.94,4.65,action.t);
+    shoulderPlumes(action.load*ss(.89,.65,action.t),lift+recovery,ss(4.31,4.36,action.t),action.arch);
+    strokeFeathers(action);
+  }
   scene.updateMatrixWorld();
   updatePalette();
+  if(action||preview==='stand'){
+    flexSkin??=jointSkin();
+    flexSkin(true);
+  }else if(flexSkin) flexSkin(false);
   env.wind=+windEl.value;
   const az=wdirEl.value*Math.PI/180;
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
