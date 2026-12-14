@@ -106,19 +106,19 @@ def feet(rig, meta):
         def leg(t):
             # Turn the hidden end back towards the knee. Keep the exposed
             # part of the shank and the original arc-length parameterisation.
-            line = mix(knee, hock, (.51+1.30*t)[:, None])
+            line = mix(knee, hock, (.03+2.57*t)[:, None])
             # Round the hock over several rings instead of doubling back
             # where the two straight segments meet.
             a, b = .332, .405
             u = np.clip((t[:, None]-a)/(b-a), 0, 1)
-            start = mix(knee, hock, .51+1.30*a)
+            start = mix(knee, hock, .03+2.57*a)
             end = ankle(np.array([b]))[0]
             arc = mix(mix(start, hock, u), mix(hock, end, u), u)
             return np.where(t[:, None]<a, line, np.where(t[:, None]>b, ankle(t), arc))
 
-        # The feathered breeches continue inside the flank. The distal
-        # cuff surrounds the top of the pink shank even in deep flexion.
-        breech = arc_path([hip, mix(hip, knee, .68), knee, mix(knee, hock, .41), mix(knee, hock, .61)])
+        # The thigh ends inside the flank. The shin, not the feather
+        # envelope, follows the hock as the foot comes over the wing.
+        breech = arc_path([hip, mix(hip, knee, .68), knee])
 
         def down(t, n):
             width = .061+.022*bump(t-.40, .24)-.046*ease(.55, 1, t)
@@ -133,17 +133,8 @@ def feet(rig, meta):
             sweep(rest, steps, paint, bones, cuts, width, axis=axis)
             return lifted-points[-1]
 
+        sweep(breech, 64, down, [femur], [], .236, axis=[1, 0, 0])
         first = sum(len(part) for part in points)
-
-        def extended(t):
-            return breech(t)+.167*ease(.68, 1.08, t)[:, None]*(hock-knee)
-
-        def cuff(t, n):
-            w, _, c, _ = down(t, n)
-            w += .007*ease(.71, .98, t)+.023*bump(t-.839, .132)
-            return w, w, c, 0
-
-        cuff_delta = corrective(breech, extended, down, cuff, 64, [femur, tibia], [.575], .236, axis=[1, 0, 0])
 
         def scales(t, n):
             u = t*17.5+.13*sg+.36*np.sin(t*10)
@@ -163,7 +154,7 @@ def feet(rig, meta):
 
         leg_delta = corrective(ankle, leg, scales, flexed, 160, [tibia, shank, pad],
                                [.38, .915], .067, shank=True)
-        flex[side] = (first, np.vstack((cuff_delta, leg_delta)))
+        flex[side] = (first, leg_delta)
         t = np.linspace(0, 1, 19)
         a, b = np.meshgrid(np.arange(28)*np.pi/14, t*np.pi)
         sphere = np.stack((-np.cos(a)*np.sin(b), np.cos(b), np.sin(a)*np.sin(b)), axis=2)
