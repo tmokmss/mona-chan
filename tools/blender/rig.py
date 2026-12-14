@@ -39,7 +39,9 @@ class Rig:
             parent = self.bone(f'Neck{i}', parent, a, b)
             # Plumes slide over vertebrae. Skin the outer ruff to offset
             # joints, so the short inner S can curl without a skin pinch.
-            self.bone(f'Ruff{i}', parent, a, np.array(a)+[0, .032, 0])
+            for j in range(4):
+                u = np.array(a)+(np.array(b)-a)*(j+.5)/4
+                self.bone(f'Ruff{(i-1)*4+j+1}', parent, u, u+[0, .016, 0])
         self.bone('Skull', parent, self.pivot, self.center)
         # Craniofacial hinge below the culmen and commissure at the gape.
         by, bz = meta['beak']['base']
@@ -55,6 +57,8 @@ class Rig:
             self.bone('Scapular'+side, 'Humerus'+side, s, [sign*.301, .136, .153])
             self.bone('Ulna'+side, 'Humerus'+side, e, w)
             self.bone('Hand'+side, 'Ulna'+side, w, [sign*.291, -.104, -.073])
+            self.bone('SecondaryCoverts'+side, 'Ulna'+side, e, [sign*.31, .013, -.108])
+            self.bone('PrimaryCoverts'+side, 'Hand'+side, w, [sign*.34, .017, .126])
         self.bone('Pygostyle', 'Trunk', [0, -.225, -.415], [0, -.304, -.596])
         for i in range(12):
             g = (i-5.5)/5.5
@@ -97,12 +101,50 @@ class Rig:
         jaw = ease(.809, .946, z)*ease(.177, .048, x)*ease(.147, .294, y)*ease(.426, .318, y)
         brow = ease(.826, .933, z)*ease(.169, .072, x)*ease(.384, .493, y)*ease(.658, .582, y)
         # Blend the bill into the skull portion only.
-        bands = np.maximum(0, 1-abs(7*w[:, None]-np.arange(8)))
-        groups = dict(zip(['Trunk', *(f'Ruff{i}' for i in range(1, 7)), 'Skull'], bands.T))
+        bands = np.maximum(0, 1-abs(25*w[:, None]-np.arange(26)))
+        groups = dict(zip(['Trunk', *(f'Ruff{i}' for i in range(1, 25)), 'Skull'], bands.T))
         groups['Mandible'] = jaw*groups['Skull']
         groups['UpperBill'] = brow*groups['Skull']
         groups['Skull'] *= 1-jaw-brow
         return self.pack(groups), w, down
+
+    def flight(self, side, sign):
+        """Overlapping flight feathers sprout along two different bones.
+
+        The folded envelope hides these inner vanes. Each can pivot on
+        its own shaft as the wrist extends, independently of the coverts.
+        """
+        pos, color, faces, weights = [], [], [], []
+        u, v = np.meshgrid(np.linspace(0, 1, 29), np.linspace(-1, 1, 13), indexing='ij')
+        i = np.arange(28)[:, None]*13+np.arange(12)
+        indices = np.stack((i, i+1, i+13, i+1, i+14, i+13), axis=2).reshape(-1, 3)
+        for primary in (False, True):
+            label, parent = ('Primary', 'Hand') if primary else ('Secondary', 'Ulna')
+            _, _, a, b = self.joints[parent+side]
+            for j in range(9):
+                t = j/8
+                root = a+(b-a)*(.04+t*.81)
+                axis = unit(np.array([-sign*(.23+.063*t), -.34-.11*t, -1]))
+                length = .657-.141*t if primary else .422+.188*t
+                joint = self.bone(label+str(j)+side, parent+side, root, root+length*axis)
+                width = .083 if primary else .067
+                across = unit(np.cross(axis, [sign, 0, 0]))
+                up = np.cross(across, axis)
+                profile = width*(.47+.53*ease(0, .45, u))*np.maximum(0, 1-u**(5 if primary else 8))**.56
+                camber = .007*(1-v*v)-.020*u**2+.009*v*sign
+                p = (root+u[..., None]*length*axis+(profile*v)[..., None]*across
+                     +camber[..., None]*up)
+                # Pale horn edge and a narrow raised rachis.
+                shaft = np.exp(-(v/.11)**2)
+                grey = (.083+.034*(1-u)+.018*shaft+.014*np.cos(85*u-9*abs(v)))*(.93+.09*v)
+                c = grey[..., None]*[1, .99, 1.06]+ease(.77, 1, v*sign)[..., None]*[.37, .354, .336]
+                pos.append(p.reshape(-1, 3))
+                color.append(c.reshape(-1, 3))
+                faces.append(indices+(len(pos)-1)*u.size)
+                weights.append(self.pack({joint: np.ones(u.size)}))
+        return tuple(map(np.concatenate, (pos, color, faces, weights)))
+
+
 
     def skin(self, points, triangles):
         # Split only shared vertices. The original order of triangles and
@@ -135,8 +177,8 @@ class Rig:
             primary = ease(.185, -.235, c+.22*(b-.4*c))
             upper = (1-primary)*ease(.038, .326, c)*ease(-.188, .146, b-.4*c)
             slide = mantle[idx]
-            skin[idx] = self.pack({'Humerus'+side: upper*(1-slide), 'Ulna'+side: (1-primary-upper)*(1-slide),
-                                   'Hand'+side: primary*(1-slide), 'Scapular'+side: slide})
+            skin[idx] = self.pack({'Humerus'+side: upper*(1-slide), 'SecondaryCoverts'+side: (1-primary-upper)*(1-slide),
+                                   'PrimaryCoverts'+side: primary*(1-slide), 'Scapular'+side: slide})
             wings.append((side, idx, inv.reshape(-1, 3)))
         return source, faces, skin, mantle, down, wings
 
@@ -186,7 +228,7 @@ def assemble(doc, data):
 
 def bind(blob, meta):
     rig = Rig(meta)
-    legs, colors, tris, joints = feet(rig, meta)
+    legs, colors, tris, joints, flex = feet(rig, meta)
     doc, data = unpack(sculpt(blob))
     old = json.loads(json.dumps(doc))
     views, acc = doc['bufferViews'], doc['accessors']
@@ -242,6 +284,27 @@ def bind(blob, meta):
         doc['meshes'].append(dict(name=name, primitives=[primitive]))
 
     surface('Feet', legs, normals(legs, tris), colors, tris, joints, .59)
+    foot = doc['meshes'][-1]
+    foot['extras'] = dict(targetNames=['FlexR', 'FlexL'])
+    foot['weights'] = [0, 0]
+    targets = foot['primitives'][0]['targets'] = []
+    for start, change in flex.values():
+        # Sparse glTF deltas leave the toes and opposite leg untouched.
+        delta = np.zeros_like(legs)
+        delta[start:start+len(change)] = change
+        dn = normals(legs+delta, tris)-normals(legs, tris)
+        target = {}
+        for semantic, difference in [('POSITION', delta), ('NORMAL', dn)]:
+            active = np.flatnonzero(np.linalg.norm(difference, axis=1) > 1e-7)
+            view = len(views)
+            views.extend([dict(buffer=0), dict(buffer=0)])
+            parts.extend([active.astype('<u2').tobytes(), difference[active].astype('<f4').tobytes()])
+            sparse = dict(count=len(active), indices=dict(bufferView=view, componentType=5123),
+                          values=dict(bufferView=view+1))
+            target[semantic] = len(acc)
+            acc.append(dict(componentType=5126, type='VEC3', count=len(legs), sparse=sparse,
+                            min=difference.min(axis=0).tolist(), max=difference.max(axis=0).tolist()))
+        targets.append(target)
     # Twin surfaces at each cut. The inside of the wing follows the arm,
     # the flank follows the ribs. They meet the exact same perimeter.
     for side, idx, triangles in wings:
@@ -251,13 +314,32 @@ def bind(blob, meta):
         edge = np.isin(source[idx], source[len(points):])
         depth = ease(0, .21, .99-(2*(.417-z)-1)**4-((np.arctan2(abs(x), y+.035-.40*z)-1.103)/.955)**2)
         depth[edge] = 0
-        pale = ease(.01, -.224, y-.36*z)[:, None]
+        # Smooth the relief of the long folded shafts off the newly
+        # exposed flank, holding the feather seam fixed. Average across UVs.
+        _, ids = np.unique(p, axis=0, return_inverse=True)
+        ids = ids.ravel()
+        i = ids[triangles].ravel()
+        j = np.roll(triangles, 1, axis=1).ravel()
+        def soften(v):
+            avg = np.stack([np.bincount(i, weights=col[j]) for col in v.T], axis=1)
+            return avg[ids]/np.bincount(i)[ids, None]
+
+        flank = p-.010*n*depth[:, None]
+        soft = n.copy()
+        for _ in range(18):
+            flank += .42*depth[:, None]*(soften(flank)-flank)
+            soft += .51*(soften(soft)-soft)
+        pale = (ease(-.021, -.188, y-.31*z)*ease(.085, .18, abs(x)))[:, None]
         color = [.14, .137, .14]+pale*[.61, .575, .53]
-        surface('Flank'+side, p-n*(.027*depth[:, None]), n, color, triangles,
+        surface('Flank'+side, flank, unit(soft), color, triangles,
                 rig.mantle(p)[0])
         doc['meshes'][-1]['extras'] = dict(source=idx.tolist())
         surface('Lining'+side, p-n*(.021*depth[:, None]), -n, [.365, .35, .336]+pale*.27,
                 triangles[:, ::-1], skin[idx])
+
+        feathers, color, quads, weights_ = rig.flight(side, 1 if side == 'L' else -1)
+        surface('Flights'+side, feathers, normals(feathers, quads), color, quads, weights_)
+        doc['materials'][-1]['doubleSided'] = True
 
     offset = len(nodes)
     inv = []

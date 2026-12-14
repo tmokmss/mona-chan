@@ -48,7 +48,7 @@ def arc_path(points):
 
 def feet(rig, meta):
     points, colors, triangles, weights = [], [], [], []
-    contacts = []
+    contacts, flex = [], {}
     dx, dy, dz = meta['ankleOffset']
     center = np.mean(meta['legRoots'], axis=0)+[0, dy-.014-.144-.031, dz-.003-.008]
     rig.rail = dict(center=center.tolist(), radius=.144, depth=.346, contacts=contacts)
@@ -72,10 +72,10 @@ def feet(rig, meta):
         bands = [np.ones(rows), *(ease(x-width, x+width, t) for x in cuts), np.zeros(rows)]
         weights.append(np.repeat(rig.pack({b: a-z for b, a, z in zip(bones, bands, bands[1:])}), sides, axis=0))
 
-    def sweep(path, steps, paint, bones, cuts, width, toe=False):
+    def sweep(path, steps, paint, bones, cuts, width, toe=False, axis=None):
         t = np.linspace(0, 1, steps+1)
         tangent = unit(path(np.minimum(1, t+.001))-path(np.maximum(0, t-.001)))
-        side = unit(np.cross(tangent, [0, 1, 0] if toe else [0, .68, 1]))
+        side = unit(np.cross(tangent, axis or ([0, 1, 0] if toe else [0, .68, 1])))
         up = np.cross(side, tangent)
         a = np.arange(18)[None, :, None]*(np.pi/9)
         w, h, c, offset = paint(t[:, None, None], np.cos(a))
@@ -95,7 +95,24 @@ def feet(rig, meta):
         tibia = rig.bone('Tibiotarsus'+side, femur, knee, hock)
         shank = rig.bone('Tarsus'+side, tibia, hock, F)
         pad = rig.bone('Pad'+side, shank, F, F+[0, -.005, .042])
-        leg = arc_path([mix(E, F, -.42), E, hock, shin, F, F+[sg*.009, -.009, .041]])
+        ankle = arc_path([mix(E, F, -.42), E, hock, shin, F, F+[sg*.009, -.009, .041]])
+
+        def leg(t):
+            # Turn the hidden end back towards the knee. Keep the exposed
+            # part of the shank and the original arc-length parameterisation.
+            line = mix(knee, hock, (.48+1.35*t)[:, None])
+            return mix(ankle(t), line, ease(.38, .258, t)[:, None])
+
+        # The feathered breeches continue inside the flank. The distal
+        # cuff surrounds the top of the pink shank even in deep flexion.
+        breech = arc_path([hip, mix(hip, knee, .68), knee, mix(knee, hock, .41), mix(knee, hock, .61)])
+
+        def down(t, n):
+            width = .061+.022*bump(t-.40, .24)-.046*ease(.55, 1, t)
+            color = mix([.19, .166, .15], np.array([.63, .57, .50]), ease(.21, .8, t))
+            return width, width, color*(.85+.08*n), 0
+
+        sweep(breech, 64, down, [femur, tibia], [.575], .236, axis=[1, 0, 0])
 
         def scales(t, n):
             u = t*17.5+.13*sg+.36*np.sin(t*10)
@@ -105,11 +122,23 @@ def feet(rig, meta):
             w = (r-.00060*fold+.00032*lip)*ease(1, .945, t)
             return w, w*1.10, c*(.48+.46*ease(.26, .66, t)), 0
 
-        sweep(leg, 160, scales, [tibia, shank, pad], [.38, .915], .067)
+        # The proximal skin tucks back under the flank at rest. Unfold
+        # it along the shin as the hock comes clear of the belly. Store
+        # the small corrective as a shape key, before joint deformation.
+        first = sum(len(part) for part in points)
+        args = (160, scales, [tibia, shank, pad], [.38, .915], .067)
+        sweep(leg, *args)
+        raised = points.pop()
+        for channel in (colors, triangles, weights):
+            channel.pop()
+        sweep(ankle, *args)
+        flex[side] = (first, raised-points[-1])
         t = np.linspace(0, 1, 19)
         a, b = np.meshgrid(np.arange(28)*np.pi/14, t*np.pi)
         sphere = np.stack((-np.cos(a)*np.sin(b), np.cos(b), np.sin(a)*np.sin(b)), axis=2)
         rings(F+[0, 0, .007]+sphere*[.034, .030, .043], mix(coral, light, .2), [pad], [], t, 0)
+        # Latitude rings run in the opposite direction to a tube sweep.
+        triangles[-1] = triangles[-1][:, ::-1]
 
         lead = sg > 0
         # Digit I is the opposed hallux. The terminal phalanx carries the nail.
@@ -162,4 +191,4 @@ def feet(rig, meta):
                 px, _, pz = point(t)
                 v = ease(1, end, t*end)
                 contacts.append(dict(x=px, z=pz-center[2], spread=mix(.027, .014, v)**2, weight=mix(.74, .72, v)))
-    return tuple(map(np.concatenate, (points, colors, triangles, weights)))
+    return (*map(np.concatenate, (points, colors, triangles, weights)), flex)
