@@ -1553,73 +1553,75 @@ const eyeMat=new THREE.ShaderMaterial({
       #include <colorspace_fragment>
     }`
 });
-const lidMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.84});
+const lidMat=new THREE.MeshStandardMaterial({roughness:.84});
 const ringMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.804});
-const lids=[], upperLids=[];
-const upperLidMat=lidMat.clone();
-upperLidMat.color.set(0xc9b4b8);
-// A sleeping bird lifts the entire lower margin to the brow. The open
-// and closed shapes share a single ring, including both corner folds.
-const drowsy={value:0}, lidAngle={value:0}, globes=[];
+const globes=[], closure={value:0};
+const upperLidMat=new THREE.MeshStandardMaterial({roughness:.84,color:0xc9b4b8});
+// Each lid spans the space between the moving ring and the feathers.
+// foldedLid.xy is its fully closed position in the socket. The sign
+// in .z mirrors its shading between the two sides of the head.
 lidMat.onBeforeCompile=shader=>{
-  shader.uniforms.drowsy=drowsy;
+  shader.uniforms.closure=closure;
   shader.uniforms.grain=shellU.uGrain;
-  shader.uniforms.lidAngle=lidAngle;
-  shader.vertexShader=`uniform float drowsy,lidAngle;
+  shader.vertexShader=`uniform float closure;
+attribute vec3 foldedLid;
 varying vec2 vLid;
-attribute float templeX;
-`+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-  vLid=vec2(templeX,position.z);
-  if(drowsy>0.){
-    float x=templeX/${EYE_W};
-    float a=(.161*x*x+.018*x)*drowsy;
-    transformed.yz=mat2(cos(a),sin(a),-sin(a),cos(a))*position.yz;
-    // Return to socket space to ease the dome into a shallow lid.
-    vLid.y=transformed.y*cos(lidAngle)-transformed.z*sin(lidAngle);
-    float lift=min(.012,3.21*dot(vLid,vLid))*drowsy;
-    transformed.yz+=vec2(sin(lidAngle),cos(lidAngle))*lift;
-  }`);
-  shader.fragmentShader=`uniform float drowsy;
-uniform sampler2D grain;
+`+shader.vertexShader.replace('#include <beginnormal_vertex>',`
+  vec2 xy=mix(position.xy,foldedLid.xy,closure);
+  float r2=dot(xy,xy);
+  float dome=sqrt(${(EYE_RADIUS+.0009)**2}-r2);
+  vec3 objectNormal=normalize(vec3(xy,dome)-vec3(.018*foldedLid.z,0.,0.)*closure);
+`).replace('#include <begin_vertex>',`
+  vLid=vec2(xy.x*foldedLid.z,xy.y);
+  float radius=length(xy/vec2(${EYE_W},${EYE_H}));
+  float cheek=smoothstep(.85,1.11,radius)*(1.-smoothstep(-.019,.006,vLid.y));
+  vec3 transformed=vec3(xy,dome-closure*(.01165-min(.012,3.21*r2)-.0027*cheek));
+`);
+  shader.fragmentShader=`uniform sampler2D grain;
 varying vec2 vLid;
 `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-  if(drowsy>0.){
-    vec2 p=vLid;
-    p.y+=.0016*(texture2D(grain,vec2(4.*p.x,6.*p.y)).g-.5)-.11*p.x+3.2*p.x*p.x;
-    float fine=texture2D(grain,vec2(p.x+.32*p.y,p.y)*4.).r-.5;
-    float fold=texture2D(grain,vec2(6.9*p.y+.10*p.x,5.1*p.x)).r-.5;
-    float pore=texture2D(grain,vec2(6.*p.y,4.2*p.x)).g-.5;
-    float wrinkle=texture2D(grain,vec2(1.38*p.x+.22*p.y,1.81*p.y)).g-.5;
-    vec3 skin=vec3(.132,.132,.138)*(1.+.27*fine+.66*fold+.69*pore+.38*wrinkle);
-    skin*=1.-.39*smoothstep(.028,.058,abs(p.x));
-    float radius=length(vLid/vec2(${EYE_W},${EYE_H}));
-    float rim=smoothstep(.828,1.23,radius+.23*fold+.23*pore);
-    float edge=.025-.013*pow(abs(p.x)/.051,2.)-.056*p.x-p.y;
-    skin*=.49+.51*smoothstep(.002,.019,edge+.005*pore);
-    skin*=1.-.20*smoothstep(.007,.041,-p.y+.004*fold);
-    skin=mix(skin,vec3(.015,.012,.011),rim);
-    // Taper the grey skin into the fine cheek feathers.
-    float tips=texture2D(grain,vec2(p.x+.32*p.y,p.y-.48*p.x)*5.).r-.5;
-    float cheek=smoothstep(-.031,.020,p.x*.57-p.y-.009);
-    float fringe=smoothstep(.80,1.31,radius+.45*tips+.17*pore);
-    skin=mix(skin,vec3(.52,.49,.455)*(.98+1.42*tips),cheek*fringe);
-    skin*=1.-.64*smoothstep(.030,.041,p.y+.010*wrinkle);
-    diffuseColor.rgb=mix(diffuseColor.rgb,skin,drowsy);
-  }`);
+  vec2 p=vLid;
+  p.y+=.0016*(texture2D(grain,vec2(4.*p.x,6.*p.y)).g-.5)-.11*p.x+3.2*p.x*p.x;
+  float fine=texture2D(grain,vec2(p.x+.32*p.y,p.y)*4.).r-.5;
+  float fold=texture2D(grain,vec2(6.9*p.y+.10*p.x,5.1*p.x)).r-.5;
+  float pore=texture2D(grain,vec2(6.*p.y,4.2*p.x)).g-.5;
+  float wrinkle=texture2D(grain,vec2(1.38*p.x+.22*p.y,1.81*p.y)).g-.5;
+  vec3 skin=vec3(.146,.138,.134)*(1.+.32*fine+.83*fold+.76*pore+.51*wrinkle);
+  skin*=1.-.39*smoothstep(.028,.058,abs(p.x));
+  float radius=length(vLid/vec2(${EYE_W},${EYE_H}));
+  float rim=smoothstep(.828,1.23,radius+.23*fold+.23*pore);
+  float edge=.025-.013*pow(abs(p.x)/.051,2.)-.056*p.x-p.y;
+  skin*=.49+.51*smoothstep(.002,.019,edge+.005*pore);
+  skin*=1.-.14*smoothstep(.007,.041,-p.y+.004*fold);
+  skin=mix(skin,vec3(.015,.012,.011),rim);
+  // Taper the grey skin into the fine cheek feathers.
+  float tips=texture2D(grain,vec2(p.x+.32*p.y,p.y-.48*p.x)*5.).r-.5;
+  float cheek=smoothstep(-.022,.027,.67*vLid.x-vLid.y-.016+.012*tips);
+  float fringe=smoothstep(.883,1.172,radius+.107*tips+.031*pore);
+  float feather=cheek*fringe*(1.-smoothstep(-.011,.009,vLid.y));
+  float strand=texture2D(grain,vec2(vLid.y-.45*vLid.x, vLid.x)*3.5).r-.5;
+  skin=mix(skin,vec3(.018,.016,.019),smoothstep(.009,.026,vLid.y)*fringe);
+  skin*=1.-.64*smoothstep(.030,.041,p.y+.010*wrinkle);
+  diffuseColor.rgb=skin;`).replace('#include <opaque_fragment>',`
+  // Keep the soft grey skin from picking up too much of the warm key.
+  float light=dot(outgoingLight,vec3(.3,.59,.11));
+  outgoingLight=mix(outgoingLight,light*vec3(1.128,.976,.895),.85);
+  outgoingLight=mix(outgoingLight,vec3(.54,.50,.47)*(.95+1.03*strand),feather);
+  #include <opaque_fragment>`);
 };
 ringMat.onBeforeCompile=shader=>{
-  shader.uniforms.drowsy=drowsy;
-  shader.vertexShader=`uniform float drowsy;
+  shader.uniforms.closure=closure;
+  shader.vertexShader=`uniform float closure;
 attribute vec3 closedPosition, closedColor, closedNormal;
 attribute vec3 lift;
 `+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-  if(drowsy>0.){
+  if(closure>0.){
     // Follow the convex cornea instead of cutting through it mid-blink.
-    transformed=mix(position,closedPosition,drowsy)+lift*drowsy*(1.-drowsy);
+    transformed=mix(position,closedPosition,closure)+lift*closure*(1.-closure);
   }`).replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
-  if(drowsy>0.) objectNormal=normalize(mix(normal,closedNormal,drowsy));`)
+  if(closure>0.) objectNormal=normalize(mix(normal,closedNormal,closure));`)
   .replace('#include <color_vertex>',`#include <color_vertex>
-  if(drowsy>0.) vColor.rgb=mix(color,closedColor,drowsy);`);
+  if(closure>0.) vColor.rgb=mix(color,closedColor,closure);`);
 };
 sockets.forEach(socket=>{
   const {normal,across,up}=socket;
@@ -1631,26 +1633,15 @@ sockets.forEach(socket=>{
   const R=EYE_RADIUS;
   const globe=new THREE.Mesh(eyeGeo,eyeMat);
   pivot.add(globe); globes.push(globe);
-  const lidGeo=new THREE.SphereGeometry(R+.0009,40,20,0,2*Math.PI,0,Math.PI/2).rotateX(Math.PI/2);
-  const side=Math.sign(normal.x), lidCoords=[], lidColors=[], rimShadow=col('#3a2226'), lidSkin=col('#99666a');
-  for(let i=0;i<lidGeo.attributes.position.count;i++){
-    const z=lidGeo.attributes.position.getZ(i);
-    const x=lidGeo.attributes.position.getX(i);
-    lidCoords.push(x*side);
-    const c=rimShadow.clone().lerp(lidSkin,ss(.001,.014,z));
-    lidColors.push(c.r,c.g,c.b);
-  }
-  lidGeo.setAttribute('templeX',new THREE.Float32BufferAttribute(lidCoords,1));
-  lidGeo.setAttribute('color',new THREE.Float32BufferAttribute(lidColors,3));
-  const lid=new THREE.Mesh(lidGeo,lidMat);
-  lid.rotation.x=Math.PI;
-  pivot.add(lid);
-  lids.push(lid);
-  const upper=new THREE.Mesh(lidGeo,upperLidMat);
+
+  // The upper hemisphere rests behind the eye as in the open pose.
+  const upperGeo=new THREE.SphereGeometry(R+.0009,40,20,0,2*Math.PI,0,Math.PI/2).rotateX(Math.PI/2);
+  const upper=new THREE.Mesh(upperGeo,upperLidMat);
   upper.scale.setScalar(1.002);
   upper.rotation.x=-Math.PI;
   pivot.add(upper);
-  upperLids.push(upper);
+  const side=Math.sign(normal.x);
+  const lidEdge=[];
 
   // Shape the inner edge against the cornea and tuck the outer edge
   // under the surrounding dark feathers. A row of small, connected
@@ -1666,7 +1657,8 @@ sockets.forEach(socket=>{
   ];
   const closed=[],blushes=[],lifts=[];
   const crease=col('#642f3d'), rose=col('#be7980');
-  const ring=loft(48,360,(t,u)=>{
+  const rows=48, steps=360;
+  const ring=loft(rows,steps,(t,u)=>{
     const [r,h,blush,feather]=section(rim,t);
     const a=-Math.PI*2*u, sin=Math.sin(a), cos=Math.cos(a);
     // Space the beads by arc length around the oval. Let the width
@@ -1704,7 +1696,7 @@ sockets.forEach(socket=>{
     const cheek=ss(.08,-.51,sin)*ss(.23,.93,temple);
     const tips=ss(1.148,1.274,r+.091*(fringe-.5));
     c.lerp(FACE_K,feather).lerp(BELLY,tips*(.82*cheek+.116*down));
-    // Keep the rim above both rotating lids even at the widest section.
+    // Keep the rim above the cornea even at the widest section.
     const lid=Math.sqrt((R+.0014)**2-x*x-y*y)-EYE_DEPTH;
     const surface=Math.max(edge+h-.0015*ss(.902,.846,r),lid-.009*ss(.953,.84,r));
     // Roll the lid out over the globe at the temple.
@@ -1736,6 +1728,9 @@ sockets.forEach(socket=>{
     const peak=Math.max(0,1-((tBand-.55)/.47)**2-.51*(1-Math.cos(wave)));
     const sz=-.00084-.00018*(sx/EYE_W)**2-.00069*(sy/EYE_H)**2
       +.00084*ridge+.00029*peak*peak-.0029*ss(1.16,1.34,r);
+    // The lid starts just beneath the beads. Take both poses from
+    // the same row of the loop, all the way around the two corners.
+    if(t===.25) lidEdge.push({x,y,sx,sy});
     const folded=socket.point(sx,sy,sz).sub(NP);
     closed.push(folded.x,folded.y,folded.z);
     const rise=normal.clone().multiplyScalar(p.distanceToSquared(folded)/(2*R));
@@ -1762,6 +1757,19 @@ sockets.forEach(socket=>{
   ring.setAttribute('closedNormal',target.attributes.normal);
   ring.setAttribute('closedColor',new THREE.Float32BufferAttribute(blushes,3));
   ring.setAttribute('lift',new THREE.Float32BufferAttribute(lifts,3));
+
+  // Span the moving rim to a stationary ellipse underneath the down.
+  // The lower half unfolds up the cornea while the upper half stays short.
+  const foldedLid=[];
+  const lidGeo=loft(23,steps,(t,u)=>{
+    const {x,y,sx,sy}=lidEdge[Math.round(u*steps)];
+    const a=-Math.PI*2*u;
+    const ex=1.4*EYE_W*Math.cos(a), ey=1.4*EYE_H*Math.sin(a);
+    foldedLid.push(sx+(ex-sx)*t,sy+(ey-sy)*t,side);
+    const lx=x+(ex-x)*t, ly=y+(ey-y)*t;
+    return [new V3(lx,ly,Math.sqrt(R*R-lx*lx-ly*ly)),pink];
+  },lidMat,pivot);
+  lidGeo.setAttribute('foldedLid',new THREE.Float32BufferAttribute(foldedLid,3));
 });
 
 /* ---------- plant the feathers ----------
@@ -1985,6 +1993,9 @@ cv.addEventListener('pointermove',ev=>{
 /* ---------- animation ---------- */
 const clock=new THREE.Clock(), Y=new V3(0,1,0);
 const blink={t:-1,next:2,twice:false,closed:0};
+// The sleep animation eases up to the visible part of its travel.
+// A quick blink uses just that part so it starts moving immediately.
+const lidStart=.654;
 // Keep sleep separate from the user's puff and idle preferences. Each
 // transition starts at the current pose, even if interrupted mid-blink.
 let sleep=null;
@@ -1995,9 +2006,9 @@ function showHint(){
 }
 function setSleep(on){
   if(on === (sleep?.on ?? false)) return;
-  const start={blinkMix:sleep?.blinkMix??0,closed:blink.closed,fluff:sleep?.fluff??0,tuck:sleep?.tuck??0,
+  const start={closed:blink.closed,fluff:sleep?.fluff??0,tuck:sleep?.tuck??0,
     yaw:head.y,pitch:head.p,roll:head.r};
-  sleep={on,t:0,start,blinkMix:start.blinkMix,fluff:start.fluff,tuck:start.tuck};
+  sleep={on,t:0,start,fluff:start.fluff,tuck:start.tuck};
   blink.t=-1;
   $('bSleep').setAttribute('aria-pressed',on);
   showHint();
@@ -2006,10 +2017,8 @@ function updateSleep(dt){
   const {start,on}=sleep;
   sleep.t+=dt;
   const t=sleep.t, lerp=THREE.MathUtils.lerp;
-  sleep.blinkMix=lerp(start.blinkMix,1,ss(0,.32,t));
   if(on){
-    // Two long blinks with progressively smaller openings. Most of
-    // each rotating hemisphere is hidden until the last quarter turn.
+    // Two long blinks with progressively smaller openings.
     const close=lerp(start.closed,.72,ss(0,.35,t));
     blink.closed=lerp(close,1,ss(.35,.82,t))
       -.21*(ss(.94,1.36,t)-ss(1.58,2.10,t))
@@ -2040,24 +2049,19 @@ function updateBlink(dt){
     blink.closed=0;
     if(blink.t>=0){
       blink.t+=dt; const d=0.16, k=blink.t/d;
-      blink.closed=k<0.4?k/0.4:k<1?1-(k-0.4)/0.6:0;
+      // Let the margins touch briefly, even between display frames.
+      const travel=k<.4?k/.4:(1-k)/.6;
+      if(k<1) blink.closed=THREE.MathUtils.lerp(lidStart,1,Math.min(1,travel/.94));
       if(k>=1){ if(blink.twice){ blink.twice=false; blink.t=0; } else { blink.t=-1; blink.next=env.time+1.5+rnd()*4.5; } }
     }
   }
-  const c=blink.closed;
-  const mix=sleep?.blinkMix??0;
-  drowsy.value=mix*ss(.654,1,c);
-  const lower=THREE.MathUtils.lerp(1.84,1.88,mix);
-  const upper=1.33*(1-mix);
-  lidAngle.value=Math.PI-lower*c;
-  for(let i=0;i<lids.length;i++){
-    // Retract the cornea behind the rising lid. At full closure
-    // even a grazing camera must see no globe or reflection.
-    globes[i].position.z=-.016*drowsy.value;
-    globes[i].visible=drowsy.value<1;
-    lids[i].position.z=-.01165*drowsy.value;
-    lids[i].rotation.x=lidAngle.value;
-    upperLids[i].rotation.x=-Math.PI+upper*c;
+  const fold=ss(lidStart,1,blink.closed);
+  closure.value=fold;
+  lidMat.visible=fold>0;
+  eyeMat.visible=fold<1;
+  for(const globe of globes){
+    // Retract the cornea behind the lid as it flattens.
+    globe.position.z=-.016*fold;
   }
 }
 function updateHead(dt){
