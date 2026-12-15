@@ -1,0 +1,133 @@
+"""Cut the sampling sculpt at the rump and build individual tail feathers.
+
+The fan sweeps in a common plane about twelve independent insertions.
+Their order along NORMAL is invariant under that rotation. The shafts,
+web curvature and both faces fit within the space between adjacent layers.
+"""
+import numpy as np
+from feet import ease, unit
+
+NORMAL = unit(np.array([0., .91, -.414]))
+ALONG = np.array([0., NORMAL[2], -NORMAL[1]])
+ACROSS = np.array([1., 0., 0.])
+ROOT = .098
+MID = -.028
+
+
+def rump(rig, points, faces):
+    """Close the cut with short rings blending into the pygostyle.
+
+    Weld only for finding the cut loop. Return source indices so the page
+    can transport its outer rim through the same perch fit as the flank.
+    """
+    cut = points[faces, 2].mean(1) < -.594
+    edges = np.concatenate([faces[cut][:, [j, (j+1) % 3]] for j in range(3)])
+    _, weld = np.unique(points, axis=0, return_inverse=True)
+    ids = weld.ravel()[edges]
+    _, first, count = np.unique(np.sort(ids, axis=1), axis=0, return_index=True, return_counts=True)
+    border = first[count == 1]
+    links = {a: (b, i) for (a, b), i in zip(ids[border], edges[border, 0])}
+    src = []
+    key = next(iter(links))
+    while key in links:
+        key, i = links.pop(key)
+        src.append(int(i))
+    assert not links and len(src) == len(border)
+    v = points[src].astype(float)
+    # Travel clockwise around the posterior cut. Even out irregular
+    # spacing over the last few rings before closing on the root plane.
+    center = np.array([0, -.317, -.594])
+    theta = np.unwrap(np.arctan2((v-center)[:, 1], v[:, 0]))
+    assert theta[-1] < theta[0]-6
+    uniform = np.arange(len(src))*(-2*np.pi/len(src))
+    a = uniform+np.mean(theta-uniform)
+    origin = rig.joints['Pygostyle'][2]+ROOT*ALONG+MID*NORMAL
+    end = origin + .111*np.cos(a[:, None])*ACROSS + (.004+.061*np.sin(a[:, None])-.014*np.cos(a[:, None])**2)*NORMAL
+    steps = 7
+    u = np.arange(steps+1)[:, None, None]/steps
+    p = (1-u)*v+u*end
+    p += .001*np.sin(np.pi*u)*np.cos(a[:, None])*ACROSS
+    p = np.vstack((p.reshape(-1, 3), origin))
+    t = np.repeat(u.ravel(), len(v))
+    w = np.r_[t, 1.]
+    j = np.arange(len(v)*steps)
+    k = j+1-(j % len(v) == len(v)-1)*len(v)
+    rim = np.arange(len(v)*steps, len(p)-1)
+    f = np.vstack((np.c_[j, k, j+len(v)], np.c_[k, k+len(v), j+len(v)],
+                   np.c_[rim, np.roll(rim, -1), np.full(len(rim), len(p)-1)]))
+    shade = ease(-.12, -.65, np.tile(np.sin(a), steps+1))
+    c = [.024, .023, .026]+np.r_[shade, 0.][:, None]*[.80, .745, .68]
+    info = {'source': src*(steps+1)+src[:1], 'rings': steps+1}
+    return faces[~cut], p, c, f, rig.pack({'Trunk': 1-w, 'Pygostyle': w}), info
+
+
+def feathers(rig):
+    """Closed lenticular shells. The covers dress the top and bottom of
+    the common root plane. All positions are in the perched bind frame."""
+    origin = rig.joints['Pygostyle'][2]
+    xyz, colors, bindings, faces, web, tips, names = [], [], [], [], [], [], []
+    # More stations near the rounded tips, more columns over the rachis.
+    rows = 19
+    t = np.sin(np.linspace(0, np.pi/2, rows))[:, None]
+    s = np.array([[-1., -.76, -.43, -.09, -.038, 0., .038, .09, .43, .76, 1.]])
+    cols = s.size
+    size = rows*cols
+    grid = np.arange(size).reshape(rows, cols)
+    a = grid[:-1, :-1].ravel()
+    top = np.vstack((np.c_[a, a+1, a+cols], np.c_[a+1, a+cols+1, a+cols]))
+    # Bridge both faces around their entire perimeter.
+    edge = np.r_[grid[0, :-1], grid[:-1, -1], grid[-1, :0:-1], grid[:0:-1, 0]]
+    b = np.roll(edge, -1)
+    shell = np.vstack((top, size+top[:, ::-1], np.c_[edge, edge+size, b],
+                       np.c_[b, edge+size, b+size]))
+
+    def vane(name, joint, x, d, h, width, tint, up=1):
+        index = len(names)
+        names.append(name)
+        faces.append(shell+index*2*size)
+        bindings.append(rig.pack({joint: np.ones(2*size)}))
+        camber = (.00176 if index<12 else .00116)*(1-s*s)*ease(0, .020, width)
+        shaft = np.exp(-(s/.043)**2)*(1-.87*t)
+        half = .00017+.00018*(1-s*s)
+        mid = origin+(x+s*width)[..., None]*ACROSS+d[..., None]*ALONG
+        mid += (h+up*camber)[..., None]*NORMAL
+        for side in (1, -1):
+            relief = .00067 if side == up else .00022
+            layer = mid+side*(half+relief*shaft)[..., None]*NORMAL
+            xyz.append(layer.reshape(-1, 3))
+            color = (1+.21*shaft-.14*s*s+.052*np.sin(index*2.7))[..., None]*tint
+            colors.append(color.reshape(-1, 3))
+            web.append(np.stack(np.broadcast_arrays(s, t, index), -1).reshape(-1, 3))
+
+    for i in range(12):
+        g = (i-5.5)/5.5
+        # Central pair above their neighbours. One extra half-step
+        # separates the left and right inner vanes at the midline.
+        rank = 2*min(i, 11-i)+(i < 6)
+        h = MID+.00316*(rank-5.5)
+        tip = .595-.031*g*g-.036*np.exp(-(g/.225)**2)
+        d = ROOT+.00005+(tip-ROOT-.00005)*t
+        x = g*(.056+.016*t+.005*np.sin(np.pi*t))
+        width = (.026+.025*ease(0, .185, t))*np.sqrt(1-.996*np.maximum(0, (t-.836)/.164)**2)
+        width = width*(1-.11*g*s)
+        tips.append(i*2*size+size-1-cols//2)
+        vane('Tail'+str(i), 'Tail'+str(i), x, d, h, width, [.030, .029, .033])
+
+    for sign, prefix in ((1, 'Upper'), (-1, 'Under')):
+        for i in range(9):
+            g = (i-4)/4
+            length = (.211-.043*g*g if sign == 1 else .169-.082*g*g)
+            d = ROOT+.00005+length*t
+            x = g*(.085-.002*t)
+            width = (.023+.006*ease(0, .33, t))*np.sqrt(1-.992*np.maximum(0, (t-.62)/.38)**2)
+            if abs(i-4) == 1:
+                width = np.where(s*g<0, np.minimum(width, .018), width)
+            h = MID+sign*(.0204+.00236*(4-abs(i-4)))
+            tint = np.array([.031, .030, .034])
+            if sign < 0:
+                tint = tint+ease(1, .42, abs(g))*np.array([.812, .756, .694])
+            vane(prefix+str(i), 'Pygostyle', x, d, h, width, tint, sign)
+
+    info = {'feathers': names, 'verticesPerFeather': 2*size, 'tips': tips}
+    return (np.vstack(xyz), np.vstack(colors), np.vstack(faces),
+            np.vstack(bindings), np.vstack(web), info)

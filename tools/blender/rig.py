@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from feet import ease, feet, unit
 from wings import wing
+from tail import feathers as tail_feathers, rump
 
 MODEL = HERE.parents[1]/'model/mona.glb'
 SIDES = (('R', -1), ('L', 1))
@@ -124,11 +125,6 @@ class Rig:
         faces[onwing] = remap[faces[onwing]]
         pts = points[source]
         skin, mantle, down = self.mantle(pts)
-        fan = ease(-.595, -.82, pts[:, 2])  # caudal to the folded wing seam
-        tail = fan > 0
-        # The closed rump/core travels with the pygostyle. Only the
-        # individual vanes span the fan, never a membrane between them.
-        skin[tail] = self.pack(dict(Trunk=1-fan[tail], Pygostyle=fan[tail]))
         wings = []
         for side, sign in SIDES:
             tris = faces[onwing & (sign*x > 0)]
@@ -233,7 +229,8 @@ def bind(blob, meta):
     for _, idx, _ in wings:
         covered[idx] = True
     mesh['extras']['sculptIndex'] = prim['indices']
-    prim['indices'] = put(faces[~covered[faces[:, 0]]].ravel(), 'SCALAR', '<u4')
+    trunk, cap, coat, rings, roots_, rim = rump(rig, points[source], faces[~covered[faces[:, 0]]])
+    prim['indices'] = put(trunk.ravel(), 'SCALAR', '<u4')
     attr.update(weights(skin), _MANTLE=put(mantle, 'SCALAR'), _DOWN=put(down, 'SCALAR'))
     nodes = doc['nodes'] = [dict(name='Plumage', mesh=0, skin=0)]
     roots = doc['scenes'][0]['nodes'] = [0]
@@ -303,6 +300,13 @@ def bind(blob, meta):
         doc['meshes'][-1]['extras'] = info
         doc['meshes'][-1]['primitives'][0]['attributes'].update(_BED=put(bed), _WEB=put(web))
         doc['materials'][-1]['doubleSided'] = True
+
+    surface('Rump', cap, normals(cap, rings), coat, rings, roots_)
+    doc['meshes'][-1]['extras'] = rim
+    tail, color, shells, bindings, web, info = tail_feathers(rig)
+    surface('Rectrices', tail, normals(tail, shells), color, shells, bindings)
+    doc['meshes'][-1]['extras'] = info
+    doc['meshes'][-1]['primitives'][0]['attributes']['_WEB'] = put(web)
 
     offset = len(nodes)
     inv = []
