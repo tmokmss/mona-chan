@@ -864,20 +864,26 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
 // One field of short, dark barbs crosses the rump, the socket seam
 // and the bases of the upper tail coverts in the same bind coordinates.
+const rumpRoot=bindPoint(bones.Pygostyle).add(new V3(...bones.Pygostyle.userData.tip));
+const tailNormal=new V3(...asset('Rectrices').userData.normal);
+shellU.uRumpRoot={value:rumpRoot};
+shellU.uRumpNormal={value:tailNormal};
 const RUMP_GLSL=`
+uniform vec3 uRumpRoot,uRumpNormal;
 varying vec3 vRump;
 vec3 rumpDown(vec3 c,vec3 light,sampler2D grain){
-  vec2 yz=vRump.yz+vec2(.259,.56);
-  float high=dot(yz,vec2(.91,-.414)), d=dot(yz,vec2(-.414,-.91));
-  if(d<-.182||d>.213||high<-.048||abs(vRump.x)>.182) return c;
-  float u=vRump.x*(1.+.85*d);
-  vec2 f=texture2D(grain,vec2(u*2.7,d*2.45)).rg-.5;
-  float phase=151.*u+3.*d+1.16*f.r;
-  float spread=d+.043*f.g+.015*sin(phase*1.4);
-  float mask=smoothstep(-.18,-.046,spread)*(1.-smoothstep(.088,.204,spread))
-    *smoothstep(-.048,.008,high)*(1.-smoothstep(.071,.128,abs(vRump.x)));
-  vec3 down=vec3(.041,.042,.042)*(1.+.112*cos(phase)+.97*f.r+.53*f.g);
-  return mix(c,down*mix(light,vec3(.96),.62),mask);
+  vec2 yz=vRump.yz-uRumpRoot.yz;
+  float high=dot(yz,uRumpNormal.yz), d=dot(yz,uRumpNormal.zy*vec2(1.,-1.));
+  if(d<-.22||d>.21||high<-.008||abs(vRump.x)>.17) return c;
+  float u=vRump.x*(1.-.48*d);
+  vec2 f=texture2D(grain,vec2(u*2.8,d*2.1)).rg-.5;
+  float phase=184.*u+5.*d+1.35*f.r;
+  float spread=d+.033*f.g+.014*sin(phase*1.4);
+  float mask=smoothstep(-.217,-.085,spread)*(1.-smoothstep(.052,.174,spread))
+    *smoothstep(-.008,.019,high)*(1.-smoothstep(.074,.126,abs(vRump.x)));
+  vec3 down=vec3(.041,.042,.042)*(1.+.103*cos(phase)+.95*f.r+.48*f.g);
+  float glint=smoothstep(.012,.112,abs(d));
+  return mix(c,down*mix(vec3(.95),light,.09+.32*glint),mask);
 }`;
 const SVS=`varying vec3 vRump;
 
@@ -2420,7 +2426,6 @@ skinGeo.setIndex(trunkIndex);
 // End the solid body at the rump. Carry the cut ring through the same
 // posture fit as the flank, fading out at the feather insertions.
 const rump=asset('Rump'), rectrices=asset('Rectrices');
-const tailNormal=new V3(...rectrices.userData.normal);
 // Wind and touch lift the stack together. Independent random lifts
 // would let a lower shaft spring through its neighbour.
 const tailSpring={angle:0,speed:0};
@@ -2463,7 +2468,7 @@ function liftTail(dt){
     const edge=i>=last*count && i<rings*count;
     p.fromBufferAttribute(normal,edge ? (last-1)*count+i%count : i);
     const side=ss(.092,.013,Math.abs(position.getX(i)));
-    delta.copy(tailNormal).multiplyScalar(position.getY(i)>-.259 ? 1 : -1);
+    delta.copy(tailNormal).multiplyScalar(position.getY(i)>rumpRoot.y ? 1 : -1);
     p.lerp(delta,.86*side*k).lerp(dir.fromBufferAttribute(skinGeo.attributes.normal,j),ss(.4,0,k)).normalize();
     normal.setXYZ(i,p.x,p.y,p.z);
   }
@@ -3036,14 +3041,14 @@ function rangePose(name){
   }else if(name==='stand'){
     standOnOneFoot();
   }else if(name==='fan'||name==='flick'){
-    bones.Pygostyle.rotation.x=(name==='fan' ? -.236 : .566)*poseAmount;
+    bones.Pygostyle.rotation.x=(name==='fan' ? -.316 : .44)*poseAmount;
     if(name==='fan'){
       // A single rotation per feather, including the calamus. The
       // shorter upper/lower pairs slide over the opening tail.
       for(let i=0;i<12;i++)
         bones['Tail'+i].quaternion.setFromAxisAngle(tailNormal,-.566*poseAmount*(i-5.5)/5.5);
       for(let i=0;i<9;i++)
-        bones['Covert'+i].quaternion.setFromAxisAngle(tailNormal,-.238*poseAmount*(i-4)/4);
+        bones['Covert'+i].quaternion.setFromAxisAngle(tailNormal,-.465*poseAmount*(i-4)/4);
     }
   }
 }
@@ -3163,7 +3168,7 @@ function scratchBody(a){
   pelvis.position.copy(origin).sub(gripR).applyQuaternion(pelvis.quaternion).add(gripR);
   pelvis.position.x+=(.172+.006*arch)*load-.159*swing;
   pelvis.position.y-=(.077+.111*arch)*load+.01*swing;
-  bones.Pygostyle.rotation.x=.534*flick;
+  bones.Pygostyle.rotation.x=.41*flick;
   scratchWing('L',drop,flare);
   scratchWing('R',0,flare);
   const trunk=pelvis.quaternion.clone().multiply(pose.quaternion);
