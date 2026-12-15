@@ -317,8 +317,118 @@ class BodyField:
 TAIL_LIMITS = {
     'root_radius': .045, 'pin_error': .002, 'rigid_error': .0002,
     'gap_variation_deg': 1., 'ledge_length': .032, 'ledge_rise': .003,
-    'min_covert_follow': .35,
+    'min_covert_follow': .35, 'shaft_deviation': .00002, 'shape_error': .00002,
+    'root_body_gap': .001, 'column_length': .032,
 }
+
+
+def shaft_shape(web, shafts, cols):
+    """Measure straightness in 3D, then compare *both* faces in a local
+    orthonormal frame. No fitting of scale, taper or station spacing."""
+    def unit(v):
+        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
+
+    axis = shafts[:, -1] - shafts[:, 0]
+    along = unit(axis)
+    offsets = shafts - shafts[:, :1]
+    bow = np.linalg.norm(np.cross(offsets, along[:, None]), axis=-1).max(axis=1)
+    surface = web.reshape(len(web), 2, -1, cols, 3).mean(axis=1)
+    row = surface[:, surface.shape[1]//2]
+    up = unit(np.cross(row[:, -1] - row[:, 0], along))
+    frame = np.stack((np.cross(along, up), up, along), axis=-1)
+    local = (web - shafts[:, :1]) @ frame
+    error = np.linalg.norm(local-local[:1], axis=-1).max(axis=1)
+    return {
+        'shaft_deviation': float(bow.max()),
+        'shaft_deviations': bow.tolist(),
+        'shaft_lengths': np.linalg.norm(axis, axis=1).astype(float).round(7).tolist(),
+        'shape_error': float(error.max()),
+        'shape_errors': error.tolist(),
+    }
+
+
+def root_gaps(roots, triangles):
+    """Exact point-to-triangle distance on the posed rump, including
+    the interiors of the triangles that close the insertion disk."""
+    a, b, c = triangles.astype(float, copy=False).transpose(1, 0, 2)
+    normal = np.cross(b-a, c-a)
+    area = np.linalg.norm(normal, axis=1)
+    normal /= np.maximum(1e-20, area[:, None])
+    inside = area[None, :] > 1e-20
+    best = np.full((len(roots), len(a)), np.inf)
+    for u, v in ((a, b), (b, c), (c, a)):
+        edge, rel = v-u, roots[:, None]-u
+        inside = inside & (np.einsum('ijk,jk->ij', rel, np.cross(normal, edge)) >= 0)
+        t = np.einsum('ijk,jk->ij', rel, edge)/np.maximum(1e-20, (edge*edge).sum(axis=1))
+        best = np.minimum(best, np.linalg.norm(rel - t.clip(0, 1)[..., None]*edge, axis=2))
+    plane = abs(np.einsum('ijk,jk->ij', roots[:, None]-a, normal))
+    return np.where(inside, plane, best).min(axis=1)
+
+
+def slice_edges(xy, faces, first, last, step=.001):
+    """Sample the lower and upper outlines on a shared integer grid."""
+    edges = np.vstack((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
+    a, b = xy[edges].transpose(1, 0, 2)
+    width = b[:, 0] - a[:, 0]
+    lo = np.maximum(first, np.ceil(np.minimum(a[:, 0], b[:, 0])/step).astype(int))
+    hi = np.minimum(last, np.floor(np.maximum(a[:, 0], b[:, 0])/step).astype(int))
+    counts = np.where(abs(width) > 1e-9, np.maximum(0, hi-lo+1), 0)
+    i = np.repeat(np.arange(len(counts)), counts)
+    x = np.arange(len(i)) + (lo + counts - counts.cumsum())[i]
+    y = a[i, 1] + (x*step - a[i, 0]) * (b[i, 1] - a[i, 1])/width[i]
+    left = np.full(last-first+1, np.inf)
+    right = -left
+    np.minimum.at(left, x-first, y)
+    np.maximum.at(right, x-first, y)
+    return np.stack((left, right), axis=1)
+
+
+def column_length(xy, rump, feathers, start, full_fan=False):
+    """Each margin may drift at most .006 across a parallel-sided run.
+    When fully open also test the combined outline through the proximal
+    half of the fan, so coverts hiding a straight tube still count."""
+    first = int(np.ceil(start*1000))
+    end = xy[rump, 0].max(initial=start)
+    if full_fan:
+        end = max(end, (start + xy[feathers, 0].max())/2)
+    last = int(np.floor(end*1000))
+    if last <= first:
+        return 0.
+    solid = slice_edges(xy, rump, first, last)
+    web = slice_edges(xy, feathers, first, last)
+    if full_fan:
+        margins = np.c_[np.minimum(solid[:, 0], web[:, 0]), np.maximum(solid[:, 1], web[:, 1])]
+    else:
+        # A folded stack can have parallel sides. Only flag exposed tissue.
+        margins = solid
+        margins[(web[:, 0] <= solid[:, 0]) | (web[:, 1] >= solid[:, 1])] = np.nan
+    left = longest = 0
+    for right, pair in enumerate(margins):
+        if not np.isfinite(pair).all():
+            left = right + 1
+            continue
+        while np.ptp(margins[left:right+1], axis=0).max() > .006:
+            left += 1
+        longest = max(longest, right-left)
+    return longest/1000
+
+
+def attachment(p, roots, rump, wings, feathers, full_fan):
+    gaps = root_gaps(roots, p[rump])
+    columns = {}
+    # The patch starts on the broad belly, well forward of the folded
+    # wings' tips. Its seam against the flank is not a free tail edge,
+    # even where it projects below the wings in the rear view.
+    past_tips = rump[p[rump, 2].mean(axis=1) < p[wings, 2].min()]
+    for view, axis in [('rear', 1), ('top', 2)]:
+        xy = np.column_stack((-p[:, axis], p[:, 0]))
+        columns[view] = column_length(xy, past_tips, feathers, xy[wings, 0].max(), full_fan)
+    return {
+        'root_body_gap': float(gaps.max()),
+        'root_body_gaps': gaps.round(7).tolist(),
+        'column_length': max(columns.values()),
+        'columns': columns,
+    }
 
 
 def fan_ledge(xy, faces, start):
@@ -328,23 +438,9 @@ def fan_ledge(xy, faces, start):
     longitudinal coordinate on a slice belongs to an edge. Ignore the
     central strip hidden by the rump and test both sides independently.
     """
-    edges = np.vstack((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
-    a, b = xy[edges].transpose(1, 0, 2)
-    width = b[:, 0] - a[:, 0]
-    keep = (abs(width) > 1e-9) & (np.maximum(abs(a[:, 0]), abs(b[:, 0])) >= start)
-    if not keep.any():
-        return 0.
-    a, b, width = a[keep], b[keep], width[keep]
     step = .001
-    lo = np.ceil(np.minimum(a[:, 0], b[:, 0])/step).astype(int)
-    hi = np.floor(np.maximum(a[:, 0], b[:, 0])/step).astype(int)
-    counts = hi - lo + 1
-    i = np.repeat(np.arange(len(counts)), counts)
-    x = np.arange(len(i)) + (lo + counts - counts.cumsum())[i]
-    y = a[i, 1] + (x*step - a[i, 0]) * (b[i, 1] - a[i, 1])/width[i]
     extent = int(np.ceil(np.max(abs(xy[:, 0]))/step))
-    outline = np.full(2*extent + 1, np.inf)
-    np.minimum.at(outline, x + extent, y)
+    outline = slice_edges(xy, faces, -extent, extent, step)[:, 0]
     longest = 0
     for side in (outline[extent:], outline[extent::-1]):
         y = side[int(np.ceil(start/step)):]
@@ -390,6 +486,7 @@ def tail_checks(info, faces, bones, bind, posed, fan):
     gaps = np.degrees(np.diff(np.unwrap(direction, axis=1), axis=0))
     radius = np.linalg.norm(roots - posed['pygostyleTip'], axis=1)
     result = {
+        **shaft_shape(shell[ids], shafts[ids], cols),
         'root_radius': float(radius.max()),
         'root_radii': radius.round(6).tolist(),
         'pin_error': float(np.linalg.norm(roots-pivots, axis=1).max()),
@@ -397,7 +494,8 @@ def tail_checks(info, faces, bones, bind, posed, fan):
         'gap_variation_deg': float(np.ptp(gaps, axis=1).max()),
         'gaps_deg': {k: gaps[:, j].round(3).tolist() for k, j in [('root', 0), ('tip', -1)]},
     }
-    flags = [k for k in ('root_radius', 'pin_error', 'rigid_error', 'gap_variation_deg')
+    flags = [k for k in ('root_radius', 'pin_error', 'rigid_error', 'gap_variation_deg',
+                         'shaft_deviation', 'shape_error')
              if result[k] > TAIL_LIMITS[k]]
     if fan:
         result['ledge_length'] = fan_ledge(xy.reshape(-1, 2), faces-faces.min(),
@@ -448,6 +546,7 @@ class Review:
         self.source = np.array(source)
         w = array(topo['mantle'], cols=1).ravel()[self.source[shell]].mean(axis=1)
         z = rest[shell, 2].mean(axis=1)
+        self.rump = faces['Rump']
         self.shell = shell
         self.height = np.ptp(rest[np.unique(shell[z > -0.43]), 1])
         parts = {
@@ -567,9 +666,13 @@ class Review:
             self.contact_cache[key] = tail_contacts(p, self.shell, self.wings, feathers, self.feathers)
         tail_stats = self.contact_cache[key]
         fan_stats = None
-        if name.startswith(('fan', 'flick')):
+        if name == 'rest' or name.startswith(('fan', 'flick')):
             fan_stats, roots = tail_checks(self.feathers, feathers, self.bones, self.neutral, data,
                                            name.startswith('fan'))
+            fan_stats.update(attachment(p, roots, self.rump, self.wings, feathers, name == 'fan'))
+            for k in ('root_body_gap', 'column_length'):
+                if fan_stats[k] > TAIL_LIMITS[k]:
+                    fan_stats['flags'].append(k)
             flags.extend('tail ' + k for k in fan_stats['flags'])
             if fan_stats['flags']:
                 markers.append(('limit', roots))
@@ -795,6 +898,10 @@ def main():
             'sdf': 'Trunk field transported by nearest patch. Extra depth discounts rest contact.',
             'limits': 'Advisory excursions from bind. Skull orientation measured in the trunk frame.',
             'tail_motion': 'Posed shell vs bone, shaft gaps along the rachis, and outer covert yaw relative to outer rectrix. Ledges measured beyond folded width in the tail plane.',
+            'shaft_deviation': 'Farthest 3D shaft midpoint from its root-tip line.',
+            'shape_error': 'Maximum shell displacement vs Tail0 after rigid shaft alignment.',
+            'root_body_gap': 'Distance to nearest posed rump triangle, maximum across all roots.',
+            'columns': 'Parallel margins past wing tips in rear/top projections. Includes web in full fan.',
             'rectrix_span': 'Lateral span across twelve posed shaft tips.',
             'pin_error': 'Largest standing digit endpoint displacement during a one-foot pose.',
         },

@@ -4,7 +4,15 @@ import base64
 import unittest
 
 import numpy as np
-from rig import Region, fan_ledge, orientation_checks, profile, tail_checks
+from rig import (
+    Region,
+    column_length,
+    fan_ledge,
+    orientation_checks,
+    profile,
+    root_gaps,
+    tail_checks,
+)
 from scipy.spatial.transform import Rotation
 from wing_contacts import contacts, crossings, tail_contacts
 
@@ -20,6 +28,25 @@ class RigTests(unittest.TestCase):
             xy[1, 1] = .23
             self.assertLess(fan_ledge(xy, faces, .11), .01)
 
+    def test_tail_columns_and_flush_insertions(self):
+        disk = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]])
+        # Closest approach to the interior, edge and corner respectively.
+        pts = np.array([[.3, .3, .00013], [.5, -.02, 0], [-.3, -.4, 0]])
+        np.testing.assert_allclose(root_gaps(pts, disk), [.00013, .02, .5])
+
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        xy = np.array([[0, -.1], [.10, -.1], [.10, .1], [0, .1],
+                       [.09, -.08], [.40, -.35], [.40, .35], [.09, .08]])
+        self.assertGreater(column_length(xy, faces, faces+4, .03), .05)
+        # A flare from the belly itself should interrupt the two parallel edges.
+        xy[[1, 2], 1] *= .5
+        self.assertLess(column_length(xy, faces, faces+4, .03, True), .02)
+        # A layer of coverts can hide the solid yet still form a column.
+        xy[[4, 7], 0] = 0
+        xy[4:, 1] = [-.12, -.12, .12, .12]
+        self.assertEqual(column_length(xy, faces, faces+4, .03), 0.)
+        self.assertGreater(column_length(xy, faces, faces+4, .03, True), .1)
+
     def test_tail_follows_hinges_and_detects_a_bent_shaft_or_frozen_coverts(self):
         names = [f'Tail{i}' for i in range(12)] + ['Upper0', 'Upper8', 'Under0', 'Under8']
         bones = names + ['Pygostyle']
@@ -30,13 +57,15 @@ class RigTests(unittest.TestCase):
         faces = np.array([[0, 1, 3], [1, 4, 3]])
         angles = np.r_[np.linspace(.5, -.5, 12), [.4, -.4]*2, 0.]
 
-        def sample(amount, bend=False, fixed=False, detached=False):
+        def sample(amount, bend=False, fixed=False, detached=False, wider=False):
             matrix = Rotation.from_rotvec(np.c_[angles*0, angles*amount, angles*0]).as_matrix()
             transforms = np.tile(np.eye(4), (len(bones), 1, 1))
             transforms[:, :3, :3] = matrix
             verts = web @ matrix[:-1].transpose(0, 2, 1)
             if bend:
                 verts[2, [4, 13], 0] += .035
+            if wider:
+                verts[5, [3, 12], 0] -= .004
             if detached:
                 verts[3, :, 2] += .08
             if fixed:
@@ -54,6 +83,9 @@ class RigTests(unittest.TestCase):
         self.assertEqual(flags(), [])
         self.assertIn('rigid_error', flags(bend=True))
         self.assertIn('gap_variation_deg', flags(bend=True))
+        self.assertIn('shaft_deviation', flags(bend=True))
+        self.assertIn('shape_error', flags(wider=True))
+        self.assertNotIn('shaft_deviation', flags(wider=True))
         self.assertIn('coverts', flags(fixed=True))
         self.assertIn('root_radius', flags(detached=True))
         self.assertIn('pin_error', flags(detached=True))
