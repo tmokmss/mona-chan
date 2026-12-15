@@ -19,6 +19,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 from score import GL_ARGS, HERE, prep, still_pose
+from wing_contacts import contacts
 
 # Include the four drawings, the short load/release transitions and the
 # late stretch where the throat and leading claw come closest to the breast.
@@ -66,6 +67,7 @@ LABELS = {
     'stand': 'One foot',
     'fan': 'Tail fan',
     'flick': 'Tail flick',
+    **{f'spread_{n}': f'Spread {n}%' for n in (15, 33, 50, 75)},
 }
 # (action, 60 Hz ticks since last sample, name). Empty names only advance time.
 MOTIONS = [
@@ -286,9 +288,7 @@ class BodyField:
         doc = json.loads(blob[20 : 20 + length])
         pos = doc['meshes'][0]['primitives'][0]['attributes']['POSITION']
         acc = doc['accessors'][pos]
-        offset = (
-            28 + length + doc['bufferViews'][acc['bufferView']]['byteOffset'] + acc.get('byteOffset', 0)
-        )
+        offset = 28 + length + doc['bufferViews'][acc['bufferView']]['byteOffset'] + acc.get('byteOffset', 0)
         raw = np.frombuffer(blob, '<f4', acc['count'] * 3, offset).reshape(-1, 3)
         self.trunk = np.unique(trunk)
         self.base = raw[source[self.trunk]]
@@ -327,12 +327,9 @@ class Review:
         self.weights = np.vstack(self.weights)
         self.surfaces = list(faces)
         self.rest = rest = self.positions(neutral)
-        wing_id = np.zeros(len(rest), int)
-        for sign, side in enumerate('LR', 1):
-            wing_id[topo['geometry']['Flank' + side]['source']] = sign
+        self.cards, self.contact_cache = {}, {}
         body = faces['Plumage']
-        side_id = wing_id[body[:, 0]]
-        shell = np.vstack((body[side_id == 0], faces['FlankL'], faces['FlankR']))
+        shell = np.vstack((body, faces['FlankL'], faces['FlankR']))
         self.source = np.array(source)
         w = array(topo['mantle'], cols=1).ravel()[self.source[shell]].mean(axis=1)
         z = rest[shell, 2].mean(axis=1)
@@ -347,11 +344,11 @@ class Review:
         legs = faces['Feet']
         self.probes = {}
         for sign, side in enumerate('LR', 1):
-            panel = body[side_id == sign]
-            parts['wing' + side] = np.vstack((panel, faces['Lining' + side]))
+            self.cards[side] = np.unique(faces['Flights' + side]).reshape(
+                topo['geometry']['Flights' + side]['grid']
+            )
             parts['flights' + side] = faces['Flights' + side]
             parts['leg' + side] = legs[np.sign(rest[legs[:, 0], 0]) == (1 if side == 'L' else -1)]
-            self.probes['wing' + side] = np.unique(panel)
             self.probes['flights' + side] = np.unique(faces['Flights' + side])
             # The proximal bones should be inside. Check them separately
             # for *exposure*, never penalize them for being buried.
@@ -393,14 +390,23 @@ class Review:
         transform = self.vertex_frames(data) @ self.inv
         stats, flags, markers = {}, [], []
         for label, part in self.regions.items():
-            if label.startswith('flights') and 'Flights' + label[-1] not in data['visible']:
-                continue
             base, area0, vol0 = self.reference[label]
             normal, area, volume = part.measure(p)
             # Compare the oriented face with the transported neutral normal,
             # so turning a rigid part through 180 degrees is not a flip.
             f = part.f
             expected = sum(np.einsum('ijk,ik->ij', transform[f[:, i]], base) for i in range(3))
+            if label.startswith('flights'):
+                # A web curls around the ribs and uncurls into the fan. Compare
+                # each rendered triangle to its own wider strip, transporting
+                # the two material axes across several adjacent rows/columns.
+                grid = self.cards[label[-1]]
+                r, c = np.indices(grid.shape[1:])
+                v = p[grid]
+                across = v[:, r, (c + 2).clip(max=c.max())] - v[:, r, (c - 2).clip(min=0)]
+                along = v[:, (r + 2).clip(max=r.max()), c] - v[:, (r - 2).clip(min=0), c]
+                axis = np.cross(across, along).reshape(-1, 3)
+                expected = axis[f - grid.min()].sum(axis=1) * (1 if label.endswith('L') else -1)
             valid = area0 > 1e-9
             flipped = ((normal * expected).sum(axis=1) < 0) & valid
             collapsed = (area < 0.02 * area0) & valid
@@ -422,6 +428,23 @@ class Review:
                 flags.append('volume ' + label)
                 markers.append(('volume', p[np.unique(f)].mean(axis=0, keepdims=True)))
 
+        # Cache only exact repeats of the local geometry. A head turn, puff
+        # or change in the flight surfaces invalidates the corresponding test.
+        wing_stats = {}
+        for side in 'LR':
+            grid = self.cards[side]
+            faces = self.regions['flights' + side].f
+            key = (side, hash(p[grid].tobytes()), hash(p[self.shell].tobytes()))
+            if key not in self.contact_cache:
+                self.contact_cache[key] = contacts(p, self.shell, faces, grid)
+            c = wing_stats[side] = self.contact_cache[key]
+            if c['body_crossings']:
+                flags.append('wing/body ' + side)
+                markers.append(('sdf', p[grid[c['body_cards'], 0, grid.shape[-1] // 2]]))
+            if c['base_pairs']:
+                flags.append('web/base ' + side)
+                markers.append(('sdf', p[grid[np.unique(c['base_pairs']), 0, grid.shape[-1] // 2]]))
+
         clearance = self.clearance(p, data)
         sdf = {}
         for k, d in clearance.items():
@@ -431,10 +454,6 @@ class Review:
                     if depth > 0:
                         flags.append('exposed knee ' + side)
                         markers.append(('sdf', np.array([data['points']['Tibiotarsus' + side]])))
-                continue
-            if k.startswith(('wing', 'flights')) and 'Flank' + k[-1] not in data['visible']:
-                continue
-            if k.startswith('flights') and 'Flights' + k[-1] not in data['visible']:
                 continue
             # A small amount of burial is present even in the closed pose.
             # Newly opened flight feathers have no exposed baseline.
@@ -505,6 +524,7 @@ class Review:
             'regions': stats,
             'silhouette': views,
             'sdf': sdf,
+            'wing_contacts': wing_stats,
             'angles_deg': joints,
             'inverted': sum(s['inverted'] for s in stats.values()),
             'collapsed': sum(s['collapsed'] for s in stats.values()),
@@ -603,9 +623,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--html', type=Path, default=HERE.parents[1] / 'index.html')
     parser.add_argument('--out', type=Path, default=HERE / 'out')
-    parser.add_argument(
-        '--poses', nargs='+', choices=list(LABELS), help='Only these range poses, plus rest'
-    )
+    parser.add_argument('--poses', nargs='+', choices=list(LABELS), help='Only these range poses, plus rest')
     parser.add_argument(
         '--scratch', action='store_true', help='Sample the scratch at 240 Hz using 60 Hz frame numbers'
     )
@@ -633,6 +651,8 @@ def main():
         'method': {
             'frames': 'At 60 Hz after a two-second settle. Empty names only advance time.',
             'inverted': 'Face normal opposes the transported rest normal. Excludes degenerate rest faces.',
+            'wing_contacts': 'Triangle crossings with the closed body and proximal quarter of other cards on each wing. Tangencies excluded.',
+            'web_orientation': 'Card triangle normal against local material axes spanning up to four rows and columns.',
             'collapsed': 'Less than 2% of neutral triangle area.',
             'volume': 'Closed with centroid caps at region boundaries. Open vanes have area only.',
             'silhouette': 'Body envelope projected without appendages. Only new or worsened runs flagged.',
@@ -671,7 +691,8 @@ def main():
         )
         pg.evaluate('(n)=>{__r.setPixelRatio(1); __r.setSize(n,n,false)}', SIZE)
         topo = pg.evaluate('rigTopology()')
-        poses = args.poses or topo['checks']
+        folds = [name for name in LABELS if name.startswith('spread_')]
+        poses = args.poses or (topo['checks'] + folds)
         steps = [('', 0, 'rest')] + [(p, 66, p) for p in poses] + ([] if args.poses else MOTIONS)
         if args.scratch:
             report['method']['frames'] = (
@@ -682,7 +703,7 @@ def main():
             for prev, i in zip([0, *frames], frames):
                 steps.append(('scratch' if not prev else '', 4 * (i - prev), f'scratch_{i:03}'))
         for action, ticks, name in steps:
-            span = 3.61 if name == 'spread' else 3.2 if name.startswith('hop') else 2.63
+            span = 3.87 if name.startswith('spread') else 3.2 if name.startswith('hop') else 2.63
             data = pg.evaluate('args=>rigSample(...args)', [action, ticks, SIZE if name else 0, span])
             if not name:
                 continue

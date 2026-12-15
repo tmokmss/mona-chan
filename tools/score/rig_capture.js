@@ -7,7 +7,7 @@ const encode = array => {
   return btoa(text);
 };
 const surfaces = {Plumage:skinMesh};
-for (const key of ['Feet','FlankL','FlankR','LiningL','LiningR','FlightsL','FlightsR'])
+for (const key of ['Feet','FlankL','FlankR','FlightsL','FlightsR'])
   surfaces[key] = asset(key);
 
 window.rigTopology = () => {
@@ -19,6 +19,7 @@ window.rigTopology = () => {
       joints: encode(new Uint16Array(a.skinIndex.array)),
       weights: encode(a.skinWeight.array),
       source: m.userData.source,
+      grid: m.userData.vanes && [m.userData.vanes.length, m.userData.rows, m.userData.columns],
     };
   }
   return {geometry, bones:skeleton.bones.map(b=>b.name), mantle:encode(skin.W), checks};
@@ -106,6 +107,7 @@ function advance(action,steps) {
     clock.getDelta=()=>1/240;
   }
   if (checks.includes(action)) window.rigPose(action);
+  if (action.startsWith('spread_')) window.rigPose('spread', Number(action.slice(7))/100);
   if (action==='reset') window.rigPose('');
   if (['glance','tilt'].includes(action)) {
     idleEl.checked=true;

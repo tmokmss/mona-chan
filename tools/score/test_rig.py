@@ -4,9 +4,33 @@ import unittest
 
 import numpy as np
 from rig import Region, orientation_checks, profile
+from wing_contacts import contacts, crossings
 
 
 class RigTests(unittest.TestCase):
+    def test_triangle_crossings_ignore_parallel_overlap_and_edge_touches(self):
+        a = np.array([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]])
+        b = np.array([[[0.2, 0.2, -0.1], [0.2, 0.3, 0.1], [0.3, 0.2, 0.1]]])
+        cases = np.concatenate([a + [0, 0, 0.01], b, b + [0.62, 0.62, 0], b + [0, 0, 0.1]])
+        self.assertEqual(crossings(a, cases).tolist(), [[0, 1]])
+        self.assertEqual(crossings(cases, a).tolist(), [[1, 0]])
+
+    def test_web_through_another_root(self):
+        grid = np.arange(20).reshape(2, 5, 2)
+        faces = np.array([[0, 1, 2], [16, 17, 18]])
+        points = np.zeros((23, 3))
+        points[faces[0]] = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        points[faces[1]] = [[0.2, 0.2, -0.1], [0.2, 0.3, 0.1], [0.3, 0.2, 0.1]]
+        torso = np.array([[20, 21, 22]])
+        points[torso[0]] = points[faces[0]] + [0, 0, 0.05]
+        result = contacts(points, torso, faces, grid)
+        self.assertEqual(result['base_pairs'], [[0, 1]])
+        self.assertEqual(result['body_cards'], [1])
+        points[faces[1], 2] += 1
+        result = contacts(points, torso, faces, grid)
+        self.assertEqual(result['base_pairs'], [])
+        self.assertEqual(result['body_crossings'], 0)
+
     def test_contact_needs_more_than_one_accurate_claw(self):
         contact = {
             'samples': 3,
