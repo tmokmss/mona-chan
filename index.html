@@ -2637,10 +2637,13 @@ function wingFeathers(side,flank){
   // One draw per side, disconnected indexed cards. Bend them in trunk
   // space from the solved bone palette, including exposed undersides.
   const mat=new THREE.ShaderMaterial({
-    uniforms:shellU,side:THREE.DoubleSide,vertexColors:true,
+    uniforms:{...shellU,uHang:{value:0}},side:THREE.DoubleSide,vertexColors:true,
     vertexShader:`attribute vec3 _web; varying vec3 feather, base, n, eye;
+    uniform float uHang;
     void main(){
       feather=_web; base=color;
+      // Match the baked terminal fringe at each vertex, before interpolation.
+      if(_web.z<20.5) base-=uHang*.335*smoothstep(.96,1.,_web.y)*vec3(1.,.946,.827);
       n=normalize(mat3(modelMatrix)*normal);
       vec4 p=modelMatrix*vec4(position,1.);
       eye=cameraPosition-p.xyz;
@@ -2650,13 +2653,19 @@ function wingFeathers(side,flank){
     uniform sampler2D uGrain;
     uniform vec3 uKey,uRim,uFill;
     varying vec3 feather, base, n, eye;
+    uniform float uHang;
     void main(){
       float s=abs(feather.x), t=feather.y;
       float u=t-.071*s+.01*sin(t*7.+feather.z);
       vec2 grain=texture2D(uGrain,vec2(feather.x*.15+feather.z*.135,u*.73)).rg-.5;
       float rim=smoothstep(.85,1.,s)+smoothstep(.938,1.,t);
       float shaft=(1.-smoothstep(.008,.056,s))*(1.-smoothstep(.55,.98,t));
-      vec3 pigment=base*(.981+.12*rim+.063*shaft+.73*grain.r+.46*grain.g+.027*cos(4.*s));
+      // When the hand hangs, more light catches the shaft and lateral
+      // edge than the very end of each remex.
+      float hang=uHang*(1.-step(20.5,feather.z))*smoothstep(.39,.83,t);
+      vec3 vane=base+hang*vec3(1.,.946,.827)*.056*smoothstep(.66,.98,feather.x);
+      vec3 pigment=vane*(.981+.12*rim+.063*shaft+.73*grain.r+.46*grain.g+.027*cos(4.*s)
+                          +hang*(.18*shaft-.19*smoothstep(.16,.8,-feather.x)));
       vec3 N=normalize(n),V=normalize(eye);
       if(!gl_FrontFacing){ pigment=vec3(.222,.215,.214)+.71*pigment; N=-N; }
       vec3 light=softLight(N,V,uKey,uRim,uFill)+transmittedLight(N,uKey,pigment);
@@ -2696,8 +2705,21 @@ function wingFeathers(side,flank){
   // Couple adjacent webs along each shaft. A shared interpolated angle at
   // their overlap keeps a gust from pushing one base through the next.
   const lift=new Float32Array(21), velocity=lift.slice();
-  const center=new Float32Array(P.count);
-  for(let i=0;i<P.count;i++) center[i]=vanes[Math.floor(i/(rows*columns))].span;
+  // Individual exposed lengths in chord units. The closed hand
+  // carries its longest flight just inboard of the outermost pair.
+  const hangingTips=[
+    .012,.009,.008, .001,.005,.003,.001,-.008,-.013,-.008,-.017,-.024,
+    -.038,-.021,-.029,-.009,.009,.032,.020,-.014,-.066
+  ];
+  const center=new Float32Array(P.count), rounding=new Float32Array(P.count);
+  for(let i=0;i<P.count;i++){
+    center[i]=vanes[Math.floor(i/(rows*columns))].span;
+    // A foreshortened, folded tip opens into a rounded vane when
+    // unloaded. Preserve the shingle pitch as the vane widens.
+    const t=g.attributes._web.getY(i);
+    const cap=1-Math.max(0,(t-.91)/.09)**2;
+    rounding[i]=(Math.max(.003,cap)/Math.max(.003,1-t**5))**.53-1;
+  }
   const state={mode:'',amount:0,update,mesh,pet,rest:new THREE.BufferAttribute(rest,3)};
   function pet(hit,v){
     if(hit.object!==mesh) return;
@@ -2726,6 +2748,7 @@ function wingFeathers(side,flank){
     if(key===last&&!moving) return;
     last=key;
     const raised=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
+    mat.uniforms.uHang.value=(drop||rake) ? amount : 0;
     const reach=amount>0;
     if(reach){
       const A=point(shoulder),B=point(carpus),C=point(wrist);
@@ -2757,7 +2780,7 @@ function wingFeathers(side,flank){
           along.lerp(temp.set(sign*(.157+.19*t),-1,-.69+.53*t),.93);
         }else if(drop){
           f.root.set(sign*(.383+.149*t),.125-.266*t,.01+.396*t);
-          along.lerp(temp.set(sign*(.31-.17*t),-.91,-.75+.63*t),.81);
+          along.lerp(temp.set(sign*(.31-.17*t),-.91,-.825+.59*t),.81);
         }else{
           temp.set(sign*(.479+.70*t),.191+.052*Math.sin(t*3.4),.179+.121*t);
           f.root.lerp(temp,.93);
@@ -2777,7 +2800,18 @@ function wingFeathers(side,flank){
       }
     }
     for(let i=0;i<P.count;i++){
-      const u=bed.getX(i),v=bed.getY(i),h=bed.getZ(i);
+      const card=Math.floor(i/(rows*columns));
+      let u=bed.getX(i),h=bed.getZ(i);
+      const hanging=(drop||rake)&&card<hangingTips.length;
+      let v=bed.getY(i);
+      // Slide the free portion along the curved feather bed. Leave
+      // the inset quills and the base of the overlapping webs alone.
+      if(hanging){
+        v+=hangingTips[card]*ss(.65,.99,v)*amount;
+        const du=(u-center[i])*rounding[i]*amount;
+        u+=du;
+        h+=.065*du;
+      }
       q.fromArray(rest,i*3);
       // With the face behind the shoulder the scapular roots slip toward
       // the rump along the slope of the back, clear of the turning neck.
@@ -2799,7 +2833,8 @@ function wingFeathers(side,flank){
       q.addScaledVector(temp.fromArray(radial,3*i),shrugAtRoot+angle*v*v*.68);
       if(reach){
         // Individual tips shed their overlap as the wrist extends.
-        const slip=(center[i]-u)*(mode==='spread'?.42:.24)*ss(.632,1,v);
+        const separation=hanging ? .47*ss(.42,.78,u) : mode==='spread' ? .42 : .24;
+        const slip=(center[i]-u)*separation*ss(.632,1,v);
         const j=(u+slip-.075)/.043,k=Math.max(0,Math.min(19,Math.floor(j))),d=j-k;
         const a=shafts[k],b=shafts[k+1];
         temp.lerpVectors(a.root,b.root,d);
@@ -2831,6 +2866,18 @@ function wingFeathers(side,flank){
           q.lerp(temp,curl);
           q.z+=(.132-.257*u)*ss(.39,1,v)*amount;
           q.y+=(.151*(1-u)**2+.049*u*u)*ss(.52,1,v)*amount;
+          // The hand opens a little below the last covert row. Cup
+          // the whole stack, including the visible edges of the webs.
+          const hand=ss(.42,.95,u), free=ss(.53,1,v)*amount;
+          q.z+=free*((rake?.119:.17)*(hand-.5)-.058*ss(.73,1.06,v));
+          q.x+=sign*free*(.016*Math.sin(Math.PI*hand)+.024*hand);
+          if(rake){
+            // Sweep back below the elbow, clear of the perch.
+            const sweep=ss(.18,.42,v)*(v-.18)*amount;
+            q.z-=.246*sweep;
+            q.y+=(.153+.048*hand)*sweep;
+            q.x+=sign*.082*sweep*(1-.52*hand);
+          }
         }
         const arc=Math.sin(amount*Math.PI);
         // Clear the round flank before the hand passes the thigh.
