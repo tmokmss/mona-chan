@@ -19,7 +19,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 from score import GL_ARGS, HERE, prep, still_pose
-from wing_contacts import contacts
+from wing_contacts import contacts, tail_contacts
 
 # Include the four drawings, the short load/release transitions and the
 # late stretch where the throat and leading claw come closest to the breast.
@@ -67,6 +67,7 @@ LABELS = {
     'stand': 'One foot',
     'fan': 'Tail fan',
     'flick': 'Tail flick',
+    **{f'fan_{n}': f'Fan {n}%' for n in (15, 33, 50, 75)},
     **{f'spread_{n}': f'Spread {n}%' for n in (15, 33, 50, 75)},
 }
 # (action, 60 Hz ticks since last sample, name). Empty names only advance time.
@@ -329,7 +330,9 @@ class Review:
         self.rest = rest = self.positions(neutral)
         self.cards, self.contact_cache = {}, {}
         body = faces['Plumage']
-        shell = np.vstack((body, faces['FlankL'], faces['FlankR']))
+        shell = np.vstack((body, faces['FlankL'], faces['FlankR'], faces['Rump']))
+        self.feathers = topo['geometry']['Rectrices']
+        self.wings = np.vstack([faces['FlightsL'], faces['FlightsR']])
         self.source = np.array(source)
         w = array(topo['mantle'], cols=1).ravel()[self.source[shell]].mean(axis=1)
         z = rest[shell, 2].mean(axis=1)
@@ -339,7 +342,8 @@ class Review:
             'head': shell[w > 0.94],
             'neck': shell[(w > 0.5) & (w <= 0.94)],
             'trunk': shell[(w <= 0.5) & (z >= -0.46)],
-            'tail': shell[z < -0.46],
+            'rump': shell[z < -0.46],
+            'tail': faces['Rectrices'],
         }
         legs = faces['Feet']
         self.probes = {}
@@ -445,6 +449,16 @@ class Review:
                 flags.append('web/base ' + side)
                 markers.append(('sdf', p[grid[np.unique(c['base_pairs']), 0, grid.shape[-1] // 2]]))
 
+        feathers = self.regions['tail'].f
+        key = ('tail', hash(p[feathers].tobytes()), hash(p[self.shell].tobytes()), hash(p[self.wings].tobytes()))
+        if key not in self.contact_cache:
+            self.contact_cache[key] = tail_contacts(p, self.shell, self.wings, feathers, self.feathers)
+        tail_stats = self.contact_cache[key]
+        for test in ('body_crossings', 'wing_crossings', 'feather_pairs'):
+            if tail_stats[test]:
+                flags.append('tail ' + test)
+                markers.append(('sdf', np.array(tail_stats['locations'])))
+
         clearance = self.clearance(p, data)
         sdf = {}
         for k, d in clearance.items():
@@ -525,6 +539,7 @@ class Review:
             'silhouette': views,
             'sdf': sdf,
             'wing_contacts': wing_stats,
+            'tail_contacts': tail_stats,
             'angles_deg': joints,
             'inverted': sum(s['inverted'] for s in stats.values()),
             'collapsed': sum(s['collapsed'] for s in stats.values()),
@@ -652,6 +667,7 @@ def main():
             'frames': 'At 60 Hz after a two-second settle. Empty names only advance time.',
             'inverted': 'Face normal opposes the transported rest normal. Excludes degenerate rest faces.',
             'wing_contacts': 'Triangle crossings with the closed body and proximal quarter of other cards on each wing. Tangencies excluded.',
+            'tail_contacts': 'Complete rectrix and covert shells against each other, both wings and the rump/body.',
             'web_orientation': 'Card triangle normal against local material axes spanning up to four rows and columns.',
             'collapsed': 'Less than 2% of neutral triangle area.',
             'volume': 'Closed with centroid caps at region boundaries. Open vanes have area only.',
@@ -691,7 +707,7 @@ def main():
         )
         pg.evaluate('(n)=>{__r.setPixelRatio(1); __r.setSize(n,n,false)}', SIZE)
         topo = pg.evaluate('rigTopology()')
-        folds = [name for name in LABELS if name.startswith('spread_')]
+        folds = [name for name in LABELS if name.startswith(('spread_', 'fan_'))]
         poses = args.poses or (topo['checks'] + folds)
         steps = [('', 0, 'rest')] + [(p, 66, p) for p in poses] + ([] if args.poses else MOTIONS)
         if args.scratch:

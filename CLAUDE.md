@@ -14,7 +14,8 @@
 - シーングラフは `bird` (ジャンプと向き変え) → `Pelvis` → `Trunk` (`pose`、前傾とぶるぶる) → 首の6節 → `Skull` (`headG`) → 上下のくちばし。首の S 字は `bendNeck` で節の長さを保って曲げ、首周りの羽は補助ボーン `Ruff` で曲面を保つ。体と綿羽シェルは同じスケルトンの `SkinnedMesh`。羽の根元は取り付け面のボーンとウェイトから動かす
 - 色: テクスチャの色の上に、`wingPaint` / `breastPaint` / `throatPaint` / `facePaint` (白い頬・額の白い筋・くちばしの付け根の黒) で塗り分けを重ね、距離のグリッドから出した AO を掛けて頂点色にする
 - 下地: メッシュ + 綿羽シェル (`addShells`)。シェルの厚みは膨らみに連動し、目のまわりは出さない (属性 `sm`)
-- 羽: `FeatherLayer` (InstancedMesh)。レイヤーは体・頭・尾 (`bodyDefs` / `headDefs` / `tailDefs`)。体と頭の羽はメッシュの表面に面積に比例して植える
+- 尾は `tail.py` で下地を腰で切って閉じ、中央の一対が上になるように12枚の尾羽と上下各9枚の尾筒を重ねる。各羽は軸・両面・縁のある独立したメッシュ。`Tail0`〜`Tail11` で開き、`Pygostyle` でまとめて動かす。`cupTail` は開き具合に合わせて根元の曲がりと横断面の丸みを調整する
+- 羽: `FeatherLayer` (InstancedMesh)。レイヤーは体・頭 (`bodyDefs` / `headDefs`)。体と頭の羽はメッシュの表面に面積に比例して植える
   - 羽 1 枚 = 曲げた板ポリゴン + 手続き生成テクスチャ (`featherTexture`)
   - 自由度は 2 つ: 持ち上がり角 `th` とヨー `ph`。それぞれバネ・ダンパ、2 サブステップの半陰的オイラー
   - 目標角 = `rest + puff * pg + ruf` (ruf はなでて乱れた分。時間で減衰)
@@ -47,7 +48,7 @@
 
 - `python3 -m http.server 8765` を起動してブラウザで開く
 - 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`rigPose("spread", 0.5)` で半開きになる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
-- `python3 tools/score/rig.py` で可動域と既存動作を固定時刻で確認する。面の反転、部位別の体積変化、輪郭、胴との干渉、関節角を `tools/score/out/rig.json` に記録し、要確認箇所を `rig.png` に表示する。`wing_contacts` は左右別に、胴と羽の三角形の交差数と、他の羽の根元 1/4 を貫く羽の組を調べる。開きかけも4段階で確認する。
+- `python3 tools/score/rig.py` で可動域と既存動作を固定時刻で確認する。面の反転、部位別の体積変化、輪郭、胴との干渉、関節角を `tools/score/out/rig.json` に記録し、要確認箇所を `rig.png` に表示する。`wing_contacts` は左右別に、胴と羽の三角形の交差数と、他の羽の根元 1/4 を貫く羽の組を調べる。`tail_contacts` は尾羽・尾筒の全面で、互いの交差と胴・左右の翼との交差を調べる。翼と尾はそれぞれ開きかけも4段階で確認する。
 - `?dev=1&skel=1` は羽と綿羽を消して体を線で描き、骨を部位ごとに色分けして重ねる（`pose=` と「かく」も同じ表示で見られる）
 - `?dev=1` の「かく」は約5秒の片足での顎かき。 `python3 tools/score/scratch.py` で承認済みの4枚と比較し、`python3 tools/score/rig.py --scratch` で面・輪郭・干渉と、240 Hz での軸足のずれ・爪先と顎の目標点の距離を `out/rig-scratch.json` に記録する。足首・足指の上下関係、顎に近い爪の並びと後趾の張り出しも確認する。`scratch.py` は頭の仰角・顎の下面の向きと、胸の羽板による暗い斑点・毛並みの変化も記録する。`--track CSV` で動画から推定した仰角を併記できる。
 - ヘッドレスで確認する場合: `python3 tools/screenshot.py` (Playwright。Mac では GPU、それ以外では SwiftShader で描く)。スクリーンショットを `shots/` に保存して、ページのエラーを表示する

@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 from rig import Region, orientation_checks, profile
-from wing_contacts import contacts, crossings
+from wing_contacts import contacts, crossings, tail_contacts
 
 
 class RigTests(unittest.TestCase):
@@ -30,6 +30,25 @@ class RigTests(unittest.TestCase):
         result = contacts(points, torso, faces, grid)
         self.assertEqual(result['base_pairs'], [])
         self.assertEqual(result['body_crossings'], 0)
+
+    def test_rectrix_intersection_in_distal_web_and_both_adjacent_meshes(self):
+        faces = np.array([[3, 4, 5], [6, 7, 8], [15, 16, 17]])
+        points = np.zeros((24, 3))
+        points[faces[0]] = [[4, 0, 0], [5, 0, 0], [4, 1, 0]]
+        points[faces[1]] = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        points[faces[2]] = [[0.2, 0.2, -0.1], [0.2, 0.3, 0.1], [0.3, 0.2, 0.1]]
+        torso, wings = np.array([[18, 19, 20]]), np.array([[21, 22, 23]])
+        points[torso[0]] = points[faces[1]] + [0, 0, 0.05]
+        points[wings[0]] = points[faces[1]] - [0, 0, 0.05]
+        info = {'stride': 9, 'feathers': ['Tail0', 'Under0']}
+        hit = tail_contacts(points, torso, wings, faces, info)
+        self.assertEqual(hit['feather_pairs'], [['Tail0', 'Under0']])
+        self.assertEqual(hit['body_feathers'], ['Under0'])
+        self.assertEqual(hit['wing_crossings'], 1)
+        points[faces[2], 2] += 1
+        clear = tail_contacts(points, torso, wings, faces, info)
+        self.assertEqual(clear['feather_pairs'], [])
+        self.assertEqual(clear['locations'], [])
 
     def test_contact_needs_more_than_one_accurate_claw(self):
         contact = {

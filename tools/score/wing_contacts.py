@@ -84,3 +84,23 @@ def contacts(points, torso, faces, grid):
         'body_cards': np.unique(owner[skin[:, 0]]).tolist(),
         'base_pairs': pairs.tolist(),
     }
+
+
+def tail_contacts(points, torso, wings, faces, info):
+    """Whole vane against whole vane, including the edges and undersides."""
+    names = np.asarray(info['feathers'])
+    owner = (faces[:, 0] - faces.min()) // info['stride']
+    tail = points[faces]
+    body = crossings(tail, points[torso])
+    wing = crossings(tail, points[wings])
+    i, j = crossings(tail, tail, lambda i, j: owner[i] >= owner[j]).T
+    pairs = np.unique(np.column_stack([owner[i], owner[j]]), axis=0)
+    ids = np.unique(np.r_[body[:, 0], wing[:, 0], i])
+    return {
+        'feathers': len(names),
+        'body_crossings': len(body),
+        'body_feathers': names[np.unique(owner[body[:, 0]])].tolist(),
+        'wing_crossings': len(wing),
+        'feather_pairs': names[pairs].tolist(),
+        'locations': tail[ids[:32]].mean(1).round(5).tolist(),
+    }

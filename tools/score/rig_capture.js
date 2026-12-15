@@ -7,7 +7,7 @@ const encode = array => {
   return btoa(text);
 };
 const surfaces = {Plumage:skinMesh};
-for (const key of ['Feet','FlankL','FlankR','FlightsL','FlightsR'])
+for (const key of ['Feet','Rump','Rectrices','FlankL','FlankR','FlightsL','FlightsR'])
   surfaces[key] = asset(key);
 
 window.rigTopology = () => {
@@ -19,6 +19,8 @@ window.rigTopology = () => {
       joints: encode(new Uint16Array(a.skinIndex.array)),
       weights: encode(a.skinWeight.array),
       source: m.userData.source,
+      feathers: m.userData.feathers,
+      stride: m.userData.verticesPerFeather,
       grid: m.userData.vanes && [m.userData.vanes.length, m.userData.rows, m.userData.columns],
     };
   }
@@ -107,7 +109,10 @@ function advance(action,steps) {
     clock.getDelta=()=>1/240;
   }
   if (checks.includes(action)) window.rigPose(action);
-  if (action.startsWith('spread_')) window.rigPose('spread', Number(action.slice(7))/100);
+  if (/^(spread|fan)_/.test(action)) {
+    const [pose, percent] = action.split('_');
+    window.rigPose(pose, Number(percent)/100);
+  }
   if (action==='reset') window.rigPose('');
   if (['glance','tilt'].includes(action)) {
     idleEl.checked=true;
@@ -160,12 +165,10 @@ window.rigSample = (action,steps,size,span) => {
     v.fromBufferAttribute(P,i).applyMatrix4(env.jaw?horn.matrixWorld:headG.matrixWorld);
     bill.push(...v.applyMatrix4(inv).toArray());
   }
-  // Inspect the actual instance transforms, including the unstacked webs.
-  const fan=layers[2].mesh, instance=new THREE.Matrix4(), tips=[];
-  for (let i=0;i<fan.count;i++) {
-    fan.getMatrixAt(i,instance);
-    tips.push(v.set(0,1,-.03).applyMatrix4(instance).x);
-  }
+  // Shaft endpoints on the rendered shells, in the trunk frame.
+  const tail=surfaces.Rectrices;
+  const tips=tail.userData.tips.map(i=>tail.getVertexPosition(i,v)
+    .applyMatrix4(tail.matrixWorld).applyMatrix4(inv).x);
   const fanWidth=Math.max(...tips)-Math.min(...tips);
   let pinError=null, clawGap=null;
   if (scratch||preview==='chin'||preview==='stand') {
