@@ -97,7 +97,7 @@ def wing(rig, side, sign, flank):
         a = .195+1.745*u+ease(.56, 1, v)*(.365-.67*u)
         r = sample(a, z)+h
         p = np.stack((sign*r*np.sin(a), r*np.cos(a)-.035+.4*z, z), axis=-1)
-        # Cream cutting edges and the single white pied marking on Mona's right.
+        # Cream flight edges and a narrow grey rim on the coverts.
         value = (.125 if flight else .154)+.006*np.sin(k*1.735)+.008*(w == 0)+.004*w
         edge = ease(.61, 1, w) if flight else ease(.8, 1, abs(w))
         shadow = .14*ease(.72, .87, t)*ease(.985, .88, t) if group == 'Greater' else 0
@@ -105,10 +105,6 @@ def wing(rig, side, sign, flank):
         if flight:
             cream = ease(.82, .93, center)*(.2+.27*ease(.17, .97, w))+.39*ease(.96, 1, t)
             c += cream[..., None]*[1, .946, .827]
-        if side == 'R':
-            # A white secondary covert and its two pied neighbours.
-            mark = ((u-.419+.271*(v-.54))/.071)**2+((v-.54)/.148)**2
-            c += (.58*ease(1.46, .56, mark))[..., None]*[1, .958, .89]
         coords = np.stack((u, v, h), axis=-1)
         web = np.stack((w, t, np.full_like(t, k)), axis=-1)
         arrays.append((p.reshape(-1, 3), c.reshape(-1, 3), indices+k*t.size,

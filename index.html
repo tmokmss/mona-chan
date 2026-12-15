@@ -572,15 +572,6 @@ function wingPaint(p,n,c){
   const arc=Math.abs(x)+.65*(.265+.8*z-y);
   const along=z+.47;
   const fan=(arc-.39*along)/(.086+.056*along);
-  // The pale feather on the right wing follows its neighbours
-  // towards the rump, tapering at both ends.
-  if(x<0&&z<.106&&z>-.45&&d>.104){
-    const t=(z+.164)/.18;
-    const delta=arc-.246-.663*(z+.19)+.01*(vnoise(arc*88,z*39)-.5);
-    const patch=ss(1.21,.345,t*t+(delta/.052)**2);
-    const vein=band(delta+.014,.006);
-    c.lerp(BREAST,.88*ss(.246,.59,c.r)).lerp(BELLY,(.955-.132*vein)*patch);
-  }
   const vanes=Math.cos(2*Math.PI*fan);
   const accents=.059*vanes-.115*band(d-.055,.019);
   // The leading edge casts a shadow on the breast. A narrow cream
@@ -1025,9 +1016,6 @@ float trim=smoothstep(-.64,-.48,z)*(1.-smoothstep(-.17,.155,z))*smoothstep(.053,
 pigment=mix(pigment,vec3(.76,.69,.60),.185*trim*edge);
 float fan=smoothstep(-.014,.034,d)*(1.-smoothstep(-.31,-.043,z))
   *(1.-smoothstep(.31,.54,arc));
-// Keep the white wing patch visible through the layered grey vanes.
-float whiteMark=smoothstep(.305,.63,pigment.r)*smoothstep(.103,.19,d);
-fan*=1.-whiteMark;
 float blade=smoothstep(-.004-aa,.003+aa,tip);
 float rim=(1.-smoothstep(.001,.009+aa,abs(tip-.005)))
   *smoothstep(.046,.078,x)*(1.-smoothstep(-.525,-.402,z));
@@ -1110,7 +1098,7 @@ pigment=mix(pigment,vec3(.81,.748,.68),.09*trim*pencil);
 // The back edge of each vane catches light just above the narrow
 // shadow it casts on the next. Fade each line out under the mantle.
 float exposed=smoothstep(-.614,-.43,z)*(1.-smoothstep(-.15,.24,z))
-  *smoothstep(.01,.09,d)*smoothstep(.035,.113,x)*(1.-whiteMark);
+  *smoothstep(.01,.09,d)*smoothstep(.035,.113,x);
 float vaneLip=1.-smoothstep(.0,.009+aa,abs(fract(vanePhase+.077)-.5)*.10);
 pigment*=1.+exposed*.423*(.161*vaneLip-.24*seam+.045*vane+.37*ridge);
 float backEdge=1.-smoothstep(.002,.021+aa,abs(margin+.01));
