@@ -45,7 +45,7 @@ def rump(rig, points, faces):
     # A flattened oval meets both rows of coverts out to the sides.
     x = np.cos(a[:, None])
     rim_height = np.sin(a[:, None])*np.sqrt(1+.58*x*x)*(1-.052*x*x)
-    end = origin + .110*x*ACROSS + (.003+.065*rim_height-.016*x*x)*NORMAL
+    end = origin + .123*x*ACROSS + (.003+.065*rim_height-.016*x*x)*NORMAL
     steps = 7
     u = np.arange(steps+1)[:, None, None]/steps
     p = (1-u)*v+u*end
@@ -59,7 +59,7 @@ def rump(rig, points, faces):
     f = np.vstack((np.c_[j, k, j+len(v)], np.c_[k, k+len(v), j+len(v)],
                    np.c_[rim, np.roll(rim, -1), np.full(len(rim), len(p)-1)]))
     shade = ease(-.35-.38*t, -.77-.18*t, np.tile(np.sin(a), steps+1))
-    c = [.031, .030, .034]+np.r_[shade, 0.][:, None]*[.80, .745, .68]
+    c = [.041, .042, .042]+np.r_[shade, 0.][:, None]*[.80, .745, .68]
     info = {'source': src*(steps+1)+src[:1], 'rings': steps+1}
     return faces[~cut], p, c, f, rig.pack({'Trunk': 1-w, 'Pygostyle': w}), info
 
@@ -89,7 +89,7 @@ def feathers(rig):
         names.append(name)
         faces.append(shell+index*2*size)
         bindings.append(rig.pack({joint: np.ones(2*size)}))
-        camber = (.00176 if index<12 else .00116)*(1-s*s)*ease(0, .020, width)
+        camber = (.00166 if index<12 else .00087)*(1-s*s)*ease(0, .020, width)
         shaft = np.exp(-(s/.043)**2)*(1-.87*t)
         half = .00017+.00018*(1-s*s)
         mid = origin+(x+s*width)[..., None]*ACROSS+d[..., None]*ALONG
@@ -98,7 +98,7 @@ def feathers(rig):
             relief = .00067 if side == up else .00022
             layer = mid+side*(half+relief*shaft)[..., None]*NORMAL
             xyz.append(layer.reshape(-1, 3))
-            color = (1+.21*shaft-.14*s*s+.052*np.sin(index*2.7))[..., None]*tint
+            color = (1+.21*shaft-.14*s*s+.094*np.sin(index*2.7))[..., None]*tint
             colors.append(color.reshape(-1, 3))
             web.append(np.stack(np.broadcast_arrays(s, t, index), -1).reshape(-1, 3))
 
@@ -108,30 +108,35 @@ def feathers(rig):
         # separates the left and right inner vanes at the midline.
         rank = 2*min(i, 11-i)+(i < 6)
         h = MID+.00316*(rank-5.5)
-        tip = .602-.040*g*g-.041*np.exp(-(g/.296)**2)
+        tip = .616-.130*g**4-.024*np.exp(-(g/.225)**2)
         d = ROOT+.00005+(tip-ROOT-.00005)*t
-        x = g*(.056+.017*t+.005*np.sin(np.pi*t))
-        width = (.026+.027*ease(0, .185, t))*np.sqrt(1-.996*np.maximum(0, (t-.836)/.164)**2)
-        width = width*(1-.11*g*s)
+        # Keep the outer shafts tucked under the central pair. Their
+        # shorter tips leave successively narrower steps along the sides.
+        x = g*(.076-.014*t)+.007*(np.sign(g)-g)
+        width = .055*(1-.188*ease(.08, .91, t))
+        width = width*np.sqrt(1-.996*np.maximum(0, (t-.863)/.137)**2)*(1-.11*g*s)
         tips.append(i*2*size+size-1-cols//2)
-        vane('Tail'+str(i), 'Tail'+str(i), x, d, h, width, [.030, .029, .033])
+        vane('Tail'+str(i), 'Tail'+str(i), x, d, h, width, [.041, .042, .042])
 
+    # Upper coverts overlap in a staggered chevron. Let the longer
+    # middle feathers run on either side of the central shafts.
+    upper = [.156, .119, .186, .212, .144, .234, .164, .132, .166]
     for sign, prefix in ((1, 'Upper'), (-1, 'Under')):
         for i in range(9):
             g = (i-4)/4
-            length = (.258-.014*g*g if sign == 1 else .154-.065*g*g)
+            length = upper[i] if sign == 1 else .154-.065*g*g
             d = ROOT+.00005+length*t
-            x = g*(.077+.004*ease(0, .43, t))
-            width = (.025+.005*ease(0, .33, t))*np.sqrt(1-.992*np.maximum(0, (t-.62)/.38)**2)
+            x = g*((.095 if sign == 1 else .089)-.004*t)+.0035*np.sin(3.8*i)*t
+            width = (.028+.002*ease(0, .35, t))*np.sqrt(1-.994*np.maximum(0, (t-.485)/.515)**2)
             if abs(i-4) == 1:
                 width = np.where(s*g<0, np.minimum(width, .017), width)
             h = MID+sign*(.0208+.00238*(4-abs(i-4)))
-            tint = np.array([.031, .030, .034])
+            tint = np.array([.041, .042, .042])
             if sign < 0:
                 tint = tint+ease(.93, .25, abs(g))*np.array([.812, .756, .694])
             vane(prefix+str(i), 'Pygostyle', x, d, h, width, tint, sign)
 
-    info = {'feathers': names, 'verticesPerFeather': 2*size, 'tips': tips,
+    info = {'feathers': names, 'verticesPerFeather': 2*size, 'columns': cols, 'tips': tips,
             'normal': NORMAL.tolist(), 'insertion': ROOT, 'midline': MID}
     return (np.vstack(xyz), np.vstack(colors), np.vstack(faces),
             np.vstack(bindings), np.vstack(web), info)
