@@ -2420,9 +2420,6 @@ skinGeo.setIndex(trunkIndex);
 // End the solid body at the rump. Carry the cut ring through the same
 // posture fit as the flank, fading out at the feather insertions.
 const rump=asset('Rump'), rectrices=asset('Rectrices');
-// The layered stack is rounded across its width, deep at the roots
-// and shallow at the tips. Bend the whole cross-section together in
-// the shaft plane so adjacent webs slide without changing their order.
 const tailNormal=new V3(...rectrices.userData.normal);
 // Wind and touch lift the stack together. Independent random lifts
 // would let a lower shaft spring through its neighbour.
@@ -2437,70 +2434,21 @@ function liftTail(dt){
   }
   bones.Pygostyle.rotation.x=q.angle;
 }
-const cupTail=(()=>{
-  const g=rectrices.geometry, p=g.attributes.position, rest=p.array.slice();
-  const {insertion,midline,verticesPerFeather}=rectrices.userData;
-  const n=tailNormal, t=new V3(0,n.z,-n.y);
-  const origin=bindPoint(bones.Pygostyle), v=new V3();
-  const ends=Array.from({length:12},(_,i)=>{
-    const bone=bones['Tail'+i];
-    return {bone,base:bindPoint(bone)};
-  });
-  let last;
-  return amount=>{
-    if(last===amount) return;
-    last=amount;
-    // At rest the inner vane tucks down the midline, exposing both
-    // central shafts. The hidden part rolls out as their tips separate.
-    const {columns}=rectrices.userData;
-    for(let i=0;i<p.count;i++){
-      const k=Math.floor(i/verticesPerFeather), shaft=ends[k];
-      v.fromArray(rest,3*i);
-      let tuck=0;
-      if(k===5 && i%columns>(columns>>1)){
-        const edge=i-i%columns+columns-1;
-        const over=Math.max(0,rest[3*edge]-.001);
-        tuck=over*g.attributes._web.getX(i)*ss(.68,0,amount);
-        v.x-=tuck;
-      }
-      // The short calamus flexes at the insertion plane as the
-      // long part rotates. Keep the cut ends flush with that plane.
-      let flex=0;
-      if(shaft && amount){
-        const q=shaft.bone.quaternion;
-        const along=v.dot(t);
-        v.sub(shaft.base).applyQuaternion(q).add(shaft.base);
-        const ca=2*q.w*q.w-1;
-        flex=(along-v.dot(t))*ss(.283,insertion,along-origin.dot(t))/ca;
-        v.addScaledVector(t,flex*ca);
-      }
-      v.sub(origin);
-      const d=v.dot(t), h=v.dot(n)-midline;
-      const root=ss(.444,.079,d), x2=Math.min(1,(v.x/(.11+amount*.38*d))**2);
-      const bow=ss(.090,.314,d)*ss(.555,.316,d)*(1-.84*amount);
-      const shift=.003+.013*bow-.028*ss(.142,.596,d)*(1-.97*amount)-(.017-.006*ss(.363,.522,d))*x2;
-      // Let the coverts lie down over the stack at their free ends.
-      const drape=ss(.204,.343,d)*Math.max(0,h-.019)*.76;
-      const depth=(1-.435*ss(.364,.532,d)+1.02*root)*(1-.115*root*x2);
-      const rise=shift+(h-drape)*depth-h;
-      v.fromArray(rest,3*i).addScaledVector(n,rise).addScaledVector(t,flex);
-      p.setXYZ(i,v.x-tuck,v.y,v.z);
-    }
-    p.needsUpdate=true;
-    g.computeVertexNormals();
-  };
-})();
-
 {
-  const {source,rings}=rump.userData, count=(source.length-1)/rings;
+  const {source,rings,lip}=rump.userData, count=(source.length-1)/rings;
   const g=rump.geometry, {position,color}=g.attributes;
   const p=new V3(), delta=new V3();
   for(let i=0;i<position.count-1;i++){
-    const j=source[i], fit=1-Math.floor(i/count)/(rings-1);
+    const j=source[i], fit=Math.max(0,1-Math.floor(i/count)/lip);
     delta.fromArray(skin.P0,3*j).sub(p.fromBufferAttribute(sculptRest,j));
     p.fromBufferAttribute(position,i).addScaledVector(delta,fit);
     position.setXYZ(i,p.x,p.y,p.z);
-    p.fromBufferAttribute(color,i).lerp(delta.fromBufferAttribute(skinGeo.attributes.color,j),fit**4);
+    // Carry the flank down in short overlapping streaks towards the
+    // sockets. Let the dark central tract reach up between the wings.
+    const flank=ss(.045,.132,Math.abs(p.x));
+    const reach=1.1+.61*Math.sin(145*p.x+14*p.z);
+    const blend=THREE.MathUtils.lerp(fit**4,fit**reach,flank);
+    p.fromBufferAttribute(color,i).lerp(delta.fromBufferAttribute(skinGeo.attributes.color,j),blend);
     color.setXYZ(i,p.x,p.y,p.z);
   }
   g.computeVertexNormals();
@@ -2509,11 +2457,11 @@ const cupTail=(()=>{
   const web=new THREE.BufferAttribute(new Float32Array(3*position.count),3);
   const {normal}=g.attributes;
   for(let i=0;i<position.count;i++){
-    const k=Math.floor(i/count)/(rings-1), j=source[i];
+    const k=Math.min(1,Math.floor(i/count)/lip), j=source[i];
     p.fromBufferAttribute(position,i);
     web.setXYZ(i,p.x*32,k*.3,-1);
-    const edge=i>=(rings-1)*count && i<rings*count;
-    p.fromBufferAttribute(normal,edge ? i-count : i);
+    const edge=i>=lip*count && i<rings*count;
+    p.fromBufferAttribute(normal,edge ? (lip-1)*count+i%count : i);
     const side=ss(.092,.013,Math.abs(position.getX(i)));
     delta.copy(tailNormal).multiplyScalar(position.getY(i)>-.317 ? 1 : -1);
     p.lerp(delta,.86*side*k).lerp(dir.fromBufferAttribute(skinGeo.attributes.normal,j),ss(.4,0,k)).normalize();
@@ -3089,8 +3037,16 @@ function rangePose(name){
     standOnOneFoot();
   }else if(name==='fan'||name==='flick'){
     bones.Pygostyle.rotation.x=(name==='fan' ? -.355 : .46)*poseAmount;
-    if(name==='fan') for(let i=0;i<12;i++)
-      bones['Tail'+i].quaternion.setFromAxisAngle(tailNormal,-.772*poseAmount*(i-5.5)/5.5);
+    if(name==='fan'){
+      // A single rotation per feather, including the calamus. The
+      // shorter upper/lower pairs slide over the opening tail.
+      for(let i=0;i<12;i++){
+        const spread=.039+.673*(Math.abs(i-5.5)-.5)/5;
+        bones['Tail'+i].quaternion.setFromAxisAngle(tailNormal,Math.sign(5.5-i)*spread*poseAmount);
+      }
+      for(let i=0;i<9;i++)
+        bones['Covert'+i].quaternion.setFromAxisAngle(tailNormal,-.56*poseAmount*(i-4)/4);
+    }
   }
 }
 // One indirect chin scratch. The clock is continuous, independent of
@@ -3604,7 +3560,6 @@ function frame(){
   if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.35); }
   else if(preview) rangePose(preview);
   else liftTail(dt);
-  cupTail(preview==='fan'?poseAmount:0);
   bendNeck(skullPoint,skullRotation);
   shapeCoat(env.loft,env.jaw);
   if(action){
@@ -3650,7 +3605,7 @@ if(skelView){
     if(o.isInstancedMesh||o.material.uniforms?.uLayer){ o.visible=false; return; }
     o.material=wire;
   });
-  const tint=n=>/^Ruff/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail)/.test(n)?0xb03cff:0xe0306a;
+  const tint=n=>/^Ruff/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
   const links=skeleton.bones.filter(b=>b.parent?.isBone&&tint(b.name)!==null);
   const lpos=new Float32Array(links.length*6), lcol=new Float32Array(links.length*6);
   links.forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });

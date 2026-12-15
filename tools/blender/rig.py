@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from feet import ease, feet, unit
 from wings import wing
-from tail import feathers as tail_feathers, rump
+from tail import PYGOSTYLE, TIP, feathers as tail_feathers, rump, tail_bones
 
 MODEL = HERE.parents[1]/'model/mona.glb'
 SIDES = (('R', -1), ('L', 1))
@@ -61,10 +61,8 @@ class Rig:
             self.bone('Hand'+side, 'Ulna'+side, w, [sign*.291, -.104, -.073])
             self.bone('SecondaryCoverts'+side, 'Ulna'+side, e, [sign*.31, .013, -.108])
             self.bone('PrimaryCoverts'+side, 'Hand'+side, w, [sign*.34, .017, .126])
-        self.bone('Pygostyle', 'Trunk', [0, -.259, -.56], [0, -.304, -.596])
-        for i in range(12):
-            g = (i-5.5)/5.5
-            self.bone(f'Tail{i}', 'Pygostyle', [g*.062, -.311, -.595], [g*.096, -.538, -1.065])
+        self.bone('Pygostyle', 'Trunk', PYGOSTYLE, TIP)
+        tail_bones(self)
 
     def bone(self, name, parent, head, tail):
         self.joints[name] = (len(self.joints), parent, np.array(head), np.array(tail))

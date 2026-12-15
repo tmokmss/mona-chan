@@ -10,8 +10,33 @@ from feet import ease, unit
 NORMAL = unit(np.array([0., .91, -.414]))
 ALONG = np.array([0., NORMAL[2], -NORMAL[1]])
 ACROSS = np.array([1., 0., 0.])
-ROOT = .098
-MID = -.028
+# The rump closes just before the sockets. The axes are expressed in
+# the frontal plane of the pygostyle, with a narrow row of insertions.
+PYGOSTYLE = np.array([0., -.259, -.56])
+TIP = np.array([0., -.304, -.596])
+ROOT = (TIP-PYGOSTYLE) @ ALONG
+MID = (TIP-PYGOSTYLE) @ NORMAL
+CAP = ROOT-.003
+LIP = .087
+COVERT = LIP-.003
+
+
+def tail_bones(rig):
+    origin = rig.joints['Pygostyle'][2]
+    for i in range(12):
+        g = (i-5.5)/5.5
+        # The two central shafts lie above their neighbours. Interleave
+        # the left and right layers so their inner webs never coincide.
+        rank = 2*min(i, 11-i)+(i < 6)
+        h = MID+.00236*(rank-5.5)
+        tip = .602-.039*g*g-.076*g**4
+        start = origin+ROOT*ALONG+.035*g*ACROSS+h*NORMAL
+        end = origin+tip*ALONG+(.062*g+.007*(np.sign(g)-g))*ACROSS+h*NORMAL
+        rig.bone(f'Tail{i}', 'Pygostyle', start, end)
+    for i in range(9):
+        start = origin+COVERT*ALONG+.066*((i-4)/4)*ACROSS+MID*NORMAL
+        rig.bone(f'Covert{i}', 'Pygostyle', start, start+.15*ALONG)
+
 
 
 def rump(rig, points, faces):
@@ -41,26 +66,29 @@ def rump(rig, points, faces):
     assert theta[-1] < theta[0]-6
     uniform = np.arange(len(src))*(-2*np.pi/len(src))
     a = uniform+np.mean(theta-uniform)
-    origin = rig.joints['Pygostyle'][2]+ROOT*ALONG+MID*NORMAL
+    origin = rig.joints['Pygostyle'][2]+CAP*ALONG+MID*NORMAL
     # A flattened oval meets both rows of coverts out to the sides.
     x = np.cos(a[:, None])
     rim_height = np.sin(a[:, None])*np.sqrt(1+.58*x*x)*(1-.052*x*x)
-    end = origin + .123*x*ACROSS + (.003+.065*rim_height-.016*x*x)*NORMAL
+    # The sockets sit IN the rump. Turn the lip of the feather tract
+    # back towards the insertion plane to hide the narrow quills.
+    section = .115*x*ACROSS + (.002+.052*rim_height-.008*x*x)*NORMAL
+    end = origin + (LIP-CAP)*ALONG + section
     steps = 7
     u = np.arange(steps+1)[:, None, None]/steps
     p = (1-u)*v+u*end
     p += .001*np.sin(np.pi*u)*np.cos(a[:, None])*ACROSS
-    p = np.vstack((p.reshape(-1, 3), origin))
-    t = np.repeat(u.ravel(), len(v))
+    p = np.vstack((p.reshape(-1, 3), origin+.921*section, origin))
+    t = np.repeat(np.r_[u.ravel(), 1.], len(v))
     w = np.r_[t, 1.]
-    j = np.arange(len(v)*steps)
+    j = np.arange(len(v)*(steps+1))
     k = j+1-(j % len(v) == len(v)-1)*len(v)
-    rim = np.arange(len(v)*steps, len(p)-1)
+    rim = np.arange(len(v)*(steps+1), len(p)-1)
     f = np.vstack((np.c_[j, k, j+len(v)], np.c_[k, k+len(v), j+len(v)],
                    np.c_[rim, np.roll(rim, -1), np.full(len(rim), len(p)-1)]))
-    shade = ease(-.35-.38*t, -.77-.18*t, np.tile(np.sin(a), steps+1))
+    shade = ease(-.35-.38*t, -.77-.18*t, np.tile(np.sin(a), steps+2))
     c = [.041, .042, .042]+np.r_[shade, 0.][:, None]*[.80, .745, .68]
-    info = {'source': src*(steps+1)+src[:1], 'rings': steps+1}
+    info = {'source': src*(steps+2)+src[:1], 'rings': steps+2, 'lip': steps}
     return faces[~cut], p, c, f, rig.pack({'Trunk': 1-w, 'Pygostyle': w}), info
 
 
@@ -84,13 +112,25 @@ def feathers(rig):
     shell = np.vstack((top, size+top[:, ::-1], np.c_[edge, edge+size, b],
                        np.c_[b, edge+size, b+size]))
 
-    def vane(name, joint, x, d, h, width, tint, up=1):
+    def vane(name, joint, span, x, d, h, width, tint, up=1):
         index = len(names)
         names.append(name)
         faces.append(shell+index*2*size)
         bindings.append(rig.pack({joint: np.ones(2*size)}))
-        camber = (.00166 if index<12 else .00087)*(1-s*s)*ease(0, .020, width)
-        shaft = np.exp(-(s/.043)**2)*(1-.87*t)
+        # Let the free, outboard margin turn up over its neighbour.
+        # This shallow transverse curl fills the profile of a closed stack.
+        outer = s*np.sign(span)
+        # Only a shallow curl fits below the central pair's overlap.
+        curl = .00152 if index in (4, 6, 15, 24) else .00370
+        camber = (.00061*(1-s*s)+curl*ease(.17, 1, outer))*ease(0, .018, width)
+        if index >= 12 and abs(span) == 1:
+            # Wrap the exposed outer margin around the shaft bundle.
+            turn = (.009 if up > 0 else .0066)-.0057*ease(.016, .128, d-COVERT)
+            camber = .00061*(1-s*s)-turn*ease(.06, 1, outer)
+        # Centre the proximal section exactly on the hinge.
+        emerging = ease(0, .08, t)
+        camber *= emerging
+        shaft = np.exp(-(s/.043)**2)*(1-.87*t)*emerging
         half = .00017+.00018*(1-s*s)
         mid = origin+(x+s*width)[..., None]*ACROSS+d[..., None]*ALONG
         mid += (h+up*camber)[..., None]*NORMAL
@@ -104,37 +144,41 @@ def feathers(rig):
 
     for i in range(12):
         g = (i-5.5)/5.5
-        # Central pair above their neighbours. One extra half-step
-        # separates the left and right inner vanes at the midline.
-        rank = 2*min(i, 11-i)+(i < 6)
-        h = MID+.00316*(rank-5.5)
-        tip = .616-.130*g**4-.024*np.exp(-(g/.225)**2)
-        d = ROOT+.00005+(tip-ROOT-.00005)*t
-        # Keep the outer shafts tucked under the central pair. Their
-        # shorter tips leave successively narrower steps along the sides.
-        x = g*(.076-.014*t)+.007*(np.sign(g)-g)
-        width = .055*(1-.188*ease(.08, .91, t))
-        width = width*np.sqrt(1-.996*np.maximum(0, (t-.863)/.137)**2)*(1-.11*g*s)
+        name = f'Tail{i}'
+        _, _, start, end = rig.joints[name]
+        # The shell and its bone share both shaft endpoints. Widen the
+        # vane gradually, keeping its inner corner clear of the rump.
+        line = (start-origin)+t*(end-start)
+        x, d, h = (line @ axis[:, None] for axis in (ACROSS, ALONG, NORMAL))
+        width = .056*(1-.17*ease(.12, .91, t))
+        width *= .046+.954*ease(0, .309, t)
+        width = width*(1-.11*g*s)
+        # Leave enough inner web to cover the midline at full spread.
+        if i == 6:
+            width = np.where(s<0, 1.22*width, width)
+        else:
+            inside = .0008+.006*ease(.74, .91, t) if i == 5 else .022
+            width = np.where(s*g < 0, np.minimum(width, abs(x)+inside), width)
+        width *= np.sqrt(1-.996*np.maximum(0, (t-.863)/.137)**2)
         tips.append(i*2*size+size-1-cols//2)
-        vane('Tail'+str(i), 'Tail'+str(i), x, d, h, width, [.041, .042, .042])
+        vane(name, name, g, x, d, h, width, [.041, .042, .042])
 
-    # Upper coverts overlap in a staggered chevron. Let the longer
-    # middle feathers run on either side of the central shafts.
-    upper = [.156, .119, .186, .212, .144, .234, .164, .132, .166]
+    # Upper and lower coverts open in pairs, between the shafts.
+    upper = [.156, .172, .199, .212, .144, .228, .174, .147, .165]
     for sign, prefix in ((1, 'Upper'), (-1, 'Under')):
         for i in range(9):
             g = (i-4)/4
-            length = upper[i] if sign == 1 else .154-.065*g*g
-            d = ROOT+.00005+length*t
-            x = g*((.095 if sign == 1 else .089)-.004*t)+.0035*np.sin(3.8*i)*t
-            width = (.028+.002*ease(0, .35, t))*np.sqrt(1-.994*np.maximum(0, (t-.485)/.515)**2)
-            if abs(i-4) == 1:
-                width = np.where(s*g<0, np.minimum(width, .017), width)
-            h = MID+sign*(.0208+.00238*(4-abs(i-4)))
+            length = upper[i] if sign == 1 else .152-.039*g*g
+            d = COVERT+length*t
+            x = g*(.066+.021*t)+.0035*np.sin(3.8*i)*t
+            width = (.004+.03*ease(0, .29, t))*np.sqrt(1-.994*np.maximum(0, (t-.54)/.46)**2)
+            rank = 2*(4-abs(i-4))+(i<4)
+            drape = .039*length*t+.007*ease(.151, .22, length*t)
+            h = MID+sign*(.0205+.00202*rank-drape)
             tint = np.array([.041, .042, .042])
             if sign < 0:
                 tint = tint+ease(.93, .25, abs(g))*np.array([.812, .756, .694])
-            vane(prefix+str(i), 'Pygostyle', x, d, h, width, tint, sign)
+            vane(prefix+str(i), 'Covert'+str(i), g, x, d, h, width, tint, sign)
 
     info = {'feathers': names, 'verticesPerFeather': 2*size, 'columns': cols, 'tips': tips,
             'normal': NORMAL.tolist(), 'insertion': ROOT, 'midline': MID}
