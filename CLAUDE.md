@@ -5,9 +5,11 @@
 ## 現状の構成 (index.html)
 
 - three.js 0.170.0 を jsdelivr から importmap で読み込み。ビルドなし
-- 体の形: `model/` のメッシュ。`blender -b -P tools/blender/build_bird.py` (頭・胴・たたんだ翼・尾をサブディビジョンのケージで作り、ボクセルでつないでなめらかにする。形を変えるときは `HEAD` / `TORSO` / `WING` / `TAIL` の制御点を直す。翼の羽の重なりは `plumage.py`) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ。頭は顔の基準の図 `face-*.png` から投影するので、顔の基準の図を描き直したら作り直す。距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`。基準の図の輪郭は `profiles.py` で測る) の順に作り直す
+- 体の形: `model/` のメッシュ。`blender -b -P tools/blender/build_bird.py` (頭・胴・たたんだ翼・尾をサブディビジョンのケージで作り、ボクセルでつないでなめらかにする。形を変えるときは `HEAD` / `TORSO` / `WING` / `TAIL` の制御点を直す。たたんだ翼の下地は `plumage.py`、独立した羽は `wings.py`) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ。頭は顔の基準の図 `face-*.png` から投影するので、顔の基準の図を描き直したら作り直す。距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`。基準の図の輪郭は `profiles.py` で測る) の順に作り直す
 - ページはメッシュを `GLTFLoader` で読み、頭を `HEAD_GROW` だけ膨らませる (`inflate`。距離のグリッドと目・くちばしの位置も同じ変換で動かす)
-- `finish.py` の最後に `rig.py` が骨とウェイトを付け、`feet.py` の脚、指、爪、止まり木との接点も GLB に格納する。翼は胴と頂点を分け、内側に脇腹と翼の裏を張る。距離グリッドと UV は元の閉じた表面を使い、`--texture-only` でもその面に戻してから塗る
+- `finish.py` の最後に `rig.py` が骨とウェイトを付け、`feet.py` の脚、指、爪、止まり木との接点も GLB に格納する。翼の下地は描画対象から外し、同じ周囲の頂点を使って脇腹を閉じる。距離グリッドと UV は元の閉じた表面を使い、`--texture-only` でもその面に戻してから塗る
+- `wings.py` が片翼につき初列9枚、次列9枚、三列3枚、大雨覆16枚、中雨覆14枚、小雨覆13枚、小翼羽3枚、肩羽7枚を作る。計74枚を片翼1メッシュにまとめ、羽ごとに頂点と羽軸を分ける。`_BED` は翼上の位置と重なりの高さ、`_WEB` は羽軸からの距離、長さ方向の位置、羽の番号。`wingFeathers` が骨に沿って各羽を曲げる。
+  - [Ali & Ripley 第10巻 p.125 の Padda 属の記載](https://pahar.in/pahar/Books%20and%20Articles/Indian%20Subcontinent/1999%20Handbook%20of%20Birds%20of%20India%20and%20Pakistan%20Vol%2010%20by%20Ali%20and%20Ripley%20s.pdf#page=140)では最外初列は極小。[近縁のカエデチョウ科4種の換羽調査](https://www.academia.edu/60981711/Trade_offs_between_the_risks_of_predation_and_starvation_in_subtropical_granivorous_finches)と同様、小さな第10羽を除いた9枚を扱う。たたんだ状態で9枚すべてが露出するという意味ではない。[通常は次列の内側に含める三列風切](https://api.pageplace.de/preview/DT0400.9781472977205_A40358216/preview-9781472977205_A40358216.pdf#page=17)は、描画用に3枚を別に重ねた。
 - 骨の再生成だけなら `python3 tools/blender/rig.py`。Blender で編集する場合は `blender -b -P tools/blender/rig.py -- 出力先.blend` で同じ GLB からアーマチュア付きのファイルも作れる
 - シーングラフは `bird` (ジャンプと向き変え) → `Pelvis` → `Trunk` (`pose`、前傾とぶるぶる) → 首の6節 → `Skull` (`headG`) → 上下のくちばし。首の S 字は `bendNeck` で節の長さを保って曲げ、首周りの羽は補助ボーン `Ruff` で曲面を保つ。体と綿羽シェルは同じスケルトンの `SkinnedMesh`。羽の根元は取り付け面のボーンとウェイトから動かす
 - 色: テクスチャの色の上に、`wingPaint` / `breastPaint` / `throatPaint` / `facePaint` (白い頬・額の白い筋・くちばしの付け根の黒) で塗り分けを重ね、距離のグリッドから出した AO を掛けて頂点色にする
@@ -44,7 +46,7 @@
 ## 確認の仕方
 
 - `python3 -m http.server 8765` を起動してブラウザで開く
-- 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
+- 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`rigPose("spread", 0.5)` で半開きになる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
 - `python3 tools/score/rig.py` で可動域と既存動作を固定時刻で確認する。面の反転、部位別の体積変化、輪郭、胴との干渉、関節角を `tools/score/out/rig.json` に記録し、要確認箇所を `rig.png` に表示する。
 - `?dev=1&skel=1` は羽と綿羽を消して体を線で描き、骨を部位ごとに色分けして重ねる（`pose=` と「かく」も同じ表示で見られる）
 - `?dev=1` の「かく」は約5秒の片足での顎かき。 `python3 tools/score/scratch.py` で承認済みの4枚と比較し、`python3 tools/score/rig.py --scratch` で面・輪郭・干渉と、240 Hz での軸足のずれ・爪先と顎の目標点の距離を `out/rig-scratch.json` に記録する。足首・足指の上下関係、顎に近い爪の並びと後趾の張り出しも確認する。`scratch.py` は頭の仰角・顎の下面の向きと、胸の羽板による暗い斑点・毛並みの変化も記録する。`--track CSV` で動画から推定した仰角を併記できる。
