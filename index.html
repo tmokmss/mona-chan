@@ -2361,6 +2361,10 @@ cv.addEventListener('pointermove',ev=>{
     if(v.length()>0.05){
       layers.forEach(l=>l.pet(h.point,v,0.32));
       for(const side of sides) wings[side].pet(h,v);
+      if(h.object===rump||h.object===rectrices){
+        const push=v.dot(dir.copy(tailNormal).transformDirection(bones.Pygostyle.matrixWorld));
+        tailSpring.speed=THREE.MathUtils.clamp(tailSpring.speed+.18*push,-1.4,1.4);
+      }
     }
   }
   prevHit=h.point.clone(); prevT=now;
@@ -2411,9 +2415,24 @@ const rump=asset('Rump'), rectrices=asset('Rectrices');
 // The layered stack is rounded across its width, deep at the roots
 // and shallow at the tips. Bend the whole cross-section together in
 // the shaft plane so adjacent webs slide without changing their order.
+const tailNormal=new V3(...rectrices.userData.normal);
+// Wind and touch lift the stack together. Independent random lifts
+// would let a lower shaft spring through its neighbour.
+const tailSpring={angle:0,speed:0};
+function liftTail(dt){
+  const air=env.wind*env.gustE;
+  const target=.034*env.loft+air*(.036+.023*Math.sin(env.time*6)+.021*env.windV.z);
+  const q=tailSpring;
+  for(let i=0;i<2;i++){
+    q.speed+=(360*(target-q.angle)-22*q.speed)*dt*.5;
+    q.angle=THREE.MathUtils.clamp(q.angle+q.speed*dt*.5,-.06,.106);
+  }
+  bones.Pygostyle.rotation.x=q.angle;
+}
 const cupTail=(()=>{
   const g=rectrices.geometry, p=g.attributes.position, rest=p.array.slice();
-  const n=new V3(0,.91,-.414).normalize(), t=new V3(0,n.z,-n.y);
+  const {insertion,midline,verticesPerFeather}=rectrices.userData;
+  const n=tailNormal, t=new V3(0,n.z,-n.y);
   const origin=bindPoint(bones.Pygostyle), v=new V3();
   const ends=Array.from({length:12},(_,i)=>{
     const bone=bones['Tail'+i];
@@ -2424,7 +2443,7 @@ const cupTail=(()=>{
     if(last===amount) return;
     last=amount;
     for(let i=0;i<p.count;i++){
-      const shaft=ends[Math.floor(i/rectrices.userData.verticesPerFeather)];
+      const shaft=ends[Math.floor(i/verticesPerFeather)];
       v.fromArray(rest,3*i);
       // The short calamus flexes at the insertion plane as the
       // long part rotates. Keep the cut ends flush with that plane.
@@ -2434,14 +2453,18 @@ const cupTail=(()=>{
         const along=v.dot(t);
         v.sub(shaft.base).applyQuaternion(q).add(shaft.base);
         const ca=2*q.w*q.w-1;
-        flex=(along-v.dot(t))*ss(.283,.098,along-origin.dot(t))/ca;
+        flex=(along-v.dot(t))*ss(.283,insertion,along-origin.dot(t))/ca;
         v.addScaledVector(t,flex*ca);
       }
       v.sub(origin);
-      const d=v.dot(t), h=v.dot(n)+.028;
-      const root=ss(.354,.094,d), x2=Math.min(1,(v.x/(.11+amount*.38*d))**2);
-      const shift=.009-.003*root-.018*x2;
-      const rise=shift+h*((1+1.02*root)*(1-.28*root*x2)-1);
+      const d=v.dot(t), h=v.dot(n)-midline;
+      const root=ss(.444,.079,d), x2=Math.min(1,(v.x/(.11+amount*.38*d))**2);
+      const bow=ss(.090,.314,d)*ss(.555,.316,d)*(1-.84*amount);
+      const shift=.003+.013*bow-.008*ss(.413,.56,d)-(.017-.006*ss(.363,.522,d))*x2;
+      // Let the coverts lie down over the stack at their free ends.
+      const drape=ss(.204,.343,d)*Math.max(0,h-.019)*.76;
+      const depth=(1-.435*ss(.364,.532,d)+1.02*root)*(1-.115*root*x2);
+      const rise=shift+(h-drape)*depth-h;
       v.fromArray(rest,3*i).addScaledVector(n,rise).addScaledVector(t,flex);
       p.setXYZ(i,v.x,v.y,v.z);
     }
@@ -2449,7 +2472,6 @@ const cupTail=(()=>{
     g.computeVertexNormals();
   };
 })();
-
 
 {
   const {source,rings}=rump.userData, count=(source.length-1)/rings;
@@ -2460,13 +2482,28 @@ const cupTail=(()=>{
     delta.fromArray(skin.P0,3*j).sub(p.fromBufferAttribute(sculptRest,j));
     p.fromBufferAttribute(position,i).addScaledVector(delta,fit);
     position.setXYZ(i,p.x,p.y,p.z);
-    p.fromBufferAttribute(color,i).lerp(delta.fromBufferAttribute(skinGeo.attributes.color,j),fit**4);
+    p.fromBufferAttribute(color,i).lerp(delta.fromBufferAttribute(skinGeo.attributes.color,j),fit**2);
     color.setXYZ(i,p.x,p.y,p.z);
   }
   g.computeVertexNormals();
+  // Continue the grain and light over the rump. The normals of the
+  // end cap are perpendicular to the feather tracts at the cut.
+  const web=new THREE.BufferAttribute(new Float32Array(3*position.count),3);
+  const {normal}=g.attributes;
+  for(let i=0;i<position.count;i++){
+    const k=Math.floor(i/count)/(rings-1), j=source[i];
+    p.fromBufferAttribute(position,i);
+    web.setXYZ(i,p.x*32,k*.3,-1);
+    const edge=i>=(rings-1)*count && i<rings*count;
+    p.fromBufferAttribute(normal,edge ? i-count : i);
+    const side=ss(.092,.013,Math.abs(position.getX(i)));
+    delta.copy(tailNormal).multiplyScalar(position.getY(i)>-.317 ? 1 : -1);
+    p.lerp(delta,.86*side*k).lerp(dir.fromBufferAttribute(skinGeo.attributes.normal,j),ss(.4,0,k)).normalize();
+    normal.setXYZ(i,p.x,p.y,p.z);
+  }
   // One material, two skinned draws. The rectrices have real front,
   // back and edge faces. Keep the shaft highlight on the web itself.
-  g.setAttribute('_web',new THREE.BufferAttribute(new Float32Array(3*position.count),3));
+  g.setAttribute('_web',web);
   rump.material=rectrices.material=new THREE.ShaderMaterial({
     uniforms:shellU, vertexColors:true,
     vertexShader:`
@@ -2491,12 +2528,18 @@ const cupTail=(()=>{
     varying vec3 web, pigment, n, eye;
     void main(){
       vec3 N=normalize(n), V=normalize(eye);
-      float s=abs(web.x), t=web.y;
+      float s=web.z<0.?abs(2.*fract(web.x)-1.):abs(web.x), t=web.y;
       float stroke=t-.052*s+.004*sin(t*11.+web.z);
       vec2 grain=texture2D(uGrain,vec2(.092*web.x+.177*web.z,.86*stroke)).rg-.5;
       float edge=smoothstep(.82,1.,s)+smoothstep(.95,1.,t);
       vec3 light=softLight(N,V,uKey,uRim,uFill)+transmittedLight(N,uKey,pigment);
-      gl_FragColor=vec4(light*pigment*(1.+.19*edge+.69*grain.r+.34*grain.g),1.);
+      // Black barbs reflect a little more light along their outer
+      // margin, with a narrower sheen down the central shaft.
+      float quill=(1.-smoothstep(.008,.063,s))*(1.-smoothstep(.57,.98,t));
+      float dark=1.-smoothstep(.05,.4,pigment.r);
+      float pattern=1.+.95*grain.r+.48*grain.g+(.36*edge+.58*quill)*dark;
+      vec3 fill=mix(light,vec3(1.05),dark*(web.z<0.?.57:.27));
+      gl_FragColor=vec4(fill*pigment*pattern,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`
@@ -2828,16 +2871,16 @@ function extendWing(side,sign,mode){
     }
   }
   // The elbow leads and the individual shafts finish opening last.
-  if(wingAmount<1){
+  if(poseAmount<1){
     for(const b of [arm,ulna,...ulna.children,...hand.children]){
-      const amount=b===arm?ss(0,.73,wingAmount):b===ulna?ss(.02,.85,wingAmount):ss(.07,1,wingAmount);
+      const amount=b===arm?ss(0,.73,poseAmount):b===ulna?ss(.02,.85,poseAmount):ss(.07,1,poseAmount);
       b.quaternion.slerp(restRotation,1-amount);
     }
   }
-  Object.assign(wings[side],{mode,amount:wingAmount});
+  Object.assign(wings[side],{mode,amount:poseAmount});
 }
 
-let wingAmount=1;
+let poseAmount=1;
 function openWing(side,mode){
 
   extendWing(side,side==='L'?1:-1,mode);
@@ -2974,9 +3017,9 @@ function rangePose(name){
   }else if(name==='stand'){
     standOnOneFoot();
   }else if(name==='fan'||name==='flick'){
-    bones.Pygostyle.rotation.x=(name==='fan' ? -.355 : .46)*wingAmount;
+    bones.Pygostyle.rotation.x=(name==='fan' ? -.355 : .46)*poseAmount;
     if(name==='fan') for(let i=0;i<12;i++)
-      bones['Tail'+i].quaternion.setFromAxisAngle(new V3(0,.91,-.414).normalize(),-.772*wingAmount*(i-5.5)/5.5);
+      bones['Tail'+i].quaternion.setFromAxisAngle(tailNormal,-.772*poseAmount*(i-5.5)/5.5);
   }
 }
 // One indirect chin scratch. The clock is continuous, independent of
@@ -3281,7 +3324,7 @@ if(devMode){
     for(const id of competing) $(id).disabled=true;
   };
   window.rigPose=(name,amount=1)=>{
-    wingAmount=THREE.MathUtils.clamp(amount,0,1);
+    poseAmount=THREE.MathUtils.clamp(amount,0,1);
     if(name&&!checks.includes(name)) throw Error('Expected '+checks.join(', '));
     // Freeze the same rig solution used during claw contact.
     if(preview==='chin'){
@@ -3477,6 +3520,10 @@ function frame(){
   }
   pose.quaternion.multiply(shakeRotation);
   skullRotation.setFromEuler(gaze.set(head.p,head.y,head.r+extraRoll));
+  env.wind=+windEl.value;
+  const az=wdirEl.value*Math.PI/180;
+  env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
+  env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
   env.loft=ss(.15,1,puffCur);
   env.jaw=action?.gape||yawn?.angle||0;
   if(!action) poseBill(env.jaw);
@@ -3485,7 +3532,8 @@ function frame(){
     NP.z-.012-.036*env.loft-.066*tuck+.062*stretch);
   if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.35); }
   else if(preview) rangePose(preview);
-  cupTail(preview==='fan'?wingAmount:0);
+  else liftTail(dt);
+  cupTail(preview==='fan'?poseAmount:0);
   bendNeck(skullPoint,skullRotation);
   shapeCoat(env.loft,env.jaw);
   if(action){
@@ -3501,10 +3549,6 @@ function frame(){
     flexSkin??=jointSkin();
     flexSkin(true);
   }else if(flexSkin) flexSkin(false);
-  env.wind=+windEl.value;
-  const az=wdirEl.value*Math.PI/180;
-  env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
-  env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
   for(const l of layers) l.update(dt,env);
   for(const side of sides) wings[side].update(dt);
   shellU.uStretch.value=action?.arch||0;
