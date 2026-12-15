@@ -2423,6 +2423,9 @@ const rump=asset('Rump'), rectrices=asset('Rectrices');
 const tailNormal=new V3(...rectrices.userData.normal);
 // Wind and touch lift the stack together. Independent random lifts
 // would let a lower shaft spring through its neighbour.
+// Set the resting pitch at the joint. The rigid shafts no longer
+// get a downward bend from a free-end vertex displacement.
+const tailPitch=-.069;
 const tailSpring={angle:0,speed:0};
 function liftTail(dt){
   const air=env.wind*env.gustE;
@@ -2432,7 +2435,7 @@ function liftTail(dt){
     q.speed+=(360*(target-q.angle)-22*q.speed)*dt*.5;
     q.angle=THREE.MathUtils.clamp(q.angle+q.speed*dt*.5,-.06,.106);
   }
-  bones.Pygostyle.rotation.x=q.angle;
+  bones.Pygostyle.rotation.x=tailPitch+q.angle;
 }
 {
   const {source,rings,lip}=rump.userData, count=(source.length-1)/rings;
@@ -3015,6 +3018,7 @@ function resetPose(){
   asset('Feet').morphTargetInfluences.fill(0);
   pelvis.position.copy(origin);
   for(const b of skeleton.bones) b.quaternion.identity();
+  bones.Pygostyle.rotation.x=tailPitch;
   for(const side of sides){
     wings[side].mode=''; wings[side].amount=0;
   }
@@ -3036,7 +3040,7 @@ function rangePose(name){
   }else if(name==='stand'){
     standOnOneFoot();
   }else if(name==='fan'||name==='flick'){
-    bones.Pygostyle.rotation.x=(name==='fan' ? -.355 : .46)*poseAmount;
+    bones.Pygostyle.rotation.x=THREE.MathUtils.lerp(tailPitch,name==='fan' ? -.355 : .46,poseAmount);
     if(name==='fan'){
       // A single rotation per feather, including the calamus. The
       // shorter upper/lower pairs slide over the opening tail.
@@ -3165,7 +3169,7 @@ function scratchBody(a){
   pelvis.position.copy(origin).sub(gripR).applyQuaternion(pelvis.quaternion).add(gripR);
   pelvis.position.x+=(.172+.006*arch)*load-.159*swing;
   pelvis.position.y-=(.077+.111*arch)*load+.01*swing;
-  bones.Pygostyle.rotation.x=.426*flick;
+  bones.Pygostyle.rotation.x=THREE.MathUtils.lerp(tailPitch,.426,flick);
   scratchWing('L',drop,flare);
   scratchWing('R',0,flare);
   const trunk=pelvis.quaternion.clone().multiply(pose.quaternion);

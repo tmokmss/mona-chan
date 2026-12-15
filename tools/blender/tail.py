@@ -29,9 +29,9 @@ def tail_bones(rig):
         # the left and right layers so their inner webs never coincide.
         rank = 2*min(i, 11-i)+(i < 6)
         h = MID+.00236*(rank-5.5)
-        tip = .602-.039*g*g-.076*g**4
+        tip = .614-.035*g*g-.082*g**4
         start = origin+ROOT*ALONG+.035*g*ACROSS+h*NORMAL
-        end = origin+tip*ALONG+(.062*g+.007*(np.sign(g)-g))*ACROSS+h*NORMAL
+        end = origin+tip*ALONG+(.067*g+.009*(np.sign(g)-g))*ACROSS+h*NORMAL
         rig.bone(f'Tail{i}', 'Pygostyle', start, end)
     for i in range(9):
         start = origin+COVERT*ALONG+.066*((i-4)/4)*ACROSS+MID*NORMAL
@@ -130,6 +130,11 @@ def feathers(rig):
         # Centre the proximal section exactly on the hinge.
         emerging = ease(0, .08, t)
         camber *= emerging
+        if index >= 12 and span == 0:
+            # The midline coverts arch over the bundle and flatten
+            # towards their tips, filling the saddle below the rump.
+            rise = .018 if up > 0 else .012
+            camber += rise*(1-s*s)*(.45+.55*ease(0, .08, t))*(1-ease(.19, 1, t))
         shaft = np.exp(-(s/.043)**2)*(1-.87*t)*emerging
         half = .00017+.00018*(1-s*s)
         mid = origin+(x+s*width)[..., None]*ACROSS+d[..., None]*ALONG
@@ -151,7 +156,8 @@ def feathers(rig):
         line = (start-origin)+t*(end-start)
         x, d, h = (line @ axis[:, None] for axis in (ACROSS, ALONG, NORMAL))
         width = .056*(1-.17*ease(.12, .91, t))
-        width *= .046+.954*ease(0, .309, t)
+        width *= .046+.954*ease(0, .338, t)
+        width += .017*ease(.18, .364, t)*(1-ease(.38, .91, t))
         width = width*(1-.11*g*s)
         # Leave enough inner web to cover the midline at full spread.
         if i == 6:
@@ -164,17 +170,19 @@ def feathers(rig):
         vane(name, name, g, x, d, h, width, [.041, .042, .042])
 
     # Upper and lower coverts open in pairs, between the shafts.
-    upper = [.156, .172, .199, .212, .144, .228, .174, .147, .165]
+    upper = [.156, .172, .199, .212, .219, .228, .174, .147, .165]
     for sign, prefix in ((1, 'Upper'), (-1, 'Under')):
         for i in range(9):
             g = (i-4)/4
             length = upper[i] if sign == 1 else .152-.039*g*g
             d = COVERT+length*t
-            x = g*(.066+.021*t)+.0035*np.sin(3.8*i)*t
+            x = g*(.066+.027*t)+.0035*np.sin(3.8*i)*t
             width = (.004+.03*ease(0, .29, t))*np.sqrt(1-.994*np.maximum(0, (t-.54)/.46)**2)
+            if i == 4:
+                width *= 1.42
             rank = 2*(4-abs(i-4))+(i<4)
             drape = .039*length*t+.007*ease(.151, .22, length*t)
-            h = MID+sign*(.0205+.00202*rank-drape)
+            h = MID+sign*(.0218+.00202*rank-drape)
             tint = np.array([.041, .042, .042])
             if sign < 0:
                 tint = tint+ease(.93, .25, abs(g))*np.array([.812, .756, .694])
