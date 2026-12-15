@@ -87,6 +87,9 @@ def rump(rig, points, faces):
     f = np.vstack((np.c_[j, k, j+len(v)], np.c_[k, k+len(v), j+len(v)],
                    np.c_[rim, np.roll(rim, -1), np.full(len(rim), len(p)-1)]))
     shade = ease(-.35-.38*t, -.77-.18*t, np.tile(np.sin(a), steps+2))
+    # The pale underside ends at the lip. The recessed socket behind
+    # the quills stays in shadow even when seen between open coverts.
+    shade[-len(v):] = 0
     c = [.041, .042, .042]+np.r_[shade, 0.][:, None]*[.80, .745, .68]
     info = {'source': src*(steps+2)+src[:1], 'rings': steps+2, 'lip': steps}
     return faces[~cut], p, c, f, rig.pack({'Trunk': 1-w, 'Pygostyle': w}), info
