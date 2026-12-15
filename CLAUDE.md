@@ -5,18 +5,23 @@
 ## 現状の構成 (index.html)
 
 - three.js 0.170.0 を jsdelivr から importmap で読み込み。ビルドなし
-- 体の形: `model/` のメッシュ。`blender -b -P tools/blender/build_bird.py` (頭・胴・たたんだ翼・尾をサブディビジョンのケージで作り、ボクセルでつないでなめらかにする。形を変えるときは `HEAD` / `TORSO` / `WING` / `TAIL` の制御点を直す。翼の羽の重なりは `plumage.py`) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ。頭は顔の基準の図 `face-*.png` から投影するので、顔の基準の図を描き直したら作り直す。距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`。基準の図の輪郭は `profiles.py` で測る) の順に作り直す
+- 体の形: `model/` のメッシュ。`blender -b -P tools/blender/build_bird.py` (頭・胴・たたんだ翼・尾をサブディビジョンのケージで作り、ボクセルでつないでなめらかにする。形を変えるときは `HEAD` / `TORSO` / `WING` / `TAIL` の制御点を直す。たたんだ翼の下地は `plumage.py`、独立した羽は `wings.py`) → `python3 tools/blender/finish.py` (基準の図を投影したテクスチャ。頭は顔の基準の図 `face-*.png` から投影するので、顔の基準の図を描き直したら作り直す。距離のグリッド `mona-sdf.bin`、目・くちばし・脚の付け根の位置 `mona.json`。基準の図の輪郭は `profiles.py` で測る) の順に作り直す
 - ページはメッシュを `GLTFLoader` で読み、頭を `HEAD_GROW` だけ膨らませる (`inflate`。距離のグリッドと目・くちばしの位置も同じ変換で動かす)
-- シーングラフ: `bird` (ジャンプと向き変え) > `pose` (腰 `HIP` を軸に `PITCH` だけ前傾) > `body` (ぶるぶる回転) > `headG` (首の向き、ピボットは `NP`)。首は頂点ごとの頭の重み (`headW`) で頭の回転に追従する (`skinNeck`)
+- `finish.py` の最後に `rig.py` が骨とウェイトを付け、`feet.py` の脚、指、爪、止まり木との接点も GLB に格納する。翼の下地は描画対象から外し、同じ周囲の頂点を使って脇腹を閉じる。距離グリッドと UV は元の閉じた表面を使い、`--texture-only` でもその面に戻してから塗る
+- `wings.py` が片翼につき初列9枚、次列9枚、三列3枚、大雨覆16枚、中雨覆14枚、小雨覆13枚、小翼羽3枚、肩羽7枚を作る。計74枚を片翼1メッシュにまとめ、羽ごとに頂点と羽軸を分ける。`_BED` は翼上の位置と重なりの高さ、`_WEB` は羽軸からの距離、長さ方向の位置、羽の番号。`wingFeathers` が骨に沿って各羽を曲げる。
+  - [Ali & Ripley 第10巻 p.125 の Padda 属の記載](https://pahar.in/pahar/Books%20and%20Articles/Indian%20Subcontinent/1999%20Handbook%20of%20Birds%20of%20India%20and%20Pakistan%20Vol%2010%20by%20Ali%20and%20Ripley%20s.pdf#page=140)では最外初列は極小。[近縁のカエデチョウ科4種の換羽調査](https://www.academia.edu/60981711/Trade_offs_between_the_risks_of_predation_and_starvation_in_subtropical_granivorous_finches)と同様、小さな第10羽を除いた9枚を扱う。たたんだ状態で9枚すべてが露出するという意味ではない。[通常は次列の内側に含める三列風切](https://api.pageplace.de/preview/DT0400.9781472977205_A40358216/preview-9781472977205_A40358216.pdf#page=17)は、描画用に3枚を別に重ねた。
+- 骨の再生成だけなら `python3 tools/blender/rig.py`。Blender で編集する場合は `blender -b -P tools/blender/rig.py -- 出力先.blend` で同じ GLB からアーマチュア付きのファイルも作れる
+- シーングラフは `bird` (ジャンプと向き変え) → `Pelvis` → `Trunk` (`pose`、前傾とぶるぶる) → 首の6節 → `Skull` (`headG`) → 上下のくちばし。首の S 字は `bendNeck` で節の長さを保って曲げ、首周りの羽は補助ボーン `Ruff` で曲面を保つ。体と綿羽シェルは同じスケルトンの `SkinnedMesh`。羽の根元は取り付け面のボーンとウェイトから動かす
 - 色: テクスチャの色の上に、`wingPaint` / `breastPaint` / `throatPaint` / `facePaint` (白い頬・額の白い筋・くちばしの付け根の黒) で塗り分けを重ね、距離のグリッドから出した AO を掛けて頂点色にする
 - 下地: メッシュ + 綿羽シェル (`addShells`)。シェルの厚みは膨らみに連動し、目のまわりは出さない (属性 `sm`)
-- 羽: `FeatherLayer` (InstancedMesh)。レイヤーは体・頭・尾 (`bodyDefs` / `headDefs` / `tailDefs`)。体と頭の羽はメッシュの表面に面積に比例して植える
+- 尾は `tail.py` で下地を腰で切って閉じ、中央の一対が上になるように12枚の尾羽と上下各9枚の尾筒を重ねる。上尾筒の根元を前後にずらし、その上に腰の短い正羽13枚をかぶせる。各羽は軸・両面・縁のある独立したメッシュ。`Pygostyle` の先端に並ぶ `Tail0`〜`Tail11` を支点に、尾羽は根元から先まで1枚ずつ回転する。上下の尾筒は `Covert0`〜`Covert8` で対にして少し小さい角度で開く。尾を上下に振るときは `Pygostyle` でまとめて動かす
+- 羽: `FeatherLayer` (InstancedMesh)。レイヤーは体・頭 (`bodyDefs` / `headDefs`)。体と頭の羽はメッシュの表面に面積に比例して植える
   - 羽 1 枚 = 曲げた板ポリゴン + 手続き生成テクスチャ (`featherTexture`)
   - 自由度は 2 つ: 持ち上がり角 `th` とヨー `ph`。それぞれバネ・ダンパ、2 サブステップの半陰的オイラー
   - 目標角 = `rest + puff * pg + ruf` (ruf はなでて乱れた分。時間で減衰)
   - 外力: 根元の加速度から慣性力 + 重力 / 風 (羽の流れに逆らうと浮く) / なでる (`pet()`)
-- くちばし・目・脚と止まり木は手続き生成 (`mona.json` の位置に置く)
-- UI: ふくらみ、風の強さ、風向き (鳥から見た向き)、ふくら雀、ぶるぶる、ぴょん、なでるモード、首かしげ
+- くちばしと目の細部、止まり木はページで生成する。脚は左右の大腿骨から指先まで骨で動かし、`plant` で片足を止まり木に固定する
+- UI: ふくらみ、風の強さ、風向き (鳥から見た向き)、ふくら雀、ぶるぶる、ぴょん、あくび、寝る、なでるモード、首かしげ
 
 
 ## モナちゃんの見た目 (写真から)
@@ -42,6 +47,11 @@
 ## 確認の仕方
 
 - `python3 -m http.server 8765` を起動してブラウザで開く
+- 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`rigPose("spread", 0.5)` で半開きになる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
+- `python3 tools/score/rig.py` で可動域と既存動作を固定時刻で確認する。面の反転、部位別の体積変化、輪郭、胴との干渉、関節角を `tools/score/out/rig.json` に記録し、要確認箇所を `rig.png` に表示する。`wing_contacts` は左右別に、胴と羽の三角形の交差数と、他の羽の根元 1/4 を貫く羽の組を調べる。`tail_contacts` は尾羽・尾筒の全面で、互いの交差と胴・左右の翼との交差を調べる。翼と尾はそれぞれ開きかけも4段階で確認する。
+  - `tail_motion` は `rest`・`fan`・`flick` で、尾羽12枚の羽軸の直線性、両面の形状の一致、根元から腰の表面と尾端骨までの距離、各ボーンとのずれ、隣り合う羽軸の角度差を測る。背面と真上から、翼端の先に平行な側面の柱が残っていないか調べる。全開時は尾筒を含む輪郭を使う。`fan` では尾筒の追従と、たたんだ尾の幅より外側に水平な段差がないかも確認する。閉じた状態と開く途中・全開の `join` は後方斜め上から付け根を拡大し、上下6画素の平均輝度差と、同じ高さに明暗の境界が並ぶ幅の割合を測る。
+- `?dev=1&skel=1` は羽と綿羽を消して体を線で描き、骨を部位ごとに色分けして重ねる（`pose=` と「かく」も同じ表示で見られる）
+- `?dev=1` の「かく」は約5秒の片足での顎かき。 `python3 tools/score/scratch.py` で承認済みの4枚と比較し、`python3 tools/score/rig.py --scratch` で面・輪郭・干渉と、240 Hz での軸足のずれ・爪先と顎の目標点の距離を `out/rig-scratch.json` に記録する。足首・足指の上下関係、顎に近い爪の並びと後趾の張り出しも確認する。`scratch.py` は頭の仰角・顎の下面の向きと、胸の羽板による暗い斑点・毛並みの変化も記録する。`--track CSV` で動画から推定した仰角を併記できる。
 - ヘッドレスで確認する場合: `python3 tools/screenshot.py` (Playwright。Mac では GPU、それ以外では SwiftShader で描く)。スクリーンショットを `shots/` に保存して、ページのエラーを表示する
 - 見た目を変えたら、静止、膨らみ、風、後ろ向きのスクリーンショットを見て崩れていないか確認すること
 - 6方向の基準の図 (`tools/score/target/`、写真から生成した前・左・後ろ・右・上・下の図) との類似度は `python3 tools/score/score.py` で採点する。結果は `tools/score/out/` (score.json と向きごとの比較画像)。続けて `python3 tools/score/vlm_score.py` で Codex にも同じ6方向を採点させ、違いを書き出させる (out/vlm.json)。VLM の点は向きごとに数点揺れるので、2回流して比べる

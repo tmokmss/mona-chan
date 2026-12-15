@@ -36,9 +36,7 @@ def wing_layers(points):
 
 
 def paint_wings(points, projected):
-    """Register the cream edging, white flash and shadows with the relief.
-    A single flash is visible from above and from the bird's right.
-    """
+    """Register the cream flight edges and shadows with the relief."""
     x, y, z = points.T
     # The dorsal seam curves over the tail root as the feathers cross.
     seam = .027*smooth(-.18, -.46, z)*smooth(-.586, -.462, z)
@@ -65,8 +63,6 @@ def paint_wings(points, projected):
     rim = (1-smooth(.003, .015, abs(d-.043-.054*(z+.27))))*smooth(-.15, -.34, z)
     band = (band + .48*rim)*feather*side
     tones = mix(tones, [227, 221, 209], band)
-    flash = np.hypot((z+.202)/.165, (y-.60*z-.163)/.045)
-    tones = mix(tones, [245, 245, 244], (1-smooth(.57, 1.02, flash))*smooth(-.076, -.165, x))
     # Pale narrow tips curve out on either side of the dark rectrices.
     # Upturned edges on the last two folded feathers, following
     # the outside of the fan as the wing narrows over the rump.

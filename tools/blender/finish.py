@@ -9,6 +9,7 @@ grid lets the page plant feathers on the same surface.
 Run python3 finish.py with trimesh, scipy, opencv and pillow.
 Use --texture-only to update the existing GLB without a new sculpt.
 """
+import io
 import argparse
 import json, sys
 from pathlib import Path
@@ -19,6 +20,8 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "tools/score")); sys.path.insert(0, str(HERE))
+# profiles adds tools/score to the import path, which has its own rig.py.
+import rig
 import score, face, profiles
 from plumage import paint_wings, smooth
 
@@ -246,7 +249,7 @@ def texture(mesh, views):
     ii = ndi.distance_transform_edt(tid < 0, return_distances=False, return_indices=True)
     return img[tuple(ii)]
 
-# flat colour regions: black / dark grey / grey / light; light is white on the head and wing patch, cream on the belly.
+# flat colour regions: black / dark grey / grey / light; light is white on the head, cream on the belly.
 # Between the coarse classes (black, the greys, light) the edge is crisp; the two greys blend smoothly (the breast and flanks a little darker than the back)
 PAL = {"black": (34, 33, 35), "dgrey": (96, 99, 106), "grey": (128, 132, 140), "white": (246, 245, 243), "cream": (234, 226, 214)}
 EDGES = (29.0, 47.0, 62.0)      # L* between black | dark grey | grey | light
@@ -262,22 +265,19 @@ def member(raw, pts):
     return np.stack([1 - a, a * (1 - b) * (1 - g), a * (1 - b) * g, a * b], -1)
 
 def islands(M, U, Fu):
-    """Small islands of a coarse class (black, grey, light) take the class around them; of the light islands on the upper body only the largest
-    (the wing patch) stays."""
+    """Remove small isolated colour regions, including light spots on the mantle."""
     import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
     C = np.stack([M[:, 0], M[:, 1] + M[:, 2], M[:, 3]], -1); lab = C.argmax(1)
     e = np.concatenate([Fu[:, [0, 1]], Fu[:, [1, 2]], Fu[:, [2, 0]]])
-    kill = np.zeros(len(U), bool); patch = []
+    kill = np.zeros(len(U), bool)
     for k in range(3):
         ee = e[(lab[e[:, 0]] == k) & (lab[e[:, 1]] == k)]
         _, cc = connected_components(sp.coo_matrix((np.ones(len(ee)), (ee[:, 0], ee[:, 1])), shape=(len(U),) * 2), directed=False)
         for c in np.unique(cc[lab == k]):
             idx = (cc == c) & (lab == k)
             if idx.sum() >= MINC: continue
-            if k == 2 and U[idx, 1].mean() > -0.2 and U[idx, 2].mean() < 0.4: patch.append(idx)
             kill |= idx
-    if patch: kill &= ~max(patch, key=lambda i: i.sum())
     cols = [[0], [1, 2], [3]]
     for k in range(3):
         idx = kill & (lab == k); M[np.ix_(idx, cols[k])] = 0
@@ -369,7 +369,8 @@ def main(keep_attachments=False, texture_only=False):
     # Loading as a concatenated mesh recomputes normals on either side
     # of the UV seam. Preserve Blender's continuous, smooth normals.
     model = ROOT / "model/mona.glb"
-    scene = trimesh.load_scene(model if texture_only else HERE / "body.glb", process=False)
+    source = io.BytesIO(rig.sculpt(model.read_bytes())) if texture_only else HERE / 'body.glb'
+    scene = trimesh.load_scene(source, file_type='glb', process=False)
     mesh, = scene.geometry.values()
     pts = mesh.sample(400000, seed=20261210)
     views = {n: View(n, pts) for n in score.VIEWS}
@@ -383,8 +384,9 @@ def main(keep_attachments=False, texture_only=False):
     out.visual = trimesh.visual.TextureVisuals(uv=mesh.visual.uv, material=trimesh.visual.material.PBRMaterial(baseColorTexture=tex, roughnessFactor=1.0, metallicFactor=0.0))
     # Existing normals have already been normalised. Repeating that on
     # each texture pass can drift by a float32 rounding step.
-    out.export(model, unitize_normals=not texture_only)
+    sculpt = out.export(file_type='glb', unitize_normals=not texture_only)
     if texture_only:
+        model.write_bytes(rig.bind(sculpt, lm))
         return
     tex.save(HERE / "tex.png")
     # distance grid (page units), positive outside: from a fine voxel fill of the surface
@@ -408,6 +410,7 @@ def main(keep_attachments=False, texture_only=False):
         previous = json.loads(metadata.read_text())
         lm = {key: previous[key] for key in lm}
     lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}, **lm}
+    model.write_bytes(rig.bind(sculpt, lm))
     metadata.write_text(json.dumps(lm, indent=1))
     print(json.dumps({k: v for k, v in lm.items() if k != "sdf"}))
 
