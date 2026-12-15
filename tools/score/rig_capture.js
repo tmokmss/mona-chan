@@ -21,6 +21,7 @@ window.rigTopology = () => {
       source: m.userData.source,
       feathers: m.userData.feathers,
       stride: m.userData.verticesPerFeather,
+      columns: m.userData.columns, normal: m.userData.normal,
       grid: m.userData.vanes && [m.userData.vanes.length, m.userData.rows, m.userData.columns],
     };
   }
@@ -167,6 +168,8 @@ window.rigSample = (action,steps,size,span) => {
   }
   // Shaft endpoints on the rendered shells, in the trunk frame.
   const tail=surfaces.Rectrices;
+  const pygostyleTip=new V3(...bones.Pygostyle.userData.tip)
+    .applyMatrix4(bones.Pygostyle.matrixWorld).applyMatrix4(inv).toArray();
   const tips=tail.userData.tips.map(i=>tail.getVertexPosition(i,v)
     .applyMatrix4(tail.matrixWorld).applyMatrix4(inv).x);
   const fanWidth=Math.max(...tips)-Math.min(...tips);
@@ -188,7 +191,7 @@ window.rigSample = (action,steps,size,span) => {
       clip:camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).multiply(body.matrixWorld).elements,
     };
   }
-  return {vertices,visible,transforms,angles,points,views,fanWidth,pinError,clawGap,bill:encode(new Float32Array(bill)),
+  return {vertices,visible,transforms,angles,points,views,fanWidth,pygostyleTip,pinError,clawGap,bill:encode(new Float32Array(bill)),
     head:skullRotation.toArray(),blink:blink.closed,puff:env.loft,
     neckResidual:skullPoint.distanceTo(joints[6])};
 };

@@ -117,6 +117,7 @@ LIMITS = {
     'Claw': 95,
     'Pygostyle': 40,
     'Tail': 65,
+    'Covert': 45,
     'Trunk': 26,
     'Pelvis': 35,
     'Skull': 180,
@@ -311,9 +312,120 @@ class BodyField:
         return np.maximum(np.maximum(sd, cap), -0.45 - probes[:, 2])
 
 
+# Distances in the bind frame. The socket row fits across a small fraction of
+# the rump. Test posed vertices, including any page-side vertex corrections.
+TAIL_LIMITS = {
+    'root_radius': .045, 'pin_error': .002, 'rigid_error': .0002,
+    'gap_variation_deg': 1., 'ledge_length': .032, 'ledge_rise': .003,
+    'min_covert_follow': .35,
+}
+
+
+def fan_ledge(xy, faces, start):
+    """Longest near-horizontal run on either exposed leading edge.
+
+    Slice the projected triangles every 0.001 model units. The smallest
+    longitudinal coordinate on a slice belongs to an edge. Ignore the
+    central strip hidden by the rump and test both sides independently.
+    """
+    edges = np.vstack((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
+    a, b = xy[edges].transpose(1, 0, 2)
+    width = b[:, 0] - a[:, 0]
+    keep = (abs(width) > 1e-9) & (np.maximum(abs(a[:, 0]), abs(b[:, 0])) >= start)
+    if not keep.any():
+        return 0.
+    a, b, width = a[keep], b[keep], width[keep]
+    step = .001
+    lo = np.ceil(np.minimum(a[:, 0], b[:, 0])/step).astype(int)
+    hi = np.floor(np.maximum(a[:, 0], b[:, 0])/step).astype(int)
+    counts = hi - lo + 1
+    i = np.repeat(np.arange(len(counts)), counts)
+    x = np.arange(len(i)) + (lo + counts - counts.cumsum())[i]
+    y = a[i, 1] + (x*step - a[i, 0]) * (b[i, 1] - a[i, 1])/width[i]
+    extent = int(np.ceil(np.max(abs(xy[:, 0]))/step))
+    outline = np.full(2*extent + 1, np.inf)
+    np.minimum.at(outline, x + extent, y)
+    longest = 0
+    for side in (outline[extent:], outline[extent::-1]):
+        y = side[int(np.ceil(start/step)):]
+        left = 0
+        for right in range(len(y)):
+            if not np.isfinite(y[right]):
+                left = right + 1
+                continue
+            while np.ptp(y[left:right+1]) > TAIL_LIMITS['ledge_rise']:
+                left += 1
+            longest = max(longest, right-left)
+    return round(longest*step, 5)
+
+
+def tail_checks(info, faces, bones, bind, posed, fan):
+    """Compare all 12 rigid shells with the bone transforms, then inspect
+    the shaft tangents and the projected silhouette in pygostyle space."""
+    names = info['feathers']
+    ids = [names.index(f'Tail{i}') for i in range(12)]
+    cols = info['columns']
+    across = [1., 0., 0.]
+    axes = np.array([across, np.cross(info['normal'], across)])
+    samples = []
+    for data in [bind, posed]:
+        xyz = array(data['vertices']['Rectrices']).reshape(len(names), -1, 3)
+        matrices = np.array(data['transforms']).reshape(-1, 4, 4).transpose(0, 2, 1)
+        plane = matrices[bones.index('Pygostyle'), :3, :3] @ axes.T
+        tip = np.array(data['pygostyleTip'])
+        xy = (xyz - tip) @ plane
+        # Midpoints of the dorsal/ventral rachis vertices at each station.
+        shafts = xyz.reshape(len(names), 2, -1, cols, 3)[:, :, :, cols//2].mean(axis=1)
+        samples.append((xyz, matrices, xy, shafts, (shafts-tip) @ plane))
+
+    rest, base, folded, _, neutral = samples[0]
+    shell, posed_matrices, xy, shafts, lines = samples[1]
+    roots = shafts[ids, 0]
+    tail_bones = [bones.index(names[i]) for i in ids]
+    pivots = np.array([posed['points'][names[i]] for i in ids])
+    transform = posed_matrices[tail_bones] @ np.linalg.inv(base[tail_bones])
+    expected = rest[ids] @ transform[:, :3, :3].transpose(0, 2, 1) + transform[:, None, :3, 3]
+    tangent = np.diff(lines[ids], axis=1)
+    direction = np.arctan2(tangent[..., 0], tangent[..., 1])
+    gaps = np.degrees(np.diff(np.unwrap(direction, axis=1), axis=0))
+    radius = np.linalg.norm(roots - posed['pygostyleTip'], axis=1)
+    result = {
+        'root_radius': float(radius.max()),
+        'root_radii': radius.round(6).tolist(),
+        'pin_error': float(np.linalg.norm(roots-pivots, axis=1).max()),
+        'rigid_error': float(np.linalg.norm(shell[ids]-expected, axis=2).max()),
+        'gap_variation_deg': float(np.ptp(gaps, axis=1).max()),
+        'gaps_deg': {k: gaps[:, j].round(3).tolist() for k, j in [('root', 0), ('tip', -1)]},
+    }
+    flags = [k for k in ('root_radius', 'pin_error', 'rigid_error', 'gap_variation_deg')
+             if result[k] > TAIL_LIMITS[k]]
+    if fan:
+        result['ledge_length'] = fan_ledge(xy.reshape(-1, 2), faces-faces.min(),
+                                           np.max(abs(folded[:, :, 0])))
+        if result['ledge_length'] > TAIL_LIMITS['ledge_length']:
+            flags.append('ledge')
+
+        def angles(paths):
+            d = paths[:, -1] - paths[:, 0]
+            return np.arctan2(d[:, 0], d[:, 1])
+
+        yaw = angles(lines) - angles(neutral)
+        # Each outer covert should travel with its own side of the fan.
+        follow = min(yaw[names.index(group+str(i))]/yaw[ids[end]]
+                     if abs(yaw[ids[end]]) > 1e-6 else 0.
+                     for group in ('Upper', 'Under') for i, end in [(0, 0), (8, -1)])
+        result['covert_follow'] = float(follow)
+        if follow < TAIL_LIMITS['min_covert_follow']:
+            flags.append('coverts')
+    result['flags'] = flags
+    return result, roots
+
+
+
 class Review:
     def __init__(self, topo, neutral, folder):
         self.bones = topo['bones']
+        self.neutral = neutral
         self.joints, self.weights = [], []
         faces, source, owners = {}, [], []
         for name, g in topo['geometry'].items():
@@ -454,6 +566,13 @@ class Review:
         if key not in self.contact_cache:
             self.contact_cache[key] = tail_contacts(p, self.shell, self.wings, feathers, self.feathers)
         tail_stats = self.contact_cache[key]
+        fan_stats = None
+        if name.startswith(('fan', 'flick')):
+            fan_stats, roots = tail_checks(self.feathers, feathers, self.bones, self.neutral, data,
+                                           name.startswith('fan'))
+            flags.extend('tail ' + k for k in fan_stats['flags'])
+            if fan_stats['flags']:
+                markers.append(('limit', roots))
         for test in ('body_crossings', 'wing_crossings', 'feather_pairs'):
             if tail_stats[test]:
                 flags.append('tail ' + test)
@@ -540,6 +659,7 @@ class Review:
             'sdf': sdf,
             'wing_contacts': wing_stats,
             'tail_contacts': tail_stats,
+            'tail_motion': fan_stats,
             'angles_deg': joints,
             'inverted': sum(s['inverted'] for s in stats.values()),
             'collapsed': sum(s['collapsed'] for s in stats.values()),
@@ -674,11 +794,13 @@ def main():
             'silhouette': 'Body envelope projected without appendages. Only new or worsened runs flagged.',
             'sdf': 'Trunk field transported by nearest patch. Extra depth discounts rest contact.',
             'limits': 'Advisory excursions from bind. Skull orientation measured in the trunk frame.',
+            'tail_motion': 'Posed shell vs bone, shaft gaps along the rachis, and outer covert yaw relative to outer rectrix. Ledges measured beyond folded width in the tail plane.',
             'rectrix_span': 'Lateral span across twelve posed shaft tips.',
             'pin_error': 'Largest standing digit endpoint displacement during a one-foot pose.',
         },
         'limits': {
             'angle_deg': LIMITS,
+            'tail_motion': TAIL_LIMITS,
             'flat_length': FLAT_LENGTH,
             'flat_rms': FLAT_RMS,
             'crease_deg': CREASE,
