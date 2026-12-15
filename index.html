@@ -3249,6 +3249,39 @@ function frame(){
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
 }
+// ?dev=1&skel=1 は羽と綿羽を消し、体を線で描いて、骨を部位ごとに色分けして重ねる
+const skelView=devMode&&new URLSearchParams(location.search).get('skel')==='1';
+if(skelView){
+  const wire=new THREE.MeshBasicMaterial({color:0x8a8f99,wireframe:true,transparent:true,opacity:.18,depthWrite:false});
+  const strip=()=>bird.traverse(o=>{
+    if(!o.isMesh||o.material===wire) return;
+    if(o.isInstancedMesh||o.material.uniforms?.uLayer){ o.visible=false; return; }
+    o.material=wire;
+  });
+  const tint=n=>/^Ruff/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail)/.test(n)?0xb03cff:0xe0306a;
+  const links=skeleton.bones.filter(b=>b.parent?.isBone&&tint(b.name)!==null);
+  const lpos=new Float32Array(links.length*6), lcol=new Float32Array(links.length*6);
+  links.forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });
+  const lgeo=new THREE.BufferGeometry();
+  lgeo.setAttribute('position',new THREE.BufferAttribute(lpos,3));
+  lgeo.setAttribute('color',new THREE.BufferAttribute(lcol,3));
+  const lines=new THREE.LineSegments(lgeo,new THREE.LineBasicMaterial({vertexColors:true,depthTest:false,transparent:true}));
+  lines.renderOrder=20; lines.frustumCulled=false; scene.add(lines);
+  const joints=skeleton.bones.filter(b=>tint(b.name)!==null);
+  const dots=new THREE.InstancedMesh(new THREE.SphereGeometry(.018,10,8),new THREE.MeshBasicMaterial({depthTest:false,transparent:true}),joints.length);
+  joints.forEach((b,i)=>dots.setColorAt(i,new THREE.Color(tint(b.name))));
+  dots.renderOrder=21; dots.frustumCulled=false; scene.add(dots);
+  const a=new V3(), q=new THREE.Quaternion(), m=new THREE.Matrix4(), one=new V3(1,1,1);
+  const draw=()=>{
+    strip();
+    links.forEach((b,i)=>{ a.setFromMatrixPosition(b.parent.matrixWorld).toArray(lpos,i*6); a.setFromMatrixPosition(b.matrixWorld).toArray(lpos,i*6+3); });
+    lgeo.attributes.position.needsUpdate=true;
+    joints.forEach((b,i)=>dots.setMatrixAt(i,m.compose(a.setFromMatrixPosition(b.matrixWorld),q,one)));
+    dots.instanceMatrix.needsUpdate=true;
+  };
+  const render=renderer.render.bind(renderer);
+  renderer.render=(s,c)=>{ draw(); render(s,c); };
+}
 $('msg').style.display='none';
 frame();
 </script>
