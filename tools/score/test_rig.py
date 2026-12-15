@@ -5,9 +5,11 @@ import unittest
 
 import numpy as np
 from rig import (
+    TAIL_LIMITS,
     Region,
     column_length,
     fan_ledge,
+    join_contrast,
     orientation_checks,
     profile,
     root_gaps,
@@ -27,6 +29,20 @@ class RigTests(unittest.TestCase):
             self.assertGreater(fan_ledge(xy, faces, .11), .06)
             xy[1, 1] = .23
             self.assertLess(fan_ledge(xy, faces, .11), .01)
+
+    def test_rump_edge_detects_a_step_and_a_row_of_ticks(self):
+        # Fine grain running along the tail is benign. Interrupt it
+        # across the width, first uniformly and then with zero net step.
+        grain = np.tile(32 + 4*np.sin(np.arange(100)), (100, 1))
+        clear = join_contrast(grain)
+        self.assertEqual((clear['brightness_step'], clear['edge_fraction']), (0., 0.))
+        step = grain.copy()
+        step[50:] += 7
+        self.assertGreater(join_contrast(step)['brightness_step'], TAIL_LIMITS['brightness_step'])
+        grain[50:58] += np.tile(np.repeat([-8, 8], 5), 10)
+        ticks = join_contrast(grain)
+        self.assertLess(ticks['brightness_step'], TAIL_LIMITS['brightness_step'])
+        self.assertGreater(ticks['edge_fraction'], TAIL_LIMITS['edge_fraction'])
 
     def test_tail_columns_and_flush_insertions(self):
         disk = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]])

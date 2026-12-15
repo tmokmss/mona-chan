@@ -191,7 +191,22 @@ window.rigSample = (action,steps,size,span) => {
       clip:camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).multiply(body.matrixWorld).elements,
     };
   }
-  return {vertices,visible,transforms,angles,points,views,fanWidth,pygostyleTip,pinError,clawGap,bill:encode(new Float32Array(bill)),
+  // Rear close-up looking down at the sockets. Keep this camera
+  // independent of the three orthographic-style silhouette views.
+  let join;
+  if (!steps || action.startsWith('fan')) {
+    const close=camera.clone(), target=new V3(0,-.46,-.69), distance=5.772;
+    close.position.set(.04051,.63846,-1).setLength(distance).add(target);
+    close.lookAt(target);
+    close.fov=2*Math.atan(.7568/(2*distance))*180/Math.PI;
+    close.setViewOffset(1,1,-.00034,-.18866,1,1);
+    renderer.render(scene,close);
+    join={
+      png:renderer.domElement.toDataURL('image/png').split(',')[1],
+      clip:close.projectionMatrix.clone().multiply(close.matrixWorldInverse).multiply(body.matrixWorld).elements,
+    };
+  }
+  return {vertices,visible,transforms,angles,points,views,join,fanWidth,pygostyleTip,pinError,clawGap,bill:encode(new Float32Array(bill)),
     head:skullRotation.toArray(),blink:blink.closed,puff:env.loft,
     neckResidual:skullPoint.distanceTo(joints[6])};
 };

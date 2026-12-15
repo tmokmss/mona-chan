@@ -319,6 +319,7 @@ TAIL_LIMITS = {
     'gap_variation_deg': 1., 'ledge_length': .032, 'ledge_rise': .003,
     'min_covert_follow': .35, 'shaft_deviation': .00002, 'shape_error': .00002,
     'root_body_gap': .001, 'column_length': .032,
+    'brightness_step': 1.8, 'edge_fraction': .32,
 }
 
 
@@ -381,6 +382,36 @@ def slice_edges(xy, faces, first, last, step=.001):
     np.minimum.at(left, x-first, y)
     np.maximum.at(right, x-first, y)
     return np.stack((left, right), axis=1)
+
+
+def join_contrast(luma):
+    """A flat step changes the signed row mean. A comb of alternating
+    bright and dark edges can cancel in the mean, so also measure the
+    fraction of the width with a coincident horizontal edge."""
+    blurred = ndi.gaussian_filter(luma.astype(float), (1.25, .68))
+    delta = blurred[6:] - blurred[:-6]
+    steps = abs(delta.mean(axis=1))
+    coverage = (abs(delta) >= 3).mean(axis=1)
+    return {
+        'brightness_step': round(float(steps.max()), 3),
+        'edge_fraction': round(float(coverage.max()), 3),
+        'step_row': int(steps.argmax())+3,
+        'edge_row': int(coverage.argmax())+3,
+    }
+
+
+def tail_join(view, roots):
+    """Follow the insertion row as it pitches. Stay inside the central
+    feather tract, clear of the pale flanks, feet and perch."""
+    center = roots.mean(axis=0)
+    xy = project(np.array([center, center+[.06, 0, 0]]), view['clip'])
+    x, y = np.rint(xy[0]).astype(int)
+    radius = round(float(np.linalg.norm(xy[1]-xy[0])))
+    box = [int(x-radius), int(y-radius), int(x+radius), int(y+radius)]
+    image = Image.open(io.BytesIO(base64.b64decode(view['png']))).convert('L')
+    window = np.asarray(image.crop(box))
+    metrics = join_contrast(window)
+    return dict(metrics, box=box)
 
 
 def column_length(xy, rump, feathers, start, full_fan=False):
@@ -673,6 +704,11 @@ class Review:
             for k in ('root_body_gap', 'column_length'):
                 if fan_stats[k] > TAIL_LIMITS[k]:
                     fan_stats['flags'].append(k)
+            if name == 'rest' or name.startswith('fan'):
+                join = fan_stats['join'] = tail_join(data['join'], roots)
+                for k in ('brightness_step', 'edge_fraction'):
+                    if join[k] > TAIL_LIMITS[k]:
+                        fan_stats['flags'].append(k)
             flags.extend('tail ' + k for k in fan_stats['flags'])
             if fan_stats['flags']:
                 markers.append(('limit', roots))
@@ -902,6 +938,8 @@ def main():
             'shape_error': 'Maximum shell displacement vs Tail0 after rigid shaft alignment.',
             'root_body_gap': 'Distance to nearest posed rump triangle, maximum across all roots.',
             'columns': 'Parallel margins past wing tips in rear/top projections. Includes web in full fan.',
+            'brightness_step': 'Peak mean luminance change across six rows in a 640 px rear close-up (0-255).',
+            'edge_fraction': 'Peak fraction of the socket width with an edge of at least 3 luminance levels.',
             'rectrix_span': 'Lateral span across twelve posed shaft tips.',
             'pin_error': 'Largest standing digit endpoint displacement during a one-foot pose.',
         },
