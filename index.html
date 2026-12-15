@@ -900,7 +900,12 @@ transformed+=loft*uLoft;
 vCoatPoint=transformed;
 #endif
 vec3 downNormal=normalize(objectNormal);
-vec3 p=transformed+downNormal*off*uLayer*sm*bk;
+// The short shoulder down is dense over the quill roots and tapers
+// toward the collar. Let it fill the interstices when the head sinks.
+float shoulder=smoothstep(.067,.256,rest.y)*smoothstep(-.02,.234,rest.z)
+  *(1.-smoothstep(.373,.51,rest.z))*smoothstep(.027,.11,abs(rest.x));
+float rootDown=shoulder*(.012+.019*uLoft);
+vec3 p=transformed+downNormal*(off*uLayer+rootDown)*sm*bk;
 // Keep the tiny forehead tips close to the horn even at full puff.
 if(uLayer>.99 && vBrow.y>.85) p=transformed+downNormal*.0051;
 vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*downNormal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
@@ -1751,13 +1756,11 @@ class FeatherLayer{
     defs.forEach((d,i)=>{
       const s=new V3().crossVectors(d.t,d.n).normalize(), i3=i*3;
       this.bindings.push(d.binding);
-      if(o.contour && d.binding.some(([j])=>{
-        const bone=skeleton.bones[j];
-        return /^(PrimaryCoverts|SecondaryCoverts|Humerus|Scapular)/.test(bone.name);
-      })){
-        // Keep soft down below the separate shoulder feathers on the ribs.
-        this.bindings[i]=[[skeleton.bones.indexOf(pose),1]];
-        d.L*=.36; d.puff*=.30;
+      if(d.underwing){
+        // Retain the down over the shoulder at its ordinary length.
+        // Shorten it under the shafts so it cannot pierce the outer webs.
+        const shoulder=ss(.06,.265,d.root.y)*ss(.02,.273,d.root.z);
+        d.L*=.33+.64*shoulder; d.puff*=.25+.5*shoulder;
       }
       this.R.set([d.root.x,d.root.y,d.root.z],i3); this.T.set([d.t.x,d.t.y,d.t.z],i3);
       if(o.contour) loftAt(d.root,d.sw).toArray(this.loft,i3);
@@ -2241,7 +2244,7 @@ const bodyDefs=[], headDefs=[];
         *ss(-.04,.103,p.y+.177-.341*p.z-.104*p.z*p.z);
       const wm=Math.max(side,flights);
       root.addScaledVector(n,-0.025);
-      bodyDefs.push({binding:rootBinding(root,t,u,v,w),root,sw:downTract(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.82*wm),k:200+rnd()*90+212*flights,inG:0.1*L/0.3});
+      bodyDefs.push({underwing:mobile[I[3*t]],binding:rootBinding(root,t,u,v,w),root,sw:downTract(root),t:tt,n,L,w:L*.418,color,color2,rest:.05+.04*rnd(),puff:.50*(1-.82*wm),k:200+rnd()*90+212*flights,inG:0.1*L/0.3});
     }
   }
 }
@@ -2400,7 +2403,10 @@ cv.addEventListener('pointermove',ev=>{
   if(petting&&prevHit){
     const v=h.point.clone().sub(prevHit).divideScalar(Math.max(0.004,now-prevT));
     if(v.length()>14) v.setLength(14);
-    if(v.length()>0.05) layers.forEach(l=>l.pet(h.point,v,0.32));
+    if(v.length()>0.05){
+      layers.forEach(l=>l.pet(h.point,v,0.32));
+      for(const side of sides) wings[side].pet(h,v);
+    }
   }
   prevHit=h.point.clone(); prevT=now;
 });
@@ -2478,8 +2484,8 @@ for(const side of sides){
 function wingFeathers(side,flank){
   const sign=side==='L'?1:-1;
   const src=asset('Flights'+side), g=src.geometry;
-  const {vanes}=src.userData;
-  const {position:P,_bed:bed,_web:web}=g.attributes;
+  const {vanes,rows,columns}=src.userData;
+  const {position:P,_bed:bed}=g.attributes;
   // The page changes the rest posture of the torso after the GLB loads.
   // Fit the folded camber to these ribs, sampling in cylindrical sections.
   const N=32, M=42, radii=new Float32Array(N*M), weights=radii.slice();
@@ -2554,24 +2560,55 @@ function wingFeathers(side,flank){
   };
   const shafts=vanes.slice(0,21).map(f=>station(f.shaft.slice(0,-1)));
   const shoulder=station('Humerus'), wrist=station('Hand'), carpus=station('Ulna');
+  // The innermost secondaries overlap the elbow. Average shaft direction
+  // across that fold and the wrist so a web never wraps a sharp corner.
+  const smoothed=shafts.map(()=>new V3());
+  function smoothRow(key){
+    for(let i=1;i<20;i++){
+      smoothed[i].lerpVectors(shafts[i-1][key],shafts[i+1][key],.5).lerp(shafts[i][key],.43);
+    }
+    for(let i=1;i<20;i++) shafts[i][key].copy(smoothed[i]);
+  }
   const normal=new V3(), along=new V3(), spread=new V3(), temp=new V3();
   const point=a=>a.root.copy(a.origin).applyMatrix4(a.mat);
-  const state={mode:'',amount:0,update,mesh,rest:new THREE.BufferAttribute(rest,3)};
+  // Couple adjacent webs along each shaft. A shared interpolated angle at
+  // their overlap keeps a gust from pushing one base through the next.
+  const lift=new Float32Array(21), velocity=lift.slice();
+  const center=new Float32Array(P.count);
+  for(let i=0;i<P.count;i++) center[i]=vanes[Math.floor(i/(rows*columns))].span;
+  const state={mode:'',amount:0,update,mesh,pet,rest:new THREE.BufferAttribute(rest,3)};
+  function pet(hit,v){
+    if(hit.object!==mesh) return;
+    const at=(bed.getX(hit.face.a)-.075)/.043;
+    for(let k=0;k<21;k++)
+      velocity[k]+=Math.min(.65,.155*v.length())*Math.exp(-(((k-at)/4)**2));
+  }
   let last='';
-  function update(){
+  function update(dt){
+    const breeze=env.wind*env.gustE;
+    let moving=false;
+    for(let i=0;i<21;i++){
+      const angle=.014*env.loft+breeze*(.022+.012*Math.sin(4*env.time+i*.41)+.012*sign*env.windV.x);
+      velocity[i]+=dt*(162*(angle-lift[i])-18*velocity[i]);
+      const old=lift[i];
+      lift[i]=THREE.MathUtils.clamp(old+dt*velocity[i],0,.073);
+      if(Math.abs(lift[i]-old)>1e-7) moving=true;
+    }
     const {mode,amount}=state;
     const retract=ss(.81,.99,Math.abs(skullRotation.y));
     const phase=scratch?.time||0;
     const shrug=ss(.061,.16,phase)*ss(.71,.48,phase)+ss(4.12,4.32,phase)*ss(4.97,4.77,phase);
-    const key=[mode,amount,env.loft,retract,state.rest.version,shrug].join(',');
-    if(key===last) return;
+    const nap=sleep?.tuck||0;
+    const load=ss(.03,.19,Math.hypot(skullRotation.y,skullRotation.z)+.24*nap);
+    const key=[mode,amount,env.loft,retract,state.rest.version,shrug,load,nap].join(',');
+    if(key===last&&!moving) return;
     last=key;
-    const lift=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
+    const raised=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
     const reach=amount>0;
     if(reach){
       const A=point(shoulder),B=point(carpus),C=point(wrist);
       normal.set(sign,0,-.18);
-      if(lift) normal.set(sign*.39,.29,-1);
+      if(raised) normal.set(sign*.39,.29,-1);
       if(mode==='spread') normal.set(0,1,-.1);
       normal.normalize();
       for(let i=0;i<21;i++){
@@ -2580,20 +2617,20 @@ function wingFeathers(side,flank){
         // angle between the ulna and the reversed metacarpus.
         if(i<3){
           f.root.lerpVectors(A,B,.39+.203*i);
-          along.set(sign*(lift?.12:drop?.31:-.09),lift||drop?-1:-.53,drop?-.73:-1);
+          along.set(sign*(raised?.12:drop?.31:-.09),raised||drop?-1:-.53,drop?-.73:-1);
         }else{
           point(f);
           along.set(...f.b.userData.tip).transformDirection(f.mat);
         }
         if(rake||flare){
-          const x=sign*(.359+.032*t+.012*Math.sin(3*t));
+          const x=sign*(.359+.032*t+.012*Math.sin(3*t)+(flare?.009:0));
           f.root.set(x,.236-.185*t,-.058+.409*t);
           along.set(sign*(flare?.68:-.054),-.95,-.25+.134*t);
           // The wrist carries the stroke away from the flank while the
           // closed hand keeps the primaries tucked together.
           f.root.addScaledVector(temp.subVectors(C,wrist.origin),.20);
           along.addScaledVector(temp.subVectors(B,carpus.origin),.36);
-        }else if(lift){
+        }else if(raised){
           f.root.set(sign*(.452+.531*t),.18+.39*Math.sin(2.02*t),.178-.274*t);
           along.lerp(temp.set(sign*(.157+.19*t),-1,-.69+.53*t),.93);
         }else if(drop){
@@ -2603,9 +2640,18 @@ function wingFeathers(side,flank){
           temp.set(sign*(.479+.70*t),.191+.052*Math.sin(t*3.4),.179+.121*t);
           f.root.lerp(temp,.93);
           along.x=sign*Math.max(-.104,sign*along.x);
+          // Tertials trail the elbow. Fade in forearm roll from the
+          // inboard secondaries to avoid a crest across their overlap.
+          along.y=THREE.MathUtils.lerp(-.46,along.y,ss(.01,.42,t)*(1-.88*Math.sin(Math.PI*amount)));
         }
         const length=rake?.875 : flare?.75 : .496+.216*Math.sin(1.95*t);
         f.tip.copy(f.root).addScaledVector(along.normalize(),length);
+      }
+      smoothRow('root');
+      smoothRow('tip');
+      if(mode==='spread'){
+        smoothRow('tip');
+        smoothRow('tip');
       }
     }
     for(let i=0;i<P.count;i++){
@@ -2616,21 +2662,58 @@ function wingFeathers(side,flank){
       const tuck=retract*ss(.393,.173,Math.abs(q.x))*ss(-.293,.318,q.z);
       q.z-=.207*tuck;
       q.y-=.048*tuck;
+      const nest=nap*ss(.39,.15,Math.abs(q.x))*ss(-.076,.34,q.z);
+      q.z-=.12*nest;
+      q.y-=.042*nest;
       if(shrug) q.addScaledVector(temp.fromArray(radial,3*i),.028*shrug*(1-ss(.406,.834,u)));
+      const station=THREE.MathUtils.clamp((u-.075)/.043,0,20);
+      const s=Math.min(19,Math.floor(station));
+      const angle=lift[s]+(station-s)*(lift[s+1]-lift[s]);
+      // The head settles to the right in updateSleep. Sink that shoulder
+      // with the head so that the down still covers the quill roots.
+      const underHead=nap*ss(.26,.05,v)*ss(.9,.54,u);
+      const sink=underHead*(.009+(side==='R'? .012+.028*ss(.13,.51,u):0));
+      const shrugAtRoot=.017*load*ss(.42,.12,v)*ss(.13,.36,u)*ss(.918,.63,u)-sink;
+      q.addScaledVector(temp.fromArray(radial,3*i),shrugAtRoot+angle*v*v*.68);
       if(reach){
-        const j=(u-.075)/.043,k=Math.max(0,Math.min(19,Math.floor(j))),d=j-k;
+        // Individual tips shed their overlap as the wrist extends.
+        const slip=(center[i]-u)*(mode==='spread'?.42:.24)*ss(.632,1,v);
+        const j=(u+slip-.075)/.043,k=Math.max(0,Math.min(19,Math.floor(j))),d=j-k;
         const a=shafts[k],b=shafts[k+1];
         temp.lerpVectors(a.root,b.root,d);
         spread.lerpVectors(a.tip,b.tip,d);
         const chord=(v-(rake?.034:.122))*1.16;
-        temp.lerp(spread,chord-.331*v*(1-v)).addScaledVector(normal,h);
+        // Draw the primary webs past the shorter rows. The leading
+        // coverts remain gathered over the knuckle during this stroke.
+        temp.lerp(spread,chord-.58*v*(1-v)).addScaledVector(normal,h+angle*v*v*.68);
+        if(!drop&&!rake&&!flare){
+          // Seat the smaller shoulder feathers over the humeral head.
+          const weight=(raised?.56:1)*ss(.324,.006,u)*ss(.53,.014,v);
+          const a=.615+1.86*u+.81*v;
+          const z=.296-.603*v;
+          const R=.412+.71*h;
+          temp.lerp(spread.set(sign*R*Math.sin(a),.47*z-.045+R*Math.cos(a),z),weight);
+        }
         q.lerp(temp,amount);
-        if(rake) q.x+=sign*(.023*ss(.035,.28,v)-.331*v*v*v)*amount;
-        if(!rake&&!flare) q.x-=sign*(drop?.043:lift?.012:.028)*amount*(1-u)**6;
-        if(drop||rake) q.x+=sign*.029*ss(.05,.34,v)*amount;
+        if(rake) q.x+=sign*(.034*ss(.035,.28,v)-.331*v*v*v)*amount;
+        if(!rake&&!flare) q.x-=sign*(drop?.043:raised?.012:.028)*amount*(1-u)**6;
+        if(drop||rake){
+          q.x+=sign*.029*ss(.05,.34,v)*amount;
+          // Curve the leading rows around the shoulder. Below the
+          // elbow the folded hand gathers the long tips into a point.
+          const curl=ss(.43,.012,v)*amount;
+          const a=.722+.363*u+.14*v;
+          const z=.015+.381*u-.14*v;
+          const R=.401+.019*u+.72*h;
+          temp.set(sign*R*Math.sin(a),.47*z-.055+R*Math.cos(a),z);
+          q.lerp(temp,curl);
+          q.z+=(.132-.257*u)*ss(.39,1,v)*amount;
+          q.y+=(.151*(1-u)**2+.049*u*u)*ss(.52,1,v)*amount;
+        }
         const arc=Math.sin(amount*Math.PI);
-        q.x+=sign*arc*(.023+.123*v);
-        q.y+=arc*.082*v;
+        // Clear the round flank before the hand passes the thigh.
+        q.x+=sign*arc*(.023+(rake?.222:.123)*v);
+        q.y+=arc*(.082*v+.026*ss(.38,.03,u));
       }
       q.addScaledVector(temp.fromArray(loft,3*i),env.loft*(1-amount));
       q.toArray(P.array,i*3);
@@ -2687,6 +2770,13 @@ function extendWing(side,sign,mode){
                  :new V3(sign*(-.48+.69*t),-.52,-1);
       }
       orient(b,frame,v,normal);
+    }
+  }
+  // The elbow leads and the individual shafts finish opening last.
+  if(wingAmount<1){
+    for(const b of [arm,ulna,...ulna.children,...hand.children]){
+      const amount=b===arm?ss(0,.73,wingAmount):b===ulna?ss(.02,.85,wingAmount):ss(.07,1,wingAmount);
+      b.quaternion.slerp(restRotation,1-amount);
     }
   }
   Object.assign(wings[side],{mode,amount:wingAmount});
@@ -3351,7 +3441,6 @@ function frame(){
   }
   scene.updateMatrixWorld();
   updatePalette();
-  for(const side of sides) wings[side].update();
   if(action||preview==='stand'){
     flexSkin??=jointSkin();
     flexSkin(true);
@@ -3361,6 +3450,7 @@ function frame(){
   env.windV.set(Math.sin(az),-0.03,-Math.cos(az)).normalize().applyAxisAngle(Y,bird.rotation.y);
   env.gustE=0.65+0.35*Math.sin(t*1.7)*Math.sin(t*0.63+1);
   for(const l of layers) l.update(dt,env);
+  for(const side of sides) wings[side].update(dt);
   shellU.uStretch.value=action?.arch||0;
   shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;

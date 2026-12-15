@@ -133,14 +133,9 @@ class Rig:
         for side, sign in SIDES:
             tris = faces[onwing & (sign*x > 0)]
             idx, inv = np.unique(tris.ravel(), return_inverse=True)
-            a, b, c = pts[idx].T
-            # Keep the leading coverts on the upper arm. Secondaries
-            # overlap the carpus and give way to the long primaries.
-            primary = ease(.185, -.235, c+.22*(b-.4*c))
-            upper = (1-primary)*ease(.038, .326, c)*ease(-.188, .146, b-.4*c)
-            slide = mantle[idx]
-            skin[idx] = self.pack({'Humerus'+side: upper*(1-slide), 'SecondaryCoverts'+side: (1-primary-upper)*(1-slide),
-                                   'PrimaryCoverts'+side: primary*(1-slide), 'Scapular'+side: slide})
+            # Only the sampling index references these vertices. Root
+            # the short down here on the same skin as the flank, including
+            # the moving neck muscles above the scapulars.
             wings.append((side, idx, inv.reshape(-1, 3)))
         return source, faces, skin, mantle, down, wings
 
