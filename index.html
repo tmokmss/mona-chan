@@ -2423,9 +2423,6 @@ const rump=asset('Rump'), rectrices=asset('Rectrices');
 const tailNormal=new V3(...rectrices.userData.normal);
 // Wind and touch lift the stack together. Independent random lifts
 // would let a lower shaft spring through its neighbour.
-// Set the resting pitch at the joint. The rigid shafts no longer
-// get a downward bend from a free-end vertex displacement.
-const tailPitch=-.069;
 const tailSpring={angle:0,speed:0};
 function liftTail(dt){
   const air=env.wind*env.gustE;
@@ -2435,14 +2432,14 @@ function liftTail(dt){
     q.speed+=(360*(target-q.angle)-22*q.speed)*dt*.5;
     q.angle=THREE.MathUtils.clamp(q.angle+q.speed*dt*.5,-.06,.106);
   }
-  bones.Pygostyle.rotation.x=tailPitch+q.angle;
+  bones.Pygostyle.rotation.x=q.angle;
 }
 {
-  const {source,rings,lip}=rump.userData, count=(source.length-1)/rings;
+  const {source,rings}=rump.userData, count=(source.length-1)/rings, last=rings-1;
   const g=rump.geometry, {position,color}=g.attributes;
   const p=new V3(), delta=new V3();
   for(let i=0;i<position.count-1;i++){
-    const j=source[i], fit=Math.max(0,1-Math.floor(i/count)/lip);
+    const j=source[i], fit=Math.max(0,1-Math.floor(i/count)/last);
     delta.fromArray(skin.P0,3*j).sub(p.fromBufferAttribute(sculptRest,j));
     p.fromBufferAttribute(position,i).addScaledVector(delta,fit);
     position.setXYZ(i,p.x,p.y,p.z);
@@ -2460,13 +2457,13 @@ function liftTail(dt){
   const web=new THREE.BufferAttribute(new Float32Array(3*position.count),3);
   const {normal}=g.attributes;
   for(let i=0;i<position.count;i++){
-    const k=Math.min(1,Math.floor(i/count)/lip), j=source[i];
+    const k=Math.min(1,Math.floor(i/count)/last), j=source[i];
     p.fromBufferAttribute(position,i);
     web.setXYZ(i,p.x*32,k*.3,-1);
-    const edge=i>=lip*count && i<rings*count;
-    p.fromBufferAttribute(normal,edge ? (lip-1)*count+i%count : i);
+    const edge=i>=last*count && i<rings*count;
+    p.fromBufferAttribute(normal,edge ? (last-1)*count+i%count : i);
     const side=ss(.092,.013,Math.abs(position.getX(i)));
-    delta.copy(tailNormal).multiplyScalar(position.getY(i)>-.317 ? 1 : -1);
+    delta.copy(tailNormal).multiplyScalar(position.getY(i)>-.259 ? 1 : -1);
     p.lerp(delta,.86*side*k).lerp(dir.fromBufferAttribute(skinGeo.attributes.normal,j),ss(.4,0,k)).normalize();
     normal.setXYZ(i,p.x,p.y,p.z);
   }
@@ -3018,7 +3015,6 @@ function resetPose(){
   asset('Feet').morphTargetInfluences.fill(0);
   pelvis.position.copy(origin);
   for(const b of skeleton.bones) b.quaternion.identity();
-  bones.Pygostyle.rotation.x=tailPitch;
   for(const side of sides){
     wings[side].mode=''; wings[side].amount=0;
   }
@@ -3040,16 +3036,14 @@ function rangePose(name){
   }else if(name==='stand'){
     standOnOneFoot();
   }else if(name==='fan'||name==='flick'){
-    bones.Pygostyle.rotation.x=THREE.MathUtils.lerp(tailPitch,name==='fan' ? -.355 : .46,poseAmount);
+    bones.Pygostyle.rotation.x=(name==='fan' ? -.236 : .566)*poseAmount;
     if(name==='fan'){
       // A single rotation per feather, including the calamus. The
       // shorter upper/lower pairs slide over the opening tail.
-      for(let i=0;i<12;i++){
-        const spread=.039+.673*(Math.abs(i-5.5)-.5)/5;
-        bones['Tail'+i].quaternion.setFromAxisAngle(tailNormal,Math.sign(5.5-i)*spread*poseAmount);
-      }
+      for(let i=0;i<12;i++)
+        bones['Tail'+i].quaternion.setFromAxisAngle(tailNormal,-.566*poseAmount*(i-5.5)/5.5);
       for(let i=0;i<9;i++)
-        bones['Covert'+i].quaternion.setFromAxisAngle(tailNormal,-.56*poseAmount*(i-4)/4);
+        bones['Covert'+i].quaternion.setFromAxisAngle(tailNormal,-.238*poseAmount*(i-4)/4);
     }
   }
 }
@@ -3169,7 +3163,7 @@ function scratchBody(a){
   pelvis.position.copy(origin).sub(gripR).applyQuaternion(pelvis.quaternion).add(gripR);
   pelvis.position.x+=(.172+.006*arch)*load-.159*swing;
   pelvis.position.y-=(.077+.111*arch)*load+.01*swing;
-  bones.Pygostyle.rotation.x=THREE.MathUtils.lerp(tailPitch,.426,flick);
+  bones.Pygostyle.rotation.x=.534*flick;
   scratchWing('L',drop,flare);
   scratchWing('R',0,flare);
   const trunk=pelvis.quaternion.clone().multiply(pose.quaternion);
