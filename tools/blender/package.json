@@ -1,0 +1,8 @@
+{
+  "name": "mona-asset-tools",
+  "private": true,
+  "dependencies": {
+    "meshoptimizer": "0.22.0",
+    "sharp": "0.34.5"
+  }
+}

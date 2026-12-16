@@ -84,6 +84,7 @@ window.addEventListener('error',e=>{const m=document.getElementById('msg');if(m)
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 const V3 = THREE.Vector3, $ = id => document.getElementById(id);
 const ss = (a,b,x) => { let t=(x-a)/(b-a); t=t<0?0:t>1?1:t; return t*t*(3-2*t); };
@@ -172,7 +173,7 @@ const downTex=(()=>{ const S=192, d=new Uint8Array(S*S*4);   // tileable smooth 
    The body is a mesh built by tools/blender/build_bird.py and finish.py from the six body and three face views (tools/score/target):
    model/mona.glb (with its colour texture), model/mona-sdf.bin (a signed distance grid of the same surface, for planting feathers)
    and model/mona.json (the grid layout and landmarks). */
-const [gltf,sdfBuf,META]=await Promise.all([new GLTFLoader().loadAsync('model/mona.glb'),fetch('model/mona-sdf.bin').then(r=>r.arrayBuffer()),fetch('model/mona.json').then(r=>r.json())]);
+const [gltf,sdfBuf,META]=await Promise.all([new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync('model/mona.glb'),fetch('model/mona-sdf.bin').then(r=>r.arrayBuffer()),fetch('model/mona.json').then(r=>r.json())]);
 const SDF=new Int8Array(sdfBuf), SO=new V3(...META.sdf.origin), SH=META.sdf.step, [SX,SY,SZ]=META.sdf.size, SU=META.sdf.unit;
 const sdf0=p=>{   // trilinear in the grid; outside it, the distance to the grid box is added
   const fx=(p.x-SO.x)/SH, fy=(p.y-SO.y)/SH, fz=(p.z-SO.z)/SH;

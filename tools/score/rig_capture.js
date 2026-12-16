@@ -25,7 +25,7 @@ window.rigTopology = () => {
       grid: m.userData.vanes && [m.userData.vanes.length, m.userData.rows, m.userData.columns],
     };
   }
-  return {geometry, bones:skeleton.bones.map(b=>b.name), mantle:encode(skin.W), checks};
+  return {geometry, sculpt:encode(sculptRest.array), bones:skeleton.bones.map(b=>b.name), mantle:encode(skin.W), checks};
 };
 
 function standingSlip() {

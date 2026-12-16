@@ -9,7 +9,6 @@ import argparse
 import base64
 import io
 import json
-import struct
 from pathlib import Path
 
 import numpy as np
@@ -281,17 +280,12 @@ class BodyField:
     the nearest trunk patch and subtract its grid bias. Restrict queries
     to the trunk side of the neck and tail cuts (no self-test on the head)."""
 
-    def __init__(self, folder, trunk, source):
+    def __init__(self, folder, trunk, source, raw):
         meta = json.loads((folder / 'mona.json').read_text())['sdf']
         self.origin, self.step = np.array(meta['origin']), meta['step']
         self.grid = np.fromfile(folder / 'mona-sdf.bin', np.int8).reshape(meta['size'][::-1]) * meta['unit']
-        blob = (folder / 'mona.glb').read_bytes()
-        length = struct.unpack_from('<I', blob, 12)[0]
-        doc = json.loads(blob[20 : 20 + length])
-        pos = doc['meshes'][0]['primitives'][0]['attributes']['POSITION']
-        acc = doc['accessors'][pos]
-        offset = 28 + length + doc['bufferViews'][acc['bufferView']]['byteOffset'] + acc.get('byteOffset', 0)
-        raw = np.frombuffer(blob, '<f4', acc['count'] * 3, offset).reshape(-1, 3)
+        # Original sculpt coordinates as decoded by GLTFLoader, before
+        # inflation. Buffer offsets in a compressed GLB are virtual.
         self.trunk = np.unique(trunk)
         self.base = raw[source[self.trunk]]
         self.bias = self.sample(self.base)
@@ -632,7 +626,9 @@ class Review:
         self.regions = {name: Region(f, rest, name.startswith('flights')) for name, f in parts.items()}
         self.reference = {k: g.measure(rest) for k, g in self.regions.items()}
         self.inv = np.linalg.pinv(self.vertex_frames(neutral))
-        self.field = BodyField(folder, np.vstack([parts['trunk'], parts['neck']]), self.source)
+        self.field = BodyField(
+            folder, np.vstack([parts['trunk'], parts['neck']]), self.source, array(topo['sculpt'])
+        )
         self.depth0 = self.clearance(rest, neutral)
         self.edges, self.eligible = envelope_edges(shell, rest, w)
 
