@@ -930,6 +930,13 @@ float coat=(1.-smoothstep(.06,.35,rest.y))*smoothstep(-.36,.23,rest.z);
 float off=uOff+(.017/uLayer-.018)*coat*uFluff;
 #include <skinbase_vertex>
 vec3 transformed=position,objectNormal=normal;
+// Longer belly down overlaps the hocks. Keep its roots on the
+// trunk and let the feathers hang across the top of each shank.
+float flank=(.69+.31*smoothstep(.015,.147,abs(rest.x)))
+  *(1.-smoothstep(.216,.401,abs(rest.x)));
+float fold=(1.-smoothstep(-.403,-.215,rest.y))*smoothstep(-.165,.111,rest.z)
+  *(1.-smoothstep(.22,.487,rest.z));
+transformed.y-=.047*flank*fold;
 #include <skinning_vertex>
 #include <skinnormal_vertex>
 transformed+=loft*uLoft;
@@ -2459,13 +2466,33 @@ function placeLeg(side,goal,shankDir,pole,orientation){
   const qt=align(shank,pad,shankDir,qs);
   pad.quaternion.copy(qt).invert().multiply(orientation);
 }
-function plant(side,bend=0){
+// As weight shifts onto the standing leg, swing the hock back
+// around the fixed pad. At a fifth of the way down the shaft the
+// front scales should just clear the compressed belly feathers.
+function foldedShank(goal,dir){
+  const local=pose.quaternion.clone().invert();
+  const clear=angle=>{
+    const p=dir.clone().applyAxisAngle(XX,-angle).multiplyScalar(-.8).add(goal);
+    p.sub(pose.position).applyQuaternion(local).divide(pose.scale).add(HIP);
+    return sdf(p)>.030;
+  };
+  if(clear(0)) return dir;
+  let lo=0, hi=.97;
+  for(let i=0;i<12;i++){
+    const angle=(lo+hi)*.5;
+    if(clear(angle)) hi=angle;
+    else lo=angle;
+  }
+  // Transfer the load gradually as the second foot leaves and returns.
+  const load=scratch ? ss(0,.122,scratch.time)*ss(5,4.81,scratch.time) : 1;
+  return dir.applyAxisAngle(XX,-hi*load);
+}
+function plant(side,bend=0,loaded=true){
   const inv=pelvis.quaternion.clone().invert();
   const goal=bindPoint(bones['Pad'+side]).sub(pelvis.position).applyQuaternion(inv);
   const dir=bones['Pad'+side].position.clone();
-  dir.y+=.12*bend;
-  dir.z+=.08*bend;
-  placeLeg(side,goal,dir.applyQuaternion(inv),
+  dir.applyAxisAngle(XX,-bend).applyQuaternion(inv);
+  placeLeg(side,goal,loaded ? foldedShank(goal,dir) : dir,
     bones['Tibiotarsus'+side].position.clone(),inv);
 }
 
@@ -3280,7 +3307,7 @@ function standOnOneFoot(){
   pelvis.rotation.z=.12;
   pelvis.position.add(new V3(-.163,-.037,.008));
   plant('R');
-  const goal=new V3(.16,-.51,.335);
+  const goal=new V3(.20,-.57,.36);
   const rotation=new THREE.Quaternion().setFromAxisAngle(XX,.46);
   placeLeg('L',goal,new V3(-.35,.35,.91),new V3(.6,-.12,1),rotation);
   for(const {hinge,side} of toeHinges){
@@ -3485,10 +3512,9 @@ function scratchBody(a){
   // Move the hips over the support with the pitching trunk so the
   // original perch-space trajectory carries both femora with it.
   pelvis.position.add(postureOffset().sub(pose.position).applyQuaternion(pelvis.quaternion));
-  plant('R',load*(.26+.74*arch)+.22*settled);
+  plant('R',.30*(load*(.26+.74*arch)+.22*settled));
   const free=scratchWindow('free',t-.163*ss(4.15,4.33,t));
-  // Open the proximal skin as the body leans, before the foot leaves
-  // its grip. Keep it extended until the breast settles on recovery.
+  // Round the bending hock as the weight comes off the pad.
   asset('Feet').morphTargetInfluences[1]=Math.max(free,.41*ss(.015,.148,t)*ss(4.974,4.728,t));
   if(!free){ plant('L'); return; }
 
@@ -3558,7 +3584,7 @@ function scratchBody(a){
   // gripping around it. Settle the pads together on the downbeat.
   const heel=ss(4.423,4.495,t)*ss(4.559,4.529,t);
   foot.add(new V3(.122*heel,.125*heel,.023*heel).applyQuaternion(inv));
-  const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
+  const plantDir=foldedShank(foot,bones.PadL.position.clone().applyQuaternion(inv)).normalize();
   const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
   shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
   shank.lerp(new V3(.016+.04*r.out,.78,.625+.07*uncurl).applyQuaternion(pose.quaternion).normalize(),reach);
@@ -3602,7 +3628,7 @@ function scratchBody(a){
   // As the toes flex back over the hock, share the twist along the
   // shank. Opposed turns keep the pad and the claw targets stationary.
   const shankBone=bones.TarsusL, pad=bones.PadL;
-  const turn=new THREE.Quaternion().setFromAxisAngle(pad.position.clone().normalize(),-.91*active);
+  const turn=new THREE.Quaternion().setFromAxisAngle(pad.position.clone().normalize(),-1.68*active);
   shankBone.quaternion.multiply(turn);
   pad.quaternion.premultiply(turn.invert());
 }
@@ -4063,7 +4089,13 @@ function frame(){
     NP.z-.012-.036*env.loft-.066*tuck+.062*stretch);
   if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.50); }
   else if(preview) rangePose(preview);
-  else liftTail(dt);
+  else{
+    // Ease both hocks back a little as the bird settles into the down.
+    // The pads counter-rotate so the perch contact stays unchanged.
+    const bend=.21*ss(.06,1,env.loft);
+    for(const side of sides) plant(side,bend,false);
+    liftTail(dt);
+  }
   // The buried portion of the quills slides in the tail muscles.
   // Transfer pitch to the fan without levering its socket out of the rump.
   fanBed.position.copy(socket).applyQuaternion(q0.copy(bones.Pygostyle.quaternion).invert());
