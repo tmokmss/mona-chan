@@ -2634,7 +2634,7 @@ function wingFeathers(side,flank){
       }
   }
   for(let i=0;i<radii.length;i++) radii[i]/=weights[i]||1;
-  const rest=P.array.slice(), loft=rest.slice(), radial=rest.slice(), q=new V3();
+  const rest=P.array.slice(), puffOffsets=rest.slice(), radial=rest.slice(), q=new V3();
   for(let i=0;i<P.count;i++){
     const u=bed.getX(i),v=bed.getY(i),h=bed.getZ(i);
     const z=.354-.925*v;
@@ -2649,7 +2649,7 @@ function wingFeathers(side,flank){
     q.set(sign*Math.sin(a),Math.cos(a),0).toArray(radial,i*3);
     q.multiplyScalar(r); q.y+=.47*z-.055; q.z=z;
     q.toArray(rest,i*3);
-    loftAt(q,0).toArray(loft,i*3);
+    loftAt(q,0).toArray(puffOffsets,i*3);
   }
   // One draw per side, disconnected indexed cards. Bend them in trunk
   // space from the solved bone palette, including exposed undersides.
@@ -2744,6 +2744,70 @@ function wingFeathers(side,flank){
     for(let k=0;k<21;k++)
       velocity[k]+=Math.min(.65,.155*v.length())*Math.exp(-(((k-at)/4)**2));
   }
+  // The humerus has a feathered sleeve between the shoulder socket and
+  // the coverts. Follow both the bone and the sliding vane bed. Its
+  // inner end is buried in the flank, the other tapers beneath the arm.
+  const armSkin=new THREE.Group();
+  body.add(armSkin);
+  armSkin.visible=false;
+  const armRows=17, sections=28;
+  const armWeb=[];
+  const armGeo=loft(armRows,sections,(u,v)=>{
+    const streak=Math.cos(v*Math.PI*18+u*3);
+    armWeb.push(.32*Math.cos(v*Math.PI*2),u,24+v*2.4);
+    return [new V3(),new THREE.Color(.136,.135,.139).multiplyScalar(.99+.051*streak)];
+  },mat,armSkin);
+  armGeo.setAttribute('_web',new THREE.Float32BufferAttribute(armWeb,3));
+  armSkin.children[0].name='Mantle'+side;
+  armSkin.children[0].frustumCulled=false;
+  const cross=new V3(), up=new V3(), tangent=new V3(), radius=new V3();
+  const scap=vanes.findIndex(v=>v.row==='Scapular');
+  const sampleScapular=(p,i,t=0)=>p.fromBufferAttribute(P,
+    ((scap+i)*rows+Math.floor(t*rows))*columns+Math.floor(columns/2));
+  function dressArm(rake,amount,tucked){
+    armSkin.visible=!!scratch && amount>.2;
+    if(!armSkin.visible) return;
+    const elbow=point(carpus);
+    const start=point(shoulder).clone();
+    const top=sampleScapular(new V3(),1).lerp(sampleScapular(temp,4),.4);
+    const end=top.clone().lerp(sampleScapular(temp,1,.55),rake ? .91 : .64);
+    start.z-=.215;
+    // As the lifted leg settles, tuck the shoulder plumage beneath
+    // the mantle. Let it rise again before the recovery beat.
+    start.y+=.084-.122*tucked;
+    start.x+=sign*(.045-.038*tucked);
+    const center=elbow.clone().lerp(top,.55);
+    center.z-=rake ? .067 : .138;
+    center.y+=.069-.105*tucked;
+    if(rake){
+      end.x-=sign*.079;
+      end.z+=.045;
+      center.y+=.051;
+      center.x-=sign*.078;
+    }else{
+      center.x-=sign*.055;
+      center.y+=.039;
+      end.y+=.01;
+      end.z-=.044;
+    }
+    const attr=armGeo.attributes.position;
+    for(let i=0;i<=armRows;i++){
+      const u=i/armRows, t=1-u;
+      const c=along.copy(start).multiplyScalar(t*t).addScaledVector(center,2*u*t).addScaledVector(end,u*u);
+      tangent.subVectors(center,start).multiplyScalar(t).addScaledVector(temp.subVectors(end,center),u).normalize();
+      cross.set(0,0,1).cross(tangent).normalize();
+      up.crossVectors(tangent,cross);
+      const a=Math.sqrt(Math.max(0,1-(2*u-1)**2))*ss(.2,.9,amount);
+      for(let j=0;j<sections;j++){
+        const v=j*2*Math.PI/sections;
+        const k=a*(1+.021*Math.cos(9*v+3*u));
+        radius.copy(c).addScaledVector(cross,k*(rake ? .129 : .117)*Math.cos(v)).addScaledVector(up,(rake ? .119 : .169)*k*Math.sin(v));
+        attr.setXYZ(i*sections+j,radius.x,radius.y,radius.z);
+      }
+    }
+    attr.needsUpdate=true;
+    armGeo.computeVertexNormals();
+  }
   let last='';
   function update(dt){
     const breeze=env.wind*env.gustE;
@@ -2762,7 +2826,8 @@ function wingFeathers(side,flank){
     const nap=sleep?.tuck||0;
     const load=ss(.03,.19,Math.hypot(skullRotation.y,skullRotation.z)+.24*nap);
     const beat=ss(4.463,4.581,phase)*ss(4.872,4.618,phase);
-    const key=[mode,amount,env.loft,retract,state.rest.version,shrug,load,nap,beat].join(',');
+    const tucked=scratch && mode==='scratch' ? scratchWindow('arch',phase) : 0;
+    const key=[mode,amount,env.loft,retract,state.rest.version,shrug,load,nap,beat,tucked].join(',');
     if(key===last&&!moving) return;
     last=key;
     const raised=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
@@ -2871,7 +2936,7 @@ function wingFeathers(side,flank){
         }
         q.lerp(temp,amount);
         if(rake) q.x+=sign*(.034*ss(.035,.28,v)-.331*v*v*v)*amount;
-        if(!rake&&!flare) q.x-=sign*(drop?.043:raised?.012:.028)*amount*(1-u)**6;
+        if(!rake&&!flare) q.x-=sign*(drop?.043:raised?.012:.016)*amount*(1-u)**6;
         if(drop||rake){
           q.x+=sign*.029*ss(.05,.34,v)*amount;
           // Curve the leading rows around the shoulder. Below the
@@ -2923,13 +2988,16 @@ function wingFeathers(side,flank){
       if(rake){
         // Carry the elbow aft before the shin passes outside the wing.
         const under=amount*ss(.196,-.107,q.y);
-        q.z-=under*(.119+.173*ss(.035,.51,q.z));
+        q.z-=under*(.119+.159*ss(.035,.51,q.z));
+        // Make space for the left pad to pass below the tips before the shin rises.
+        const pass=ss(.25,.4,phase)*ss(.81,.68,phase);
+        q.x+=sign*pass*ss(-.15,-.46,q.y)*.164;
         q.x+=sign*under*(.031-.064*ss(.39,.67,Math.abs(q.x)));
       }
       // Roll the wrist out of the image plane on the balancing beat.
       if(scratch && raised) q.x+=sign*(.041*Math.sin(Math.PI*amount)+.014*amount);
       if(scratch && mode==='spread'){
-        q.x+=sign*.075*amount*ss(.432,.125,u);
+        q.x+=sign*.015*amount*ss(.432,.125,u);
         const reach=Math.max(0,Math.abs(q.x)-.40);
         const wrist=ss(.04,.57,reach)*amount;
         q.x-=sign*reach*wrist*.34;
@@ -2945,12 +3013,13 @@ function wingFeathers(side,flank){
         q.y+=.102*beat*free;
         q.z-=.064*beat*free;
       }
-      q.addScaledVector(temp.fromArray(loft,3*i),env.loft*(1-amount));
+      q.addScaledVector(temp.fromArray(puffOffsets,3*i),env.loft*(1-amount));
       q.toArray(P.array,i*3);
     }
     P.needsUpdate=true;
     g.computeVertexNormals();
     g.computeBoundingSphere();
+    dressArm(rake,amount,tucked);
   }
   return state;
 }
@@ -3162,7 +3231,7 @@ function standOnOneFoot(){
   pelvis.rotation.z=.12;
   pelvis.position.add(new V3(-.163,-.037,.008));
   plant('R');
-  const goal=new V3(.139,-.34,.32);
+  const goal=new V3(.16,-.51,.335);
   const rotation=new THREE.Quaternion().setFromAxisAngle(XX,.46);
   placeLeg('L',goal,new V3(-.35,.35,.91),new V3(.6,-.12,1),rotation);
   for(const {hinge,side} of toeHinges){
@@ -3440,7 +3509,7 @@ function scratchBody(a){
   const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
   const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
   shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
-  shank.lerp(new V3(-.28+.04*r.out,.73,.70+.08*uncurl).applyQuaternion(pose.quaternion).normalize(),reach);
+  shank.lerp(new V3(.016+.04*r.out,.78,.625+.07*uncurl).applyQuaternion(pose.quaternion).normalize(),reach);
   shank.lerp(new V3(.38,-.64,.72),clear).lerp(plantDir,land);
   // The descending head carries the toes forward. Keep the pad target
   // fixed and let the hock swing back onto the reachable cone before
@@ -3479,6 +3548,12 @@ function scratchBody(a){
   asset('Feet').morphTargetInfluences[1]=.28*free+.72*THREE.MathUtils.lerp(active,free,leaving);
   const pole=bones.TibiotarsusL.position.clone().normalize().lerp(new V3(-.36,-.96,.52),active);
   placeLeg('L',foot,shank,pole,rot);
+  // As the toes flex back over the hock, share the twist along the
+  // shank. Opposed turns keep the pad and the claw targets stationary.
+  const shankBone=bones.TarsusL, pad=bones.PadL;
+  const turn=new THREE.Quaternion().setFromAxisAngle(pad.position.clone().normalize(),-.91*active);
+  shankBone.quaternion.multiply(turn);
+  pad.quaternion.premultiply(turn.invert());
 }
 function strokeFeathers(a){
   if(!a.chin||!a.arch) return;
@@ -3845,8 +3920,10 @@ if(skelView){
   });
   const tint=n=>/^(Ruff|FaceFrame|FanBed)/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|WingDigit|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
   const links=skeleton.bones.filter(b=>b.parent?.isBone&&tint(b.name)!==null);
-  const lpos=new Float32Array(links.length*6), lcol=new Float32Array(links.length*6);
-  links.forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });
+  // Show the end of the bone inside the rump separately from the fan's emergence.
+  const ends=[bones.Pygostyle];
+  const lpos=new Float32Array((links.length+ends.length)*6), lcol=new Float32Array(lpos.length);
+  links.concat(ends).forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });
   const lgeo=new THREE.BufferGeometry();
   lgeo.setAttribute('position',new THREE.BufferAttribute(lpos,3));
   lgeo.setAttribute('color',new THREE.BufferAttribute(lcol,3));
@@ -3860,6 +3937,11 @@ if(skelView){
   const draw=()=>{
     strip();
     links.forEach((b,i)=>{ a.setFromMatrixPosition(b.parent.matrixWorld).toArray(lpos,i*6); a.setFromMatrixPosition(b.matrixWorld).toArray(lpos,i*6+3); });
+    ends.forEach((b,i)=>{
+      const start=(links.length+i)*6;
+      a.setFromMatrixPosition(b.matrixWorld).toArray(lpos,start);
+      a.fromArray(b.userData.tip).applyMatrix4(b.matrixWorld).toArray(lpos,start+3);
+    });
     lgeo.attributes.position.needsUpdate=true;
     joints.forEach((b,i)=>dots.setMatrixAt(i,m.compose(a.setFromMatrixPosition(b.matrixWorld),q,one)));
     dots.instanceMatrix.needsUpdate=true;
