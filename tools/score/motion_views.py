@@ -17,7 +17,9 @@ import rig
 from motion_review import INK, MAT, PAPER, text
 from PIL import Image, ImageDraw
 
-SIZE, SPAN, FPS = 448, 2.94, 60
+# Give each wingtip an extra 16 pixels at full extension, at the same
+# density as the original 448 px, 2.94-unit portrait.
+SIZE, SPAN, FPS = 480, 3.15, 60
 SCRIPT = Path(__file__).with_suffix(".js")
 
 
@@ -289,18 +291,19 @@ def grade(folder, config, model, repeats, scratch, baseline_cache=None):
             if cached:
                 cached.parent.mkdir(parents=True, exist_ok=True)
                 save(cached, draws)
-        print(
-            "camera",
-            name,
-            [x["score"] for x in draws],
-            "gross",
-            sum(x["gross"] for x in draws),
-            flush=True,
-        )
         return name, draws
 
     with ThreadPoolExecutor(3) as pool:
         draws = dict(pool.map(camera, config["views"]))
+    for name, runs in draws.items():
+        print(
+            "camera",
+            name,
+            [x["score"] for x in runs],
+            "gross",
+            sum(x["gross"] for x in runs),
+            flush=True,
+        )
     result = summarize(
         draws, config, json.loads((folder / "outlines.json").read_text()), repeats
     )
