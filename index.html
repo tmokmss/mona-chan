@@ -715,11 +715,16 @@ const fullGape=upperLift+lowerDrop;
     const cheek=ss(.023,.151,Math.abs(p.x))*ss(.294,.364,p.y);
     const hinge=ss(.424,.356,p.y);
     p.z-=heel*cheek*(.044+.04*ss(.454,.385,p.y)-.007*hinge);
-    // Recess the chin more to either side of the midline. The white
-    // feathers cut a shallow V into the heel of the lower mandible.
-    const chin=ss(.824,.935,p.z)*ss(.219,.293,p.y)*ss(.399,.326,p.y);
+    // Make room for the cutting edge behind the cheek, then carry
+    // the centre of the white chin forward between the two heels.
     const dx=Math.abs(p.x);
+    p.z-=.013*ss(.791,.941,p.z)*ss(.027,.083,dx)*ss(.286,.352,p.y)*ss(.46,.409,p.y);
+    const chin=ss(.824,.935,p.z)*ss(.219,.293,p.y)*ss(.399,.326,p.y);
     p.z-=chin*(.015+.012*ss(-.013,.043,dx)-.01*ss(.114,.132,dx))*ss(.153,.091,dx);
+    const crest=Math.max(0,1-Math.hypot(dx,.003)/.092);
+    p.z+=.036*ss(.847,.951,p.z)*ss(.251,.313,p.y)*ss(.393,.325,p.y)*crest;
+    const flank=ss(.257,.309,p.y)*ss(.389,.344,p.y)*ss(.811,.897,p.z);
+    p.z+=flank*(.028*ss(.100,.128,dx)*ss(.20,.138,dx)-.013*ss(.029,.101,dx));
     // A little negative space where the underside of the jaw meets the neck.
     p.z-=.010*ss(.73,.898,p.z)*ss(.023,.19,p.y)*ss(.34,.191,p.y);
     P.setXYZ(i,p.x,p.y,p.z);
@@ -1313,6 +1318,7 @@ function makeMouth(bill,material,closed){
   // Find the last lower-jaw column before the weight drops below half.
   let cut=0;
   while(cut<billSides/2 && billSurface.getW(cut+1)>=.5) cut++;
+  const crown=P.clone().setUsage(THREE.DynamicDrawUsage);
   // The underside of the heel sits in the chin when the mandible
   // drops. Keep its cutting edge pinned to the lining at every row.
   const heel=P.clone().setUsage(THREE.DynamicDrawUsage);
@@ -1352,7 +1358,7 @@ function makeMouth(bill,material,closed){
   for(const [parent,indices] of [[upperJaw,top],[lowerJaw,bottom]]){
     const geo=new THREE.BufferGeometry();
     for(const [key,attr] of Object.entries(bill.attributes)) geo.setAttribute(key,attr);
-    if(parent===lowerJaw) geo.setAttribute('position',heel);
+    geo.setAttribute('position',parent===lowerJaw ? heel : crown);
     geo.setAttribute('color',horn);
     geo.setIndex(indices);
     parent.add(new THREE.Mesh(geo,material));
@@ -1392,7 +1398,7 @@ function makeMouth(bill,material,closed){
   const pearl=col('#ffdbc7'), pink=col('#ee9590'), rose=col('#c5746e'), shade=col('#774143');
   function inner(i,u,roof){
     const w=Math.abs(u), arch=1-u*u;
-    const row=first+i+8*(1-w**4)*ss(66,first,first+i);
+    const row=first+i+8*ss(1,.54,w)*ss(66,first,first+i);
     const k=Math.min(billRows-1,Math.floor(row));
     const p=edge(k).lerp(edge(k+1),row-k);
     const roll=ss(.998,.89,w);
@@ -1407,8 +1413,13 @@ function makeMouth(bill,material,closed){
     const lip=roll*ss(-.004,.088,z)*ss(.207,.135,z);
     const floor=.012*lip-.018*arch*cup*ss(.18,.048,z);
     const tip=ss(.124,.169,z)*ss(.219,.167,z)*arch;
-    p.y+=roof ? (.017*arch-.011*crest)*cup-.006*lip-.005*tip : floor+.009*tip;
-    p.y+=(roof?1:-1)*.003*roll*depth*ss(.217,.16,z);
+    // Keep the linings apart even during the first degree of opening.
+    // The roll vanishes at the shared rim, leaving the edges pinned.
+    const bevel=.003*roll*depth*ss(.217,.16,z);
+    const palate=(.017*arch-.011*crest)*cup-.006*lip-.005*tip+bevel;
+    const bed=floor+.009*tip-bevel;
+    const clearance=.5*Math.max(0,bed-palate+.001*roll*depth);
+    p.y+=roof ? palate+clearance : bed-clearance;
     // Occlude the hollow and let a narrow edge of translucent horn
     // catch the light around it.
     const c=shade.clone().lerp(roof?pink:rose,ss(.032,.165,z));
@@ -1418,8 +1429,8 @@ function makeMouth(bill,material,closed){
     c.lerp(pearl,rim*(.21+.51*ss(.007,.11,z)));
     return [p,c];
   }
-  patch(upperJaw,billRows-first,across,(i,u)=>inner(i,u,true));
-  patch(lowerJaw,billRows-first,across,(i,u)=>inner(i,u,false));
+  const palateMesh=patch(upperJaw,billRows-first,across,(i,u)=>inner(i,u,true));
+  const bedMesh=patch(lowerJaw,billRows-first,across,(i,u)=>inner(i,u,false));
 
   // Stretch the back wall between the palate and floor, including
   // the folds running right out to the corners of the gape.
@@ -1435,7 +1446,7 @@ function makeMouth(bill,material,closed){
     c.lerp(rim,ss(.45,1,Math.abs(v*2-1)));
     return [p,c];
   });
-  const wall=throat.attributes.position, rest=wall.array.slice();
+  const wall=throat.attributes.position;
   wall.setUsage(THREE.DynamicDrawUsage);
 
   // A short, fleshy tongue, broad at the root with a rounded tip.
@@ -1457,6 +1468,24 @@ function makeMouth(bill,material,closed){
     return [p,c];
   },lining,tongue);
 
+  // The hinge is behind the gape. Bind the upper corners to the
+  // mandible at the commissure and fade into the rigid horn ahead
+  // of it. Apply the same blend at the edge of the palate.
+  const seam=new THREE.Matrix4(), attachments=[];
+  const lip=palateMesh.attributes.position, floor=bedMesh.attributes.position;
+  const neutral=lip.array.slice();
+  const run=8; // longitudinal rows ahead of the hinge
+  for(let i=0;i<first+run;i++) {
+    const reach=ss(first+run,first,i);
+    for(let j=cut;j<=billSides-cut;j++) {
+      const w=reach*ss(24,0,Math.min(j-cut,billSides-cut-j));
+      if(w) attachments.push([crown,P.array,i*billSides+j,w]);
+    }
+    if(i>=first) for(let j=0;j<=across;j++) {
+      const w=reach*ss(.62,1,Math.abs(2*j/across-1));
+      if(w) attachments.push([lip,neutral,(i-first)*(across+1)+j,w]);
+    }
+  }
   let lastLight=0,lastGroom=false;
   const v=new V3(), other=new V3();
   return angle=>{
@@ -1495,15 +1524,21 @@ function makeMouth(bill,material,closed){
     upperJaw.updateMatrix(); lowerJaw.updateMatrix();
     upperPose.multiplyMatrices(bones.UpperBill.matrix,upperJaw.matrix);
     lowerPose.multiplyMatrices(bones.Mandible.matrix,lowerJaw.matrix);
+    seam.copy(upperPose).invert().multiply(lowerPose);
+    for(const [dest,source,i,w] of attachments){
+      v.fromArray(source,3*i);
+      v.lerp(other.copy(v).applyMatrix4(seam),w).toArray(dest.array,3*i);
+    }
+    lip.needsUpdate=crown.needsUpdate=true;
     tongue.scale.y=1-.26*seat;
     tongue.position.y=-.012*ss(.47,0,angle)+seat*(.028+.26*(origin.y-.083));
     for(let i=0;i<wall.count;i++){
-      const k=i*3, t=Math.floor(i/(across+1))/folds;
-      v.fromArray(rest,k).applyMatrix4(upperPose);
-      other.fromArray(rest,k).applyMatrix4(lowerPose);
+      const k=i*3, j=i%(across+1), t=Math.floor(i/(across+1))/folds;
+      v.fromBufferAttribute(lip,j).applyMatrix4(upperPose);
+      other.fromBufferAttribute(floor,j).applyMatrix4(lowerPose);
       v.lerp(other,t);
-      // Recess the throat without separating either end from the rim.
-      v.z-=.070*angle*t*(1-t);
+      // Recess the throat, leaving the tips of the folds pinned.
+      v.z-=.070*angle*t*(1-t)*ss(0,7,Math.min(j,across-j));
       v.toArray(wall.array,k);
     }
     wall.needsUpdate=true;
@@ -1607,28 +1642,38 @@ uniform sampler2D hornGrain;
     // Pinch in at the gape. The cheek hides the back of both mandibles.
     const waist=ss(.46,.04,h)*ss(-.55,-.04,h);
     const width=THREE.MathUtils.lerp(wu,wl,jaw)*(1-root*(.053+.034*waist+.006*jaw));
-    // Turn the buried edge of the upper mandible in before the
-    // hollow of the eye socket. The lower heel remains full width.
+    // Turn the buried edge in before the hollow of the eye socket.
     const inset=ss(-.016,-.06,z)*ss(-.275,.171,h);
-    const x=(u<.5?1:-1)*w*width*(1-.43*inset);
+    // Give the mandible a straight taper from the heel to the point.
+    // Roll the broader upper shell down to the same cutting edge.
+    const edgeWidth=(.265-.031*ss(.046,.173,z))*(.222-z);
+    const plate=THREE.MathUtils.lerp(1.04*width,edgeWidth,ss(-.011,.044,z));
+    const span=THREE.MathUtils.lerp(plate,width,ss(-.012,.106,h));
+    const heelScale=1-.085*ss(.009,-.047,z)*ss(-.43,-.82,h);
+    const corner=1-.132*ss(.012,-.046,z)*ss(.099,-.28,h);
+    const x=(u<.5?1:-1)*w*span*(1-.43*inset)*heelScale*corner;
     const mid=ss(.046,.125,z)*ss(.20,.14,z);
     // Rise gently at the gape and turn the cutting edge down at the tip.
     const bend=.006*w*w*mid*ss(.72,0,Math.abs(h))-.009*ss(.13,.224,z);
-    // Raise the centre of the heel towards the chin and draw the sides
-    // back beneath the cheek feathers. Both blend out before the tip.
+    // Lift the centre of the heel to follow the white chin feathers.
     const centre=Math.max(0,1-Math.hypot(x,.004)/.125);
-    const notch=ss(.106,-.046,z)*ss(-.68,-.985,h)*centre;
-    // Soften the bottom corners into an elliptic section towards the
-    // tip, where the upper ridge turns over the end of the lower plate.
-    const keel=THREE.MathUtils.lerp(h,-Math.sqrt(Math.max(0,1-w*w)),
-      ss(-.42,-.98,h)*ss(.048,.157,z)*.28);
+    const notch=ss(.106,-.046,z)*ss(-.61,-.924,h)*centre;
+    // Two planar facets meet along the gonys. Round only the ridge
+    // and the transition to the vertical sides by the cutting edges.
+    const across=Math.min(1,(Math.hypot(w,.032)-.032)*1.032);
+    const facet=ss(-.225,-.487,h)*ss(-.007,.056,z);
+    const keel=THREE.MathUtils.lerp(h,-1+.56*across,facet);
     // A low ridge along the upper mandible, rounded into the
     // forehead at the root and tapering away before the point.
     const culmen=ss(.015,.102,z)*ss(.21,.162,z)*ss(.31,0,w);
-    const y=gape+(h>=0?h*(top-gape)+.0025*culmen:keel*(gape-bottom))+bend+.0186*notch;
-    // Sweep the sides of the upper jaw back from the tapered plate.
-    // Leave the central ridge and the full width of the heel in place.
-    const zz=z-root*w*w*(.023+.026*jaw)
+    const depth=gape-bottom+.005*ss(-.025,.059,z)*ss(.201,.131,z);
+    const height=h>=0 ? h*(top-gape)+.0025*culmen : keel*depth;
+    // Tuck the back of the heel up into the chin behind the gape.
+    const heelDrop=.02*root*ss(-.072,-.023,z)*w*w*ss(-.17,-.78,h);
+    const y=gape+height+bend+.017*notch-heelDrop
+      -.004*ss(.131,.222,z)-.002*ss(.094,.165,z)*ss(.222,.176,z)*ss(.01,.96,h);
+    // Extend the shared point and sweep the sides back under the cheek.
+    const zz=z+.005*ss(.109,.222,z)-root*w*w*(.023+.026*jaw)
       -.001*jaw*ss(.046,.140,z)*ss(.222,.15,z)
       -.013*ss(.014,.057,z)*ss(.15,.056,z)*ss(-.07,.45,h)*w*w;
     const p=new V3(x,y,zz).multiplyScalar(scale).add(BILL_ROOT);
@@ -1660,6 +1705,9 @@ uniform sampler2D hornGrain;
     // reflected light fall off towards its outer corners.
     const warmth=lower*(.076*ss(-.47,-1,h)+(.058+.155*heel)*w*w);
     c.multiplyScalar(.60+.40*seat+grain-warmth);
+    // Reflected light on the two faces fades into the rounded heel.
+    const relief=lower*ss(-.33,-.78,h)*ss(-.028,.043,z)*ss(.217,.168,z);
+    c.multiplyScalar(1-relief*(.014+.238*x/Math.hypot(x,.006)));
     return [p.sub(NP),c];
   },mat,closedBill);
 
@@ -3535,12 +3583,12 @@ function scratchBody(a){
   const claw=bones.Claw3L, lead=new V3(...claw.userData.tip);
   for(let b=claw;b!==bones.PadL;b=b.parent) lead.applyQuaternion(b.quaternion).add(b.position);
   pose.updateMatrix();
-  // Stroke tangentially across the chin fringe. Follow the lower
-  // mandible out as it opens, clearing the skin beneath the down.
+  // Stay on the forward crest of the chin fringe between the two
+  // heels. The contact point follows the mandible as it opens.
   const drag=r.drag*ss(.46,0,r.out);
   const open=ss(.1,.3,a.gape);
   const press=(.0025+.0105*open)*r.touch;
-  const jaw=new V3(-.012+.004*drag,.312-.012*drag,.952+.008*open-.004*drag-press).sub(NP);
+  const jaw=new V3(-.012+.004*drag,.305-.012*drag,.978+.008*open-.004*drag-press).sub(NP);
   const hinge=bones.Mandible;
   jaw.sub(hinge.position).applyQuaternion(hinge.quaternion).add(hinge.position);
   a.chin=jaw.clone().add(NP);
