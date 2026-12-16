@@ -3935,9 +3935,21 @@ function frame(){
 const skelView=devMode&&new URLSearchParams(location.search).get('skel')==='1';
 if(skelView){
   const wire=new THREE.MeshBasicMaterial({color:0x8a8f99,wireframe:true,transparent:true,opacity:.18,depthWrite:false});
+  // Neck1 is the base of a single path. In front projection its
+  // return bend doubles back on itself. Show the direction on each link.
+  if(neck.length!==14 || neck.some((b,i)=>b!==bones['Neck'+(i+1)]))
+    throw Error('Expected one 14-link path from Trunk to Skull');
+  const cervical=[...neck,bones.Skull];
+  const segments=new THREE.InstancedMesh(new THREE.CylinderGeometry(.004,.010,1,8),
+    new THREE.MeshBasicMaterial({depthTest:false,depthWrite:false,transparent:true}),neck.length);
+  const heat=i=>new THREE.Color(0xa02e10).lerp(new THREE.Color(0xffb420),i/neck.length);
+  neck.forEach((b,i)=>segments.setColorAt(i,heat(i)));
+  segments.frustumCulled=false;
+  segments.renderOrder=21;
+  scene.add(segments);
   const strip=()=>bird.traverse(o=>{
     if(!o.isMesh||o.material===wire) return;
-    if(o.isInstancedMesh||o.material.uniforms?.uLayer){ o.visible=false; return; }
+    if(o.isInstancedMesh||o.material.uniforms?.uLayer||o.name==='BreechesL'){ o.visible=false; return; }
     o.material=wire;
   });
   const tint=n=>/^(Ruff|FaceFrame|FanBed)/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|WingDigit|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
@@ -3953,9 +3965,11 @@ if(skelView){
   lines.renderOrder=20; lines.frustumCulled=false; scene.add(lines);
   const joints=skeleton.bones.filter(b=>tint(b.name)!==null);
   const dots=new THREE.InstancedMesh(new THREE.SphereGeometry(.018,10,8),new THREE.MeshBasicMaterial({depthTest:false,transparent:true}),joints.length);
-  joints.forEach((b,i)=>dots.setColorAt(i,new THREE.Color(tint(b.name))));
-  dots.renderOrder=21; dots.frustumCulled=false; scene.add(dots);
+  const order=joints.map(b=>cervical.indexOf(b));
+  joints.forEach((b,i)=>dots.setColorAt(i,order[i]<0 ? new THREE.Color(tint(b.name)) : heat(order[i])));
+  dots.renderOrder=22; dots.frustumCulled=false; scene.add(dots);
   const a=new V3(), q=new THREE.Quaternion(), m=new THREE.Matrix4(), one=new V3(1,1,1);
+  const link=new V3(), scale=new V3(), small=new V3(.66,.66,.66), up=new V3(0,1,0);
   const draw=()=>{
     strip();
     links.forEach((b,i)=>{ a.setFromMatrixPosition(b.parent.matrixWorld).toArray(lpos,i*6); a.setFromMatrixPosition(b.matrixWorld).toArray(lpos,i*6+3); });
@@ -3965,7 +3979,17 @@ if(skelView){
       a.fromArray(b.userData.tip).applyMatrix4(b.matrixWorld).toArray(lpos,start+3);
     });
     lgeo.attributes.position.needsUpdate=true;
-    joints.forEach((b,i)=>dots.setMatrixAt(i,m.compose(a.setFromMatrixPosition(b.matrixWorld),q,one)));
+    neck.forEach((b,i)=>{
+      a.setFromMatrixPosition(b.matrixWorld);
+      link.setFromMatrixPosition(cervical[i+1].matrixWorld).sub(a);
+      scale.set(1,link.length(),1);
+      a.addScaledVector(link,.5);
+      q.setFromUnitVectors(up,link.normalize());
+      segments.setMatrixAt(i,m.compose(a,q,scale));
+    });
+    segments.instanceMatrix.needsUpdate=true;
+    q.identity();
+    joints.forEach((b,i)=>dots.setMatrixAt(i,m.compose(a.setFromMatrixPosition(b.matrixWorld),q,order[i]<0?one:small)));
     dots.instanceMatrix.needsUpdate=true;
   };
   const render=renderer.render.bind(renderer);
