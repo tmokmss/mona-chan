@@ -151,23 +151,41 @@ def feet(rig, meta):
         first = sum(len(part) for part in points)
 
         def scales(t, n):
-            u = t*17.5+.13*sg+.36*np.sin(t*10)
-            fold, lip = scute(u, n), scute(u+.24, n)
+            # The tarsus presents a narrow edge to the front. Keep its
+            # width, but round out the long sides towards the middle toe
+            # and the hallux. Blend back into the hock and the toe fan.
             r = .017+.002*ease(.73, .88, t)+.005*bump(t-.343, .101)+.012*bump(t-.931, .081)
-            c = mix(mix(coral, light, .32+.20*n+.10*lip), sole, .25*fold)
-            w = (r-.00060*fold+.00032*lip)*ease(1, .945, t)
-            return w, w*1.10, c*(.48+.46*ease(.26, .66, t)), 0
+            blade = ease(.29, .49, t)*ease(.945, .835, t)
+            # Half-depth at the upper, middle and lower bare shaft.
+            # Projected depth/width is about 1.7, 2.0 and 1.84.
+            depth = .0305+.0043*ease(.475, .625, t)-.0013*ease(.625, .775, t)
+            h = mix(1.10*r, depth, blade)
+            w = r*(1+.14*blade*n*n)
+
+            # The overlapping transverse scutes wrap just past the front
+            # corners. Leave the flanks and the rear rim smooth.
+            u = t*12.5+.13*sg+.08*np.sin(t*10)
+            front = ease(.11, .66, n)
+            fold, lip = front*scute(u, n)**2, front*scute(u+.18, n)**2
+            glow = .32+.20*n+.24*lip+.10*ease(-.70, -1, n)
+            c = mix(mix(coral, light, glow), sole, .39*fold)
+            rim = .00105*lip-.00086*fold
+            tip = ease(1, .945, t)
+            return (w+rim)*tip, (h+rim)*tip, c*(.48+.46*ease(.26, .66, t)), 0
 
         # The proximal skin tucks back under the flank at rest. Unfold
         # it along the shin as the hock comes clear of the belly. Store
         # the small corrective as a shape key, before joint deformation.
         def flexed(t, n):
             w, h, c, _ = scales(t, n)
-            fill = 1+.155*ease(.184, .33, t)*ease(.92, .77, t)
+            # Restore volume at the flexed hock only. The shaft retains
+            # its depth and already rounds out with the raised foot.
+            fill = 1+.155*ease(.184, .33, t)*ease(.49, .355, t)
             return w*fill, h*fill, c, 0
 
+        # Keep the narrow face aimed forward as each leg splays out.
         leg_delta = corrective(ankle, leg, scales, flexed, 160, [tibia, shank, pad],
-                               [.38, .915], .067, shank=True)
+                               [.38, .915], .067, axis=[0, .24, 1], shank=True)
         flex[side] = (first, leg_delta)
         t = np.linspace(0, 1, 19)
         a, b = np.meshgrid(np.arange(28)*np.pi/14, t*np.pi)
