@@ -3580,20 +3580,22 @@ function scratchBody(a){
   const aim=v=>new THREE.Quaternion().setFromUnitVectors(lead.clone().normalize(),v.normalize());
   rot.slerp(aim(rakeDir),reach).slerp(aim(new V3(.8,-.63,.07).applyQuaternion(inv)),clear).slerp(inv,land);
   if(hang) rot.premultiply(new THREE.Quaternion().setFromAxisAngle(XX,.78*hang));
-  // Fold the opposed toe alongside the rising tarsus. Keep it clear
-  // of the shaft and trailing the raking toes as the pad banks.
-  if(active){
+  // Fold the opposed toe before the pad banks. Keep its clearance
+  // perpendicular to the broad shaft, opening up as the foot withdraws.
+  const tuck=ss(.58,.684,t)*ss(4.35,4.245,t);
+  if(tuck){
     const h=bones.Toe1_1L;
     const back=shank.clone().normalize().negate();
-    const away=new V3(.17,.018,.21).applyQuaternion(inv);
-    const claw=back.clone().addScaledVector(away,-.44);
+    const away=new V3(.34,-.16,.40).lerp(new V3(.12,-.79,-.07),ss(4.18,4.24,t)).applyQuaternion(inv);
+    away.addScaledVector(back,-away.dot(back)).setLength(.42+.3*(1-active));
+    const claw=back.clone().addScaledVector(away,-.46);
     const padInv=rot.clone().invert();
     const align=(bone,v)=>new THREE.Quaternion().setFromUnitVectors(
       new V3(...bone.userData.tip).normalize(),v.applyQuaternion(padInv).normalize());
     const base=align(h,back.add(away));
-    h.quaternion.slerp(base,active);
+    h.quaternion.slerp(base,tuck);
     const nail=bones.Claw1L;
-    nail.quaternion.slerp(base.invert().multiply(align(nail,claw)),active);
+    nail.quaternion.slerp(base.invert().multiply(align(nail,claw)),tuck);
   }
   const pole=bones.TibiotarsusL.position.clone().normalize().lerp(new V3(-.36,-.96,.52),active);
   placeLeg('L',foot,shank,pole,rot);
