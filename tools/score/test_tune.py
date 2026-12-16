@@ -28,6 +28,20 @@ def observation():
 
 
 class TuneTests(unittest.TestCase):
+    def test_structural_search(self):
+        spec = {"foot": [2, 4]}
+        box = {"foot.0": [1, 5], "foot.1": [4, 7]}
+        self.assertEqual(search.local_bounds(spec, box, 1), box)
+        self.assertEqual(
+            search.local_bounds(spec, box, 0.5),
+            {"foot.0": [1.5, 3.5], "foot.1": [4, 5.5]},
+        )
+        for radius in (-0.1, 0, 1.01):
+            with self.assertRaises(ValueError):
+                search.local_bounds(spec, box, radius)
+        pool = {"best": (10, {"foot": [3, 6]})}
+        self.assertIn((8, spec), list(search.shortlist(spec, box, pool, lambda p: 8)))
+
     def test_visual_schedule(self):
         fractions = tune.DEFAULT_FRACTIONS
         self.assertEqual(len(fractions), 12)

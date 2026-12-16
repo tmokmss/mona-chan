@@ -348,7 +348,9 @@ def run_round(args, state):
     initial = read(parameters)
     incumbent = (ROOT / "index.html").read_text()
     source = args.challenger.read_text() if args.challenger else incumbent
-    bounds = plan["bounds"] if args.plan else search.BOUNDS
+    bounds = search.local_bounds(
+        initial, plan["bounds"] if args.plan else search.BOUNDS, args.radius
+    )
     key, basefolder, raw, ref, evaluate, base = calibrated(
         args, incumbent, plan, asset, initial
     )
@@ -502,6 +504,12 @@ def parse():
     ap.add_argument("--judge", default="gpt-6.3-astra")
     ap.add_argument("--seconds", type=int, default=3600)
     ap.add_argument("--trials", type=int, default=128)
+    ap.add_argument(
+        "--radius",
+        type=float,
+        default=1,
+        help="Fraction of the parameter range to explore on either side of the seed",
+    )
     ap.add_argument("--seed", type=int, default=184)
     ap.add_argument("--rounds", type=int, default=1)
     ap.add_argument(
@@ -532,6 +540,8 @@ def parse():
         ap.error(
             "Multiple rounds require --apply so the next seed is the accepted incumbent"
         )
+    if not 0 < args.radius <= 1:
+        ap.error("Choose a search radius in (0, 1]")
     if min(args.trials, args.rounds, args.seconds) < 1:
         ap.error("Budgets must be positive")
     if args.plan:

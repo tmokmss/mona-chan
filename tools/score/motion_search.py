@@ -157,6 +157,21 @@ def trial(spec, bounds, x):
     return candidate
 
 
+def local_bounds(base, bounds, radius):
+    """Scale each side of the search box about the incumbent, including edge seeds."""
+    if not 0 < radius <= 1:
+        raise ValueError("Choose a search radius in (0, 1]")
+    if radius == 1:
+        return bounds
+    result = {}
+    for name, (lo, hi) in bounds.items():
+        x = parameter(base, name)
+        if not lo <= x <= hi:
+            raise ValueError(f"{name} seed outside bounds")
+        result[name] = [x - radius * (x - lo), x + radius * (hi - x)]
+    return result
+
+
 def search(base, bounds, score, seed, limit, deadline):
     """Bounded cross-entropy proposals with antithetic Gaussian samples.
     Ranking uses A only. Output is a *shortlist*, never an incumbent.
@@ -205,6 +220,8 @@ def shortlist(base, bounds, pool, score):
     for fraction in (0.5, 0.25, 0.125, 0.0625):
         candidate = trial(base, bounds, a + (b - a) * fraction)
         yield score(candidate), candidate
+    # A structural challenger may improve A even without retuning any angles.
+    yield score(base), base
     yield from ranked[1:]
 
 
