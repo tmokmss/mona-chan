@@ -82,7 +82,9 @@ function footOrientation(point) {
 
 // Check the complete sweep at sub-frame resolution, even between
 // expensive mesh snapshots. Measure the solved chain, after skinning.
+let digitCheck;
 function sampleRake() {
+  digitCheck.tick();
   const stats=window.scratchStats;
   stats.ticks++;
   stats.max_slip=Math.max(stats.max_slip,standingSlip());
@@ -103,7 +105,9 @@ function sampleRake() {
 function advance(action,steps) {
   if (action==='scratch') {
     scratchButton.click();
+    digitCheck=digitContact();
     window.scratchStats={
+      solid:digitCheck.stats,
       ticks:0, max_slip:0,
       strokes:sweepTimes.map(t=>({outward_s:+t.toFixed(6), samples:0, max_gap:0})),
     };

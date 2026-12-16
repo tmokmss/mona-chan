@@ -923,9 +923,10 @@ def main():
     src = src.replace(
         'poseBill=makeMouth(billGeometry,', 'window.rigBill=billGeometry;poseBill=makeMouth(billGeometry,'
     )
-    src = src.replace(
-        'window.__cam=camera;', (HERE / 'rig_capture.js').read_text() + '\nwindow.__cam=camera;'
-    )
+    capture = (HERE / 'rig_capture.js').read_text()
+    if args.scratch:
+        capture = (HERE / 'digit_contact.js').read_text() + '\n' + capture
+    src = src.replace('window.__cam=camera;', capture + '\nwindow.__cam=camera;')
     errors = []
     report = {
         'units': 'GLB units, degrees, volume and area relative to rest in percent',
@@ -1021,6 +1022,20 @@ def main():
                 measured_sweeps=sum(s['samples'] > 0 for s in stats['strokes']),
                 max_landmark_gap=max(s['max_gap'] for s in stats['strokes']),
             )
+            report['method']['solid'] = (
+                'Both feet at every tick. Intersect the skinned pad, toe and claw triangles with '
+                'the posed plumage, flank and rump mesh. Test containment of their vertices and '
+                'all eight claw endpoints. Test both moving bill shells for crossings separately. '
+                'Depth is the greatest interior probe distance to skin. '
+                'Tangency and contact with loose feathers outside this solid are allowed.'
+            )
+            solid = stats['solid']
+            solid['flags'] = []
+            if not solid['ticks'] or solid['ticks'] != stats['ticks']:
+                solid['flags'].append('incomplete digit check')
+            if solid['failed_ticks']:
+                solid['flags'].append('digit penetration')
+            print('Solid contact', solid['failed_ticks'], 'ticks, max depth', solid['max_depth'], solid['flags'])
             stats['foot'] = orientation_checks(stats['strokes'])
             print('Foot orientation', stats['foot'].get('worst'), stats['foot']['flags'])
             report['scratch'] = stats
@@ -1035,6 +1050,10 @@ def main():
         sheet(rows[len(poses) + 1 :], out / 'rig-motions.png')
     if errors:
         raise RuntimeError(errors)
+    if args.scratch and report['scratch']['solid']['flags']:
+        # A complete report with a failed hard gate is distinct from an
+        # exception or an interrupted capture. The search can try another.
+        raise SystemExit(3)
 
 
 if __name__ == '__main__':

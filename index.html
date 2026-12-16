@@ -849,7 +849,7 @@ const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* down shells */
 const devMode=new URLSearchParams(location.search).get('dev')==='1';
-const shellU={uStretch:{value:0},uLoft,uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uChin:{value:new V3()},uStretch:{value:0},uLoft,uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
@@ -889,6 +889,7 @@ const SVS=`varying vec3 vRump;
 
 uniform float uLoft; attribute vec3 loft;
 #ifdef CHIN_REACH
+uniform vec3 uChin; uniform float uStretch;
 varying vec3 vCoatPoint;
 #endif
 #include <skinning_pars_vertex>
@@ -919,6 +920,12 @@ float rootDown=shoulder*(.012+.019*uLoft);
 // The rump and trunk share one rim. Fade the shell displacement
 // before that rim so there is no exposed lip at the cut.
 vec3 p=transformed+downNormal*(off*uLayer+rootDown)*sm*bk*smoothstep(-.578,-.515,rest.z);
+#ifdef CHIN_REACH
+// The rake lifts loose tips under the chin. Keep the opaque layer
+// on the skin and taper the tuft into the surrounding down.
+float tuft=1.-smoothstep(.025,.064,distance(position,uChin));
+p+=downNormal*(.0064*uStretch*tuft*smoothstep(.125,1.,uLayer));
+#endif
 // Keep the tiny forehead tips close to the horn even at full puff.
 if(uLayer>.99 && vBrow.y>.85) p=transformed+downNormal*.0051;
 vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*downNormal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
@@ -3331,7 +3338,8 @@ function scratchBody(a){
   const inv=pelvis.quaternion.clone().invert();
   const local=v=>v.sub(pelvis.position).applyQuaternion(inv);
   const foot=local(gripL.clone());
-  foot.lerp(local(new V3(...scratchSpec.foot.lift).add(new V3(.05,.138,.011))),lift);
+  // Swing the whole pad clear of the belly before lifting the toes.
+  foot.lerp(local(new V3(...scratchSpec.foot.lift).add(new V3(.109,.098,.036))),lift);
   foot.lerp(local(new V3(...scratchSpec.foot.outside).add(new V3(-.029,.117,.052))),scratchWindow('around',t-.014));
   // Opposed hallux and three closely gathered forward digits. Aim
   // using the real chain's endpoint after curling the phalanges.
@@ -3350,7 +3358,13 @@ function scratchBody(a){
     for(const d of rakeDigits[n-1]){
       const v=new V3(...b.userData.tip).normalize().applyQuaternion(q);
       const aim=new V3(...d);
-      if(b.name.startsWith('Claw')) aim.y+=.53;
+      // Fold the shorter inside toe beside the leading pad. Curl the
+      // claws back so the tips brush the down tangentially.
+      if(n===2){aim.x+=.053;aim.y-=.363;}
+      if(b.name.startsWith('Claw')){
+        aim.y+=n===2 ? 1.09 : 1.38;
+        aim.z*=n===2 ? .99 : .71;
+      }else aim.y+=.246;
       const next=new THREE.Quaternion().setFromUnitVectors(v,aim.normalize()).multiply(q);
       b.quaternion.slerp(q.invert().multiply(next),active);
       q.copy(next);
@@ -3360,7 +3374,12 @@ function scratchBody(a){
   const claw=bones.Claw3L, lead=new V3(...claw.userData.tip);
   for(let b=claw;b!==bones.PadL;b=b.parent) lead.applyQuaternion(b.quaternion).add(b.position);
   pose.updateMatrix();
-  const jaw=new V3(-.012+.003*r.drag,.309,.943-.023*r.drag).sub(NP);
+  // Stroke tangentially across the chin fringe. Follow the lower
+  // mandible out as it opens, clearing the skin beneath the down.
+  const drag=r.drag*ss(.46,0,r.out);
+  const open=ss(.1,.3,a.gape);
+  const press=(.0025+.0105*open)*r.touch;
+  const jaw=new V3(-.012+.004*drag,.312-.012*drag,.952+.008*open-.004*drag-press).sub(NP);
   const hinge=bones.Mandible;
   jaw.sub(hinge.position).applyQuaternion(hinge.quaternion).add(hinge.position);
   a.chin=jaw.clone().add(NP);
@@ -3753,6 +3772,7 @@ function frame(){
   for(const l of layers) l.update(dt,env);
   for(const side of sides) wings[side].update(dt);
   shellU.uStretch.value=action?.arch||0;
+  if(action?.chin) shellU.uChin.value.copy(action.chin);
   shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
   wmat.opacity=Math.min(0.55,env.wind*0.7);

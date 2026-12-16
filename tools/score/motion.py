@@ -602,6 +602,11 @@ def gates(path):
             issues.setdefault(flag, []).append(name)
     for flag in scratch["foot"]["flags"]:
         issues["foot " + flag] = scratch["foot"].get("failed_strokes", {}).get(flag, [])
+    solid = scratch.get("solid", {})
+    if not solid.get("ticks") or solid["ticks"] != scratch.get("ticks"):
+        issues["incomplete digit check"] = []
+    elif solid["failed_ticks"] or solid["crossings"] or solid["inside"] or solid["flags"]:
+        issues["digit penetration"] = list(solid["parts"])
     if scratch["max_slip"] > 0.001:
         issues["grip slip"] = []
     if data["errors"]:
@@ -612,6 +617,7 @@ def gates(path):
         "inverted": sum(v["inverted"] for v in data["samples"].values()),
         "samples": len(data["samples"]),
         "max_slip": scratch["max_slip"],
+        "solid": solid,
         "contact_gap": scratch["foot"].get("worst", {}).get("max_gap"),
         "units": data["units"],
         "source": path.name,
@@ -781,10 +787,12 @@ def main():
         print("Controls", json.dumps(sanity), flush=True)
     result["mechanics"] = {"status": "unchecked"}
     if scratch and not args.skip_gates:
-        subprocess.run(
+        replay = subprocess.run(
             [sys.executable, str(HERE / "rig.py"), "--scratch", "--out", str(args.out)],
-            check=True,
+            check=False,
         )
+        if replay.returncode != 3:
+            replay.check_returncode()
         result["mechanics"] = gates(args.out / "rig-scratch.json")
     print(f"Motion {result['score']:.2f}   mechanics {result['mechanics']['status']}")
     for k, v in result["channels"].items():
@@ -805,6 +813,8 @@ def main():
                 float(np.median(ref["height_px"])),
                 args.review / "motion-side.mp4",
             )
+    if scratch and not args.skip_gates and replay.returncode:
+        raise SystemExit(replay.returncode)
 
 
 if __name__ == "__main__":

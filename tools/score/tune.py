@@ -93,9 +93,17 @@ def judge(script, folder, output, args=(), timeout=600):
         *args,
     ]
     with (output / f"{Path(script).stem}.log").open("w") as log:
-        subprocess.run(
-            cmd, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout
+        result = subprocess.run(
+            cmd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False
         )
+        if (
+            script == "rig.py"
+            and "--scratch" in args
+            and result.returncode == 3
+            and read(output / "rig-scratch.json")["scratch"]["solid"]["flags"]
+        ):
+            return
+        result.check_returncode()
 
 
 def hard_failures(gate):
