@@ -1,6 +1,6 @@
 """Bind the finished Blender sculpt in glTF space (+Y up, +Z bill).
 
-Run after finish.py, or on its own to refit the skeleton using only numpy.
+Run after finish.py, or on its own to refit and repack the skeleton.
 blender -b -P rig.py -- /absolute/path/mona.blend also builds a native
 editable armature. Keep the bind matrices axis-aligned in glTF so a page
 rotation is always in bird axes, independent of Blender's bone roll.
@@ -8,7 +8,9 @@ rotation is always in bird axes, independent of Blender's bone roll.
 from pathlib import Path
 import json
 import struct
+import subprocess
 import sys
+import tempfile
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
@@ -148,11 +150,21 @@ def unpack(blob):
     return json.loads(blob[20:20+length]), blob[28+length:]
 
 
+def compact(blob, *, unpacking=False):
+    """Authoring dependency only. The page uses the decoder shipped with three."""
+    command = ['node', str(HERE / 'compact.cjs')]
+    if unpacking:
+        command.append('--unpack')
+    return subprocess.run(command, input=blob, stdout=subprocess.PIPE, check=True).stdout
+
+
 def sculpt(blob):
     """Restore the exact welded input for texture-only rebakes or refitting."""
     doc, data = unpack(blob)
     if 'skins' not in doc:
         return blob
+    if 'EXT_meshopt_compression' in doc.get('extensionsRequired', []):
+        doc, data = unpack(compact(blob, unpacking=True))
     header = doc['asset']['extras']['sculpt']
     # The sculpt accessors form the prefix. Only seam duplicates at the
     # ends of arrays and the rewired face indices need undoing.
@@ -335,12 +347,17 @@ def bind(blob, meta):
 
 if __name__ == '__main__':
     meta = json.loads(MODEL.with_suffix('.json').read_text())
-    MODEL.write_bytes(bind(MODEL.read_bytes(), meta))
+    ordinary = bind(MODEL.read_bytes(), meta)
+    MODEL.write_bytes(compact(ordinary))
     if '--' in sys.argv:
         import bpy
         from mathutils import Vector
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        bpy.ops.import_scene.gltf(filepath=str(MODEL))
+        # Blender's bundled importer need not support meshopt or WebP.
+        with tempfile.TemporaryDirectory() as folder:
+            editable = Path(folder) / 'mona.glb'
+            editable.write_bytes(ordinary)
+            bpy.ops.import_scene.gltf(filepath=str(editable))
         obj = next(o for o in bpy.context.scene.objects if o.type == 'ARMATURE')
         bpy.context.view_layer.objects.active = obj
         obj.show_in_front = True
