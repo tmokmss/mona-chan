@@ -64,8 +64,10 @@ CHANNELS = {
 
 
 @contextmanager
-def player(plan, view=None, bad=False):
-    html = still_pose((ROOT / "index.html").read_text())
+def player(plan, view=None, bad=False, *, source=None):
+    html = still_pose(
+        source if source is not None else (ROOT / "index.html").read_text()
+    )
     hook = HERE.joinpath("motion_capture.js").read_text()
     inserts = {
         "poseBill=makeMouth": "window.motionHorn=billGeometry.attributes.position;",
@@ -121,8 +123,8 @@ def player(plan, view=None, bad=False):
         raise RuntimeError(errors)
 
 
-def capture(plan, bad=False):
-    with player(plan, bad=bad) as (page, meta):
+def capture(plan, bad=False, *, source=None):
+    with player(plan, bad=bad, source=source) as (page, meta):
         rows = [meta["rest"]]
         ticks = round(plan["duration"] * HZ)
         for i in range(0, ticks, 60):
@@ -603,16 +605,11 @@ def parse():
     return args
 
 
-def main():
-    from motion_review import chart, movie
-
-    args = parse()
-    directory = args.track.parent
-    args.out.mkdir(parents=True, exist_ok=True)
-    scratch = args.plan is None
-    plan = SCRATCH if scratch else json.loads(args.plan.read_text())
+def training(track, plan, raw, *, scratch=True, camera_fit=None):
+    """Freeze registration and the clip clock once for all parameter trials."""
+    directory = track.parent
     clip = plan.get("clip", "a")
-    ref = reference(args.track, clip)
+    ref = reference(track, clip)
     start = plan.get("start", float(np.floor(ref["time"][0])))
     names = [r["name"] for r in plan["phases"]]
     events = None
@@ -651,8 +648,7 @@ def main():
         raise FileNotFoundError(
             "Clip A requires its private keys.json camera annotations"
         )
-    raw = capture(plan)
-    fit = fit_camera(
+    fit = camera_fit or fit_camera(
         raw, ref, start, json.loads(keys.read_text()) if keys.exists() else [], clip
     )
     ref["time"] -= start
@@ -662,23 +658,35 @@ def main():
         mt = phase_times(model, plan)
         pair = None if events is None else (events, model_events(model, *mt[2:4]))
         result, curves = compare(ref, model, rt, mt, names, pair)
+        result.update(
+            camera=fit,
+            model_hz=HZ,
+            clip=clip,
+            track_window_s=ref["time"][[0, -1]].tolist(),
+            source_start_s=start,
+            boundary_source=boundary_source,
+            weights=WEIGHTS,
+            channel_weights=CHANNELS,
+            page_errors=[],
+            owner_review_required=True,
+        )
         return result, curves, view
 
+    return ref, evaluate, lambda: shifted_control(ref, rt, names, events)
+
+
+def main():
+    from motion_review import chart, movie
+
+    args = parse()
+    args.out.mkdir(parents=True, exist_ok=True)
+    scratch = args.plan is None
+    plan = SCRATCH if scratch else json.loads(args.plan.read_text())
+    raw = capture(plan)
+    ref, evaluate, control = training(args.track, plan, raw, scratch=scratch)
     result, curves, view = evaluate(raw)
-    result.update(
-        camera=fit,
-        model_hz=HZ,
-        clip=clip,
-        track_window_s=ref["time"][[0, -1]].tolist(),
-        source_start_s=start,
-        boundary_source=boundary_source,
-        weights=WEIGHTS,
-        channel_weights=CHANNELS,
-        page_errors=[],
-        owner_review_required=True,
-    )
     if args.sanity:
-        sanity = {"shifted_750ms": shifted_control(ref, rt, names, events)}
+        sanity = {"shifted_750ms": control()}
         if scratch:
             bad, _, _ = evaluate(capture(plan, bad=True))
             sanity["level_head_sine"] = {

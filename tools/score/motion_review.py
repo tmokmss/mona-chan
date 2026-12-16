@@ -34,21 +34,10 @@ def text(d, x, y, label, n=19, color=INK, bold=False, anchor="lm"):
     d.text((x, y), label, font=font(n, bold), fill=color, anchor=anchor)
 
 
-def movie(page, view, duration, hz, frames, grip, height, out):
-    """One 240 Hz replay. Preserve the original clock, including timing errors.
-
-    Inputs are registered 60 fps bird cutouts, 0.png at the trigger time.
-    Only rendered model frames are spooled. Each source exposure is held
-    over four model ticks in slow motion. No motion interpolation or audio.
-    """
-    rate = 60
-    if hz != 4 * rate:
-        raise ValueError("Expected four model samples per source frame")
-    n = round(duration * rate)
+def source_frames(view, frames, grip, height, n):
     size = view["size"]
     scale = view["span"] * height / size
     dx, dy = np.asarray(grip) - size * scale * np.array(view["pad"])
-    out.parent.mkdir(parents=True, exist_ok=True)
     if not all((frames / f"{i}.png").is_file() for i in range(n)):
         raise FileNotFoundError(
             f"Expected {n} registered 60 fps bird cutouts starting with 0.png"
@@ -68,6 +57,23 @@ def movie(page, view, duration, hz, frames, grip, height, out):
             fillcolor=MAT,
         )
 
+    return real
+
+
+def movie(page, view, duration, hz, frames, grip, height, out):
+    """One 240 Hz replay. Preserve the original clock, including timing errors.
+
+    Inputs are registered 60 fps bird cutouts, 0.png at the trigger time.
+    Only rendered model frames are spooled. Each source exposure is held
+    over four model ticks in slow motion. No motion interpolation or audio.
+    """
+    rate = 60
+    if hz != 4 * rate:
+        raise ValueError("Expected four model samples per source frame")
+    n = round(duration * rate)
+    size = view["size"]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    real = source_frames(view, frames, grip, height, n)
     width = 2 * size + 4
     height_px = size + 110
     canvas = Image.new("RGB", (width, height_px), PAPER)
