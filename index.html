@@ -575,14 +575,10 @@ function wingPaint(p,n,c){
   const fan=(arc-.39*along)/(.086+.056*along);
   const vanes=Math.cos(2*Math.PI*fan);
   const accents=.059*vanes-.115*band(d-.055,.019);
-  // The leading edge casts a shadow on the breast. A narrow cream
-  // edge follows the long flight feathers out from under the coverts.
+  // Shade the leading fold only. The separate flight feathers now
+  // carry their own cream edges, even when the wing lifts.
   c.lerp(BREAST,.085*margin*shoulder);
   c.multiplyScalar(1+shoulder*(margin*(-.113+accents)-.259*band(fold,.041)+.122*band(fold+.066,.052)));
-  const flight=side*ss(.25,-.075,z)*ss(-.58,-.47,z)*ss(.4,.81,Math.abs(n.x));
-  const tip=band(d+.008,.018);
-  c.lerp(BELLY,.25*flight*tip);
-  c.multiplyScalar(1+flight*(-.19*band(d+.045,.017)-.29*band(d-.03,.013)));
 }
 const FACE_K=col('#252429');
 
@@ -1130,17 +1126,6 @@ float vaneLip=1.-smoothstep(.0,.009+aa,abs(fract(vanePhase+.077)-.5)*.10);
 pigment*=1.+exposed*.423*(.161*vaneLip-.24*seam+.045*vane+.37*ridge);
 float backEdge=1.-smoothstep(.002,.021+aa,abs(margin+.01));
 pigment*=1.-backEdge*smoothstep(-.61,-.409,z)*(1.-smoothstep(-.35,-.07,z))*.36;
-// The dark flight feathers overlap a narrow fan of ivory tips.
-// Open the gap gradually at the end and taper the shadow towards the tail.
-float primaries=smoothstep(.09,.18,x)*smoothstep(-.61,-.477,z)*(1.-smoothstep(-.205,.134,z));
-float feather=d-.026*(z+.25)+.003*ridge;
-float overlap=smoothstep(-.022,.021,feather)*(1.-smoothstep(.033,.074,feather));
-pigment=mix(pigment,slate*(.96+.085*vane),.728*primaries*overlap);
-float edgeLine=cos(327.*feather+.51*ridge);
-float strip=1.-smoothstep(.005,.017+.012*(1.-smoothstep(-.56,-.222,z))+aa,abs(feather+.017));
-pigment=mix(pigment,vec3(.865,.818,.745)*(1.+.219*edgeLine+.16*ridge),primaries*strip*.725);
-float shadowLine=1.-smoothstep(.003,.024+aa,abs(feather+.043));
-pigment*=1.-primaries*.263*shadowLine;
 // Scattered light at the base of the tail picks out the cream flanks.
 float flankTip=smoothstep(-.62,-.32,z)*(1.-smoothstep(-.18,.06,z))
   *smoothstep(.074,.192,x)*(1.-smoothstep(-.103,-.028,d));
@@ -2524,7 +2509,7 @@ function liftTail(dt){
 const wings={};
 for(const side of sides){
   const flank=asset('Flank'+side), {source}=flank.userData;
-  const g=flank.geometry, {position,color}=g.attributes;
+  const g=flank.geometry, {position,normal,color}=g.attributes;
   const p=new V3(), n=new V3(), delta=new V3();
   for(const key of ['uv','loft','mantleShade','cheekMask','billGap','rest','sm','bk','browCoord']){
     const attr=skinGeo.attributes[key], size=attr.itemSize;
@@ -2539,14 +2524,85 @@ for(const side of sides){
     p.add(delta);
     position.setXYZ(i,p.x,p.y,p.z);
     const edge=ss(.011,.001,delta.length());
+    // The down shells must leave both sides of the seam along the same normal.
+    n.fromBufferAttribute(normal,i).lerp(dir.fromBufferAttribute(skinGeo.attributes.normal,j),edge).normalize();
+    normal.setXYZ(i,n.x,n.y,n.z);
     n.fromBufferAttribute(color,i).lerp(dir.fromBufferAttribute(skinGeo.attributes.color,j),edge);
     color.setXYZ(i,n.x,n.y,n.z);
   }
   g.setAttribute('dcol',color);
+  // Loft is added after skinning, in body space on both sides of the cut.
+  body.add(flank);
   flank.material=skinMat;
   flank.frustumCulled=false;
   addShells(g,flank,[16,16],{UNDERCOAT:1});
-  wings[side]=wingFeathers(side,position);
+  wings[side]=wingFeathers(side,g);
+}
+
+// Fit the folded stack after perchPose. The primaries extend beyond
+// the flank cut onto the trunk and rump. Use the rendered indices so
+// the hidden sampling sculpt cannot contribute a second surface.
+function foldedBed(flank,sign,bed){
+  const N=38, M=108, axis=z=>.4*z-.04;
+  const column=a=>16*a, row=z=>100*(z+.62);
+  const grid=()=>new Float32Array(N*M);
+  const weight=grid(), radius=grid(), band=grid(), coat=grid(), dx=grid(), dy=grid(), dz=grid();
+  for(const geo of [flank,skinGeo,rump.geometry]){
+    const {position:p,loft,bk,mantleShade,rest}=geo.attributes;
+    for(const i of new Set(geo.index.array)){
+      const x=sign*p.getX(i),z=p.getZ(i),y=p.getY(i)-axis(z);
+      if(x<0||z<-.68||z>.47) continue;
+      // Smooth out individual ridges, narrowing the kernel along the
+      // spine where the cross-section changes quickly at the tail.
+      const falloff=.1+.5*ss(-.38,-.55,z);
+      const a=column(Math.atan2(x,y)), b=row(z), r=Math.hypot(x,y);
+      const down=bk ? bk.getX(i)*ss(-.578,-.515,rest.getZ(i)) : 0;
+      for(let l=Math.max(0,Math.ceil(b-9));l<=Math.min(M-1,b+9);l++)
+        for(let k=Math.max(0,Math.ceil(a-5));k<=Math.min(N-1,a+5);k++){
+          const w=Math.exp(-.45*(k-a)**2-falloff*(l-b)**2), j=l*N+k;
+          weight[j]+=w;
+          radius[j]+=w*r;
+          if(!loft) continue; // The rump has no down or collar weights.
+          band[j]+=w*mantleShade.getX(i);
+          coat[j]+=w*down;
+          dx[j]+=w*loft.getX(i);
+          dy[j]+=w*loft.getY(i);
+          dz[j]+=w*loft.getZ(i);
+        }
+    }
+  }
+  for(const field of [radius,band,coat,dx,dy,dz])
+    for(let j=0;j<field.length;j++) field[j]/=weight[j]||1;
+
+  return function fit(retract){
+    const rest=new Float32Array(3*bed.count), loft=rest.slice(), radial=rest.slice();
+    const mantle=new Float32Array(bed.count), down=mantle.slice(), q=new V3();
+    for(let i=0;i<bed.count;i++){
+      const u=bed.getX(i),v=bed.getY(i),h=bed.getZ(i);
+      // A deep turn slides the shoulder down the back. Resample the
+      // same bed at the new station so the roots follow its curvature.
+      const slide=retract*ss(.66,.2,u)*ss(.8,.04,v);
+      const z=.354-.925*v-.207*slide;
+      const a=.121+1.75*u+ss(.538,1.073,v)*(.047-.36*u);
+      const x=column(a),y=row(z),k=Math.floor(x),l=Math.floor(y),j=k+l*N;
+      function sample(field){
+        const near=field[j]*(1-x+k)+field[j+1]*(x-k);
+        const far=field[j+N]*(1-x+k)+field[j+1+N]*(x-k);
+        return near*(1-y+l)+far*(y-l);
+      }
+      // Flatten the overlaps at the quills and edges. The free webs
+      // ride on the third shell of down, converging to one row at the tip.
+      const free=ss(.115,.467,v), camber=ss(.04,.26,u)*ss(1.06,.76,u);
+      const r=sample(radius)+h*(.122+.59*free*THREE.MathUtils.lerp(camber,.48,ss(.73,1,v)));
+      q.set(sign*Math.sin(a),Math.cos(a),0).toArray(radial,i*3);
+      q.multiplyScalar(r); q.y+=axis(z); q.z=z;
+      q.toArray(rest,i*3);
+      down[i]=sample(coat)*free*3/8;
+      mantle[i]=sample(band)*(ruff.length+1);
+      q.set(sample(dx),sample(dy),sample(dz)).toArray(loft,i*3);
+    }
+    return {rest,loft,radial,mantle,down};
+  };
 }
 
 // A feather bed is a set of spanwise shaft stations, never a rendered
@@ -2557,37 +2613,10 @@ function wingFeathers(side,flank){
   const src=asset('Flights'+side), g=src.geometry;
   const {vanes,rows,columns}=src.userData;
   const {position:P,_bed:bed}=g.attributes;
-  // The page changes the rest posture of the torso after the GLB loads.
-  // Fit the folded camber to these ribs, sampling in cylindrical sections.
-  const N=32, M=42, radii=new Float32Array(N*M), weights=radii.slice();
-  for(let i=0;i<flank.count;i++){
-    const x=Math.abs(flank.getX(i)),z=flank.getZ(i),y=flank.getY(i)+.055-.47*z;
-    const a=14*Math.atan2(x,y), b=40*(z+.575), r=Math.hypot(x,y);
-    for(let l=Math.max(0,Math.ceil(b-6));l<=Math.min(M-1,b+6);l++)
-      for(let k=Math.max(0,Math.ceil(a-5));k<=Math.min(N-1,a+5);k++){
-        const w=Math.exp(-.45*(k-a)**2-.43*(l-b)**2);
-        radii[l*N+k]+=w*r;
-        weights[l*N+k]+=w;
-      }
-  }
-  for(let i=0;i<radii.length;i++) radii[i]/=weights[i]||1;
-  const rest=P.array.slice(), loft=rest.slice(), radial=rest.slice(), q=new V3();
-  for(let i=0;i<P.count;i++){
-    const u=bed.getX(i),v=bed.getY(i),h=bed.getZ(i);
-    const z=.354-.925*v;
-    const a=.121+1.696*u+ss(.538,1.073,v)*(.047-.721*u);
-    const x=14*a,y=40*(z+.575),k=Math.floor(x),l=Math.floor(y),j=k+l*N;
-    const near=radii[j]*(1-x+k)+radii[j+1]*(x-k);
-    const far=radii[j+N]*(1-x+k)+radii[j+1+N]*(x-k);
-    const bedRadius=near*(1-y+l)+far*(y-l);
-    const tuck=ss(.115,.467,v);
-    const r=Math.max(bedRadius,.15+.32*(z+.545)*ss(.54,1,v))
-      +h*(.122+.59*tuck)+.005+.008*ss(.73,.97,v);
-    q.set(sign*Math.sin(a),Math.cos(a),0).toArray(radial,i*3);
-    q.multiplyScalar(r); q.y+=.47*z-.055; q.z=z;
-    q.toArray(rest,i*3);
-    loftAt(q,0).toArray(loft,i*3);
-  }
+  const fit=foldedBed(flank,sign,bed), folded=fit(0);
+  let retracted;
+  const q=new V3();
+  const collar=[pose,...ruff,headG].map(b=>palette[skeleton.bones.indexOf(b)]);
   // One draw per side, disconnected indexed cards. Bend them in trunk
   // space from the solved bone palette, including exposed undersides.
   const mat=new THREE.ShaderMaterial({
@@ -2674,7 +2703,7 @@ function wingFeathers(side,flank){
     const cap=1-Math.max(0,(t-.91)/.09)**2;
     rounding[i]=(Math.max(.003,cap)/Math.max(.003,1-t**5))**.53-1;
   }
-  const state={mode:'',amount:0,update,mesh,pet,rest:new THREE.BufferAttribute(rest,3)};
+  const state={mode:'',amount:0,update,mesh,pet,rest:new THREE.BufferAttribute(folded.rest,3)};
   function pet(hit,v){
     if(hit.object!==mesh) return;
     const at=(bed.getX(hit.face.a)-.075)/.043;
@@ -2693,14 +2722,15 @@ function wingFeathers(side,flank){
       if(Math.abs(lift[i]-old)>1e-7) moving=true;
     }
     const {mode,amount}=state;
-    const retract=ss(.81,.99,Math.abs(skullRotation.y));
     const phase=scratch?.time||0;
     const shrug=ss(.061,.16,phase)*ss(.71,.48,phase)+ss(4.12,4.32,phase)*ss(4.97,4.77,phase);
-    const nap=sleep?.tuck||0;
-    const load=ss(.03,.19,Math.hypot(skullRotation.y,skullRotation.z)+.24*nap);
-    const key=[mode,amount,env.loft,retract,state.rest.version,shrug,load,nap].join(',');
+    const key=[mode,amount,env.loft,shellU.uOff.value,state.rest.version,shrug,
+      skullRotation.toArray(),skullPoint.toArray(),preview].join(',');
     if(key===last&&!moving) return;
     last=key;
+    const retract=ss(.81,.99,Math.abs(skullRotation.y));
+    if(retract && retract!==retracted?.amount) retracted={amount:retract,...fit(retract)};
+    const {rest,loft,radial,mantle,down}=retract ? retracted : folded;
     const raised=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
     mat.uniforms.uHang.value=(drop||rake) ? amount : 0;
     const reach=amount>0;
@@ -2767,24 +2797,18 @@ function wingFeathers(side,flank){
         h+=.065*du;
       }
       q.fromArray(rest,i*3);
-      // With the face behind the shoulder the scapular roots slip toward
-      // the rump along the slope of the back, clear of the turning neck.
-      const tuck=retract*ss(.393,.173,Math.abs(q.x))*ss(-.293,.318,q.z);
-      q.z-=.207*tuck;
-      q.y-=.048*tuck;
-      const nest=nap*ss(.39,.15,Math.abs(q.x))*ss(-.076,.34,q.z);
-      q.z-=.12*nest;
-      q.y-=.042*nest;
+      // The folded shoulder shares the sliding collar's two adjacent
+      // bones (Rig.mantle). Release it onto the shafts as the arm opens.
+      if(mantle[i]>0){
+        const k=Math.floor(mantle[i]);
+        temp.copy(q).applyMatrix4(collar[k+1]);
+        q.applyMatrix4(collar[k]).lerp(temp,mantle[i]-k);
+      }
       if(shrug) q.addScaledVector(temp.fromArray(radial,3*i),.028*shrug*(1-ss(.406,.834,u)));
       const station=THREE.MathUtils.clamp((u-.075)/.043,0,20);
       const s=Math.min(19,Math.floor(station));
       const angle=lift[s]+(station-s)*(lift[s+1]-lift[s]);
-      // The head settles to the right in updateSleep. Sink that shoulder
-      // with the head so that the down still covers the quill roots.
-      const underHead=nap*ss(.26,.05,v)*ss(.9,.54,u);
-      const sink=underHead*(.009+(side==='R'? .012+.028*ss(.13,.51,u):0));
-      const shrugAtRoot=.017*load*ss(.42,.12,v)*ss(.13,.36,u)*ss(.918,.63,u)-sink;
-      q.addScaledVector(temp.fromArray(radial,3*i),shrugAtRoot+angle*v*v*.68);
+      q.addScaledVector(temp.fromArray(radial,3*i),down[i]*shellU.uOff.value+angle*v*v*.68);
       if(reach){
         // Individual tips shed their overlap as the wrist extends.
         const separation=hanging ? .47*ss(.42,.78,u) : mode==='spread' ? .42 : .24;
@@ -3580,10 +3604,10 @@ function frame(){
     flexSkin(true);
   }else if(flexSkin) flexSkin(false);
   for(const l of layers) l.update(dt,env);
-  for(const side of sides) wings[side].update(dt);
   shellU.uStretch.value=action?.arch||0;
   shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
+  for(const side of sides) wings[side].update(dt);
   wmat.opacity=Math.min(0.55,env.wind*0.7);
   if(env.wind>0){
     const sp=(2.5+6*env.wind)*dt, wv=env.windV;
