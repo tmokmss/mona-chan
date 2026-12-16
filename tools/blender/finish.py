@@ -386,7 +386,7 @@ def main(keep_attachments=False, texture_only=False):
     # each texture pass can drift by a float32 rounding step.
     sculpt = out.export(file_type='glb', unitize_normals=not texture_only)
     if texture_only:
-        model.write_bytes(rig.bind(sculpt, lm))
+        model.write_bytes(rig.compact(rig.bind(sculpt, lm)))
         return
     tex.save(HERE / "tex.png")
     # distance grid (page units), positive outside: from a fine voxel fill of the surface
@@ -410,7 +410,7 @@ def main(keep_attachments=False, texture_only=False):
         previous = json.loads(metadata.read_text())
         lm = {key: previous[key] for key in lm}
     lm = {"sdf": {"origin": lo.round(5).tolist(), "step": GRID, "size": n.tolist(), "unit": 0.004}, **lm}
-    model.write_bytes(rig.bind(sculpt, lm))
+    model.write_bytes(rig.compact(rig.bind(sculpt, lm)))
     metadata.write_text(json.dumps(lm, indent=1))
     print(json.dumps({k: v for k, v in lm.items() if k != "sdf"}))
 
