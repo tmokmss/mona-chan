@@ -1198,7 +1198,10 @@ if(uStretch>0.){
   float mottling=texture2D(uGrain,vec2(uv.x+.11*uv.y,uv.y)*vec2(.93,1.5)).r-.5;
   streak=mix(streak,barbs.x,neckDown);
   barb=mix(barb,.65*barbs.y+.5*ripple,neckDown);
-  pigment*=1.+neckDown*(.49*mottling+.34*ripple+.40*barbs.x);
+  vec3 baseGrey=vec3(.165,.155,.152);
+  float bibMask=neckDown*smoothstep(.048,.10,pigment.r)*(1.-smoothstep(.25,.41,pigment.r));
+  pigment=mix(pigment,baseGrey,bibMask*.47);
+  pigment*=1.+neckDown*(.18*mottling+.17*ripple+.28*barbs.x);
 }
 #endif
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib);
@@ -1289,6 +1292,17 @@ function makeMouth(bill,material,closed){
   // Find the last lower-jaw column before the weight drops below half.
   let cut=0;
   while(cut<billSides/2 && billSurface.getW(cut+1)>=.5) cut++;
+  // The underside of the heel sits in the chin when the mandible
+  // drops. Keep its cutting edge pinned to the lining at every row.
+  const heel=P.clone().setUsage(THREE.DynamicDrawUsage);
+  const slim=new Float32Array(P.count);
+  for(let i=0;i<P.count;i++){
+    const corner=Math.floor(i/billSides)*billSides+cut;
+    const z=P.getZ(i)+NP.z-BILL_ROOT.z;
+    const below=Math.max(0,P.getY(corner)-P.getY(i));
+    slim[i]=below*ss(.5,1,billSurface.getW(i))*ss(-.111,-.025,z)*ss(.213,.083,z);
+  }
+  let lastSeat=0;
   const top=[], bottom=[], I=bill.index.array;
   for(let i=0;i<I.length;i+=6){
     const j=I[i]%billSides;
@@ -1317,6 +1331,7 @@ function makeMouth(bill,material,closed){
   for(const [parent,indices] of [[upperJaw,top],[lowerJaw,bottom]]){
     const geo=new THREE.BufferGeometry();
     for(const [key,attr] of Object.entries(bill.attributes)) geo.setAttribute(key,attr);
+    if(parent===lowerJaw) geo.setAttribute('position',heel);
     geo.setAttribute('color',horn);
     geo.setIndex(indices);
     parent.add(new THREE.Mesh(geo,material));
@@ -1421,7 +1436,7 @@ function makeMouth(bill,material,closed){
     return [p,c];
   },lining,tongue);
 
-  let lastLight=0;
+  let lastLight=0,lastGroom=false;
   const v=new V3(), other=new V3();
   return angle=>{
     if(!angle && closed.visible) return;
@@ -1437,17 +1452,30 @@ function makeMouth(bill,material,closed){
       headG.add(open);
       bones.UpperBill.add(upperJaw); bones.Mandible.add(lowerJaw);
     }
+    const seat=scratch ? ss(0,.183,angle) : 0;
+    if(seat!==lastSeat){
+      for(let i=0;i<P.count;i++) heel.setY(i,P.getY(i)+seat*.405*slim[i]);
+      heel.needsUpdate=true;
+      lastSeat=seat;
+    }
     const exposure=ss(0,.5,angle);
-    if(exposure!==lastLight){
+    if(exposure!==lastLight||!!scratch!==lastGroom){
       for(let i=0;i<delta.length;i++) horn.array[i]=source[i]+exposure*delta[i];
+      if(seat){
+        for(let i=0;i<P.count;i++){
+          const blend=seat*ss(.0,.029,slim[i])*.52;
+          if(blend) horn.setXYZ(i,horn.getX(i)+blend*.19,horn.getY(i)+blend*.169,horn.getZ(i)+blend*.14);
+        }
+      }
       horn.needsUpdate=true;
-      lastLight=exposure;
+      lastLight=exposure; lastGroom=!!scratch;
     }
     bones.UpperBill.updateMatrix(); bones.Mandible.updateMatrix();
     upperJaw.updateMatrix(); lowerJaw.updateMatrix();
     upperPose.multiplyMatrices(bones.UpperBill.matrix,upperJaw.matrix);
     lowerPose.multiplyMatrices(bones.Mandible.matrix,lowerJaw.matrix);
-    tongue.position.y=-.012*ss(.47,0,angle);
+    tongue.scale.y=1-.26*seat;
+    tongue.position.y=-.012*ss(.47,0,angle)+seat*(.028+.26*(origin.y-.083));
     for(let i=0;i<wall.count;i++){
       const k=i*3, t=Math.floor(i/(across+1))/folds;
       v.fromArray(rest,k).applyMatrix4(upperPose);
@@ -2697,7 +2725,8 @@ function wingFeathers(side,flank){
     const shrug=ss(.061,.16,phase)*ss(.71,.48,phase)+ss(4.12,4.32,phase)*ss(4.97,4.77,phase);
     const nap=sleep?.tuck||0;
     const load=ss(.03,.19,Math.hypot(skullRotation.y,skullRotation.z)+.24*nap);
-    const key=[mode,amount,env.loft,retract,state.rest.version,shrug,load,nap].join(',');
+    const beat=ss(4.463,4.581,phase)*ss(4.872,4.618,phase);
+    const key=[mode,amount,env.loft,retract,state.rest.version,shrug,load,nap,beat].join(',');
     if(key===last&&!moving) return;
     last=key;
     const raised=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
@@ -2742,7 +2771,7 @@ function wingFeathers(side,flank){
           // inboard secondaries to avoid a crest across their overlap.
           along.y=THREE.MathUtils.lerp(-.46,along.y,ss(.01,.42,t)*(1-.88*Math.sin(Math.PI*amount)));
         }
-        const length=rake?.812 : flare?.75 : .496+.216*Math.sin(1.95*t);
+        const length=rake?.769 : flare?.75 : .496+.216*Math.sin(1.95*t);
         f.tip.copy(f.root).addScaledVector(along.normalize(),length);
       }
       smoothRow('root');
@@ -2838,14 +2867,40 @@ function wingFeathers(side,flank){
         q.x+=sign*arc*(.023+(rake?.222:.123)*v);
         q.y+=arc*(.082*v+.026*ss(.38,.03,u));
       }
+      if(rake){
+        // Seat the scapulars on the flank. Rotate the bent feather bed
+        // about the side of the rib cage, carrying all overlapping webs.
+        const turn=(.22+.185*ss(.20,-.145,q.y))*amount;
+        const x=sign*q.x, z=q.z-.157;
+        q.x=sign*(x*Math.cos(turn)-z*Math.sin(turn)+(.040+.045*ss(.17,.37,q.z))*amount);
+        q.z=.157+x*Math.sin(turn)+z*Math.cos(turn)+.035*amount;
+        q.y-=amount*(.038*ss(.11,.31,q.y)+.138*ss(.73,.14,u)*ss(.51,.92,v));
+        // Sweep the shoulder coverts back into the mantle.
+        q.z-=amount*.095*ss(.14,.30,q.y)*ss(.31,.56,q.z);
+        q.x+=sign*amount*(.02*ss(.62,1,v)-.005*ss(.21,.33,q.y+.04)*ss(.40,.02,u));
+        // Bring the outer webs together below the hock.
+        const tip=ss(-.05,-.48,q.y)*amount;
+        q.x-=sign*.157*tip*ss(.94,.25,u);
+        q.y-=.085*tip*ss(.73,.25,u);
+        q.z+=amount*.115*ss(.27,.79,v);
+      }
       // Roll the wrist out of the image plane on the balancing beat.
       if(scratch && raised) q.x+=sign*(.041*Math.sin(Math.PI*amount)+.014*amount);
       if(scratch && mode==='spread'){
         const reach=Math.max(0,Math.abs(q.x)-.40);
         const wrist=ss(.04,.57,reach)*amount;
-        q.x-=sign*reach*wrist*.25;
-        q.y+=wrist*(.11-.175*reach);
-        q.z+=wrist*(.09+.14*reach);
+        q.x-=sign*reach*wrist*.34;
+        const roll=ss(.11,.55,reach)*amount;
+        const trail=(q.z-.11)*roll;
+        q.y+=wrist*(.077-.105*reach)+.396*trail;
+        q.z-=wrist*(.073+.16*reach)+.105*trail;
+      }
+      // The upstroke sweeps the folded hand behind the shoulders.
+      if(beat){
+        const free=ss(.255,-.26,q.z)*(1-amount);
+        q.x+=sign*.052*beat*free;
+        q.y+=.102*beat*free;
+        q.z-=.064*beat*free;
       }
       q.addScaledVector(temp.fromArray(loft,3*i),env.loft*(1-amount));
       q.toArray(P.array,i*3);
@@ -2951,12 +3006,59 @@ function jointSkin(){
     faces.push(face);
     for(const v of [a,b,c]) v.faces.push(face);
   }
-  const inv=new THREE.Matrix4(), tmp=new V3();
+  // The leg loft uses 18 samples per ring. Blend the feathered shin
+  // into bare scales at the hock, and round the soft pads on the raised toes.
+  const tint=geo.attributes.color, original=tint.array.slice();
+  const shaped=[], hues=[], middle=new V3();
+  function rings(first,rows,shin){
+    for(let row=0;row<=rows;row++){
+      const id=first+row*18, t=row/rows;
+      middle.set(0,0,0);
+      for(let j=id;j<id+18;j++){
+        middle.add(tmp.fromBufferAttribute(P,j));
+        if(shin) middle.add(tmp.fromBufferAttribute(key,j));
+      }
+      middle.multiplyScalar(1/18);
+      for(let j=id;j<id+18;j++){
+        const v=tmp.fromBufferAttribute(P,j);
+        if(shin) v.add(dir.fromBufferAttribute(key,j));
+        const down=shin?ss(.308,.16,t+.012*Math.sin(j*2.1)):0;
+        const bulge=shin?1.08*down+.10*ss(.925,.78,t):.185*ss(.005,.24,t)*ss(.962,.821,t);
+        const d=v.sub(middle).multiplyScalar(bulge);
+        if(shin && vertices.has(j)) vertices.get(j).round=d.clone();
+        if(!shin) shaped.push(j,d.x,d.y,d.z);
+        const l=.125+.026*Math.sin(j*.9)+.029*Math.cos(j*3.1);
+        const c=new THREE.Color().fromBufferAttribute(tint,j).multiplyScalar(shin ? 1.21 : 1.12);
+        c.lerp(new THREE.Color(l,l*.925,l*.85),down);
+        hues.push(j,c.r,c.g,c.b);
+      }
+    }
+  }
+  const inv=new THREE.Matrix4(), tmp=new V3(), linear=new THREE.Matrix3();
+  const first=name=>{const bone=skeleton.bones.indexOf(bones[name]);
+    for(let j=0;j<J.count;j++) if(J.getX(j)===bone) return j;
+    throw Error('Missing foot rings for '+name);};
+  rings(first('TibiotarsusL'),160,true);
+  for(const n of [1,2,3,4]) rings(first('Toe'+n+'_1L'),144,false);
   let modified=false;
   return on=>{
-    if(modified) P.array.set(rest);
+    if(modified){
+      P.array.set(rest);
+      tint.array.set(original);
+      tint.needsUpdate=true;
+    }
     if(!on){if(modified) P.needsUpdate=true; modified=false;return;}
-    for(const {i,m,base,flex,p,start} of vertices.values()){
+    const amount=scratch ? ss(.28,.91,mesh.morphTargetInfluences[1])*ss(4.56,4.41,scratch.time) : 0;
+    if(amount){
+      for(let j=0;j<hues.length;j+=4){
+        const i=hues[j];
+        for(let k=0;k<3;k++) tint.array[3*i+k]+=amount*(hues[j+k+1]-original[3*i+k]);
+      }
+      tint.needsUpdate=true;
+      for(let j=0;j<shaped.length;j+=4)
+        for(let k=0;k<3;k++) P.array[3*shaped[j]+k]+=amount*shaped[j+k+1];
+    }
+    for(const {i,m,base,flex,p,start,round} of vertices.values()){
       const dst=m.elements;
       dst.fill(0);
       for(let j=i*4;j<i*4+4;j++){
@@ -2967,6 +3069,7 @@ function jointSkin(){
       }
       start.copy(base).addScaledVector(flex,mesh.morphTargetInfluences[1]).applyMatrix4(m);
       p.copy(start);
+      if(round && amount) p.addScaledVector(tmp.copy(round).applyMatrix3(linear.setFromMatrix4(m)),amount);
     }
     for(const face of faces){
       const {a,b,c,normal,axis}=face;
@@ -3113,7 +3216,7 @@ function scratchMotion(t){
   const load=scratchWindow('load',t);
   const drop=scratchWindow('drop',t);
   const flutter=scratchWindow('flare',t)*(wing.flare+wing.flutter*Math.cos(40*(t-4.416)));
-  const flare=t<4.535 ? flutter*ss(4.535,4.46,t) : .88*ss(4.535,4.62,t)*ss(4.76,4.65,t);
+  const flare=t<4.535 ? flutter*ss(4.535,4.453,t) : 0;
   const flick=scratchWindow('flick',t);
   const r=rake(t), rad=Math.PI/180;
   const arch=scratchWindow('arch',t-.014*ss(.667,.71,t)*ss(.793,.72,t));
@@ -3143,7 +3246,7 @@ function scratchWing(side,drop,flare){
   if(flare){
     const old=poseAmount;
     poseAmount=flare;
-    openWing(side,scratch.time<4.535?'spread':'lift');
+    openWing(side,'spread');
     poseAmount=old;
     return;
   }
@@ -3204,21 +3307,35 @@ function scratchBody(a){
   const neckFrame=pelvis.quaternion.clone().multiply(pose.quaternion);
   const recoil=new V3(-.0073,.0072,.0003).multiplyScalar(beat);
   skullPoint.add(recoil.applyQuaternion(neckFrame.invert()).divide(pose.scale));
+  // On the second beat the mass swings forward over the grip.
+  // Share flexion between pelvis and trunk. Counter-rotate the
+  // cervical chain so the eyes keep looking ahead.
+  const dive=ss(4.435,4.609,t)*ss(4.993,4.788,t);
+  if(dive){
+    pelvis.rotation.x+=.232*dive;
+    pose.rotation.x+=.119*dive;
+    pelvis.position.y+=.099*dive;
+    pelvis.position.x+=.081*dive;
+    pelvis.position.z-=.034*dive;
+    skullRotation.premultiply(new THREE.Quaternion().setFromAxisAngle(XX,-.41*dive));
+    bones.Pygostyle.rotation.x+=.181*dive;
+  }
   plant('R',load*(.26+.74*arch)+.22*settled);
-  const free=scratchWindow('free',t);
+  const free=scratchWindow('free',t-.163*ss(4.15,4.33,t));
   if(!free){ plant('L'); return; }
 
   const lift=scratchWindow('lift',t), reach=scratchWindow('reach',t);
-  const clear=scratchWindow('release',t), land=scratchWindow('land',t);
+  const clear=scratchWindow('release',t), land=scratchWindow('land',t-.004);
   const active=reach*(1-clear);
+  const hang=ss(4.30,4.387,t)*ss(4.518,4.438,t);
   const inv=pelvis.quaternion.clone().invert();
   const local=v=>v.sub(pelvis.position).applyQuaternion(inv);
   const foot=local(gripL.clone());
   foot.lerp(local(new V3(...scratchSpec.foot.lift).add(new V3(.05,.138,.011))),lift);
-  foot.lerp(local(new V3(...scratchSpec.foot.outside).add(new V3(-.029,.117,.052))),scratchWindow('around',t-.004));
+  foot.lerp(local(new V3(...scratchSpec.foot.outside).add(new V3(-.029,.117,.052))),scratchWindow('around',t-.014));
   // Opposed hallux and three closely gathered forward digits. Aim
   // using the real chain's endpoint after curling the phalanges.
-  const curl=free*(1-.8*clear);
+  const curl=free*(1-.8*clear)+.17*hang;
   bones.Toe2_1L.rotation.y=.34*curl;
   bones.Toe4_1L.rotation.y=-.35*curl;
   bones.Toe1_1L.rotation.set(-1.52*curl,-.28*curl,0);
@@ -3232,7 +3349,9 @@ function scratchBody(a){
     const q=new THREE.Quaternion();
     for(const d of rakeDigits[n-1]){
       const v=new V3(...b.userData.tip).normalize().applyQuaternion(q);
-      const next=new THREE.Quaternion().setFromUnitVectors(v,new V3(...d).normalize()).multiply(q);
+      const aim=new V3(...d);
+      if(b.name.startsWith('Claw')) aim.y+=.53;
+      const next=new THREE.Quaternion().setFromUnitVectors(v,aim.normalize()).multiply(q);
       b.quaternion.slerp(q.invert().multiply(next),active);
       q.copy(next);
       b=b.children[0];
@@ -3250,14 +3369,19 @@ function scratchBody(a){
   // the contact endpoint remains on the moving lower mandible.
   const travel=r.out*(r.fly||0)*(r.strength||1);
   const tip=jaw.clone().add(new V3(.047*r.out+.079*travel,-.025*r.out-.020*travel,.025*r.out+.017*travel).applyQuaternion(inv));
-  const rakeDir=new V3(-.202+.066*r.out,.239+.014*r.out,.054+.02*r.fan)
+  const rakeDir=new V3(-.235+.058*r.out,.267+.01*r.out,.072+.02*r.fan)
     .applyQuaternion(change).applyQuaternion(inv).setLength(lead.length());
   foot.lerp(tip.sub(rakeDir),reach);
   foot.lerp(local(new V3(...scratchSpec.foot.release)),clear).lerp(local(gripL.clone()),land);
+  foot.add(new V3(.035,.02,.349).applyQuaternion(inv).multiplyScalar(hang));
+  // Clear the crown of the perch with the opposing toe before
+  // gripping around it. Settle the pads together on the downbeat.
+  const heel=ss(4.423,4.495,t)*ss(4.559,4.529,t);
+  foot.add(new V3(.122*heel,.125*heel,.023*heel).applyQuaternion(inv));
   const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
   const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
   shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
-  shank.lerp(new V3(-.120+.056*r.out,.32,.125+.02*uncurl).applyQuaternion(change).applyQuaternion(inv).normalize(),reach);
+  shank.lerp(new V3(-.304+.042*r.out,.322,.132+.02*uncurl).applyQuaternion(change).applyQuaternion(inv).normalize(),reach);
   shank.lerp(new V3(.38,-.64,.72),clear).lerp(plantDir,land);
   // The descending head carries the toes forward. Keep the pad target
   // fixed and let the hock swing back onto the reachable cone before
@@ -3275,12 +3399,13 @@ function scratchBody(a){
   const rot=inv.clone().slerp(new THREE.Quaternion().setFromAxisAngle(XX,.92),lift);
   const aim=v=>new THREE.Quaternion().setFromUnitVectors(lead.clone().normalize(),v.normalize());
   rot.slerp(aim(rakeDir),reach).slerp(aim(new V3(.8,-.63,.07).applyQuaternion(inv)),clear).slerp(inv,land);
+  if(hang) rot.premultiply(new THREE.Quaternion().setFromAxisAngle(XX,.78*hang));
   // Fold the opposed toe alongside the rising tarsus. Keep it clear
   // of the shaft and trailing the raking toes as the pad banks.
   if(active){
     const h=bones.Toe1_1L;
     const back=shank.clone().normalize().negate();
-    const away=new V3(.22,0,.29).applyQuaternion(inv);
+    const away=new V3(.17,.018,.21).applyQuaternion(inv);
     const claw=back.clone().addScaledVector(away,-.44);
     const padInv=rot.clone().invert();
     const align=(bone,v)=>new THREE.Quaternion().setFromUnitVectors(
@@ -3290,8 +3415,10 @@ function scratchBody(a){
     const nail=bones.Claw1L;
     nail.quaternion.slerp(base.invert().multiply(align(nail,claw)),active);
   }
-  asset('Feet').morphTargetInfluences[1]=.28*free+.72*active;
-  const pole=new V3(-.25,.08,1).lerp(new V3(-.83,.72,-.9),active);
+  // The shin stays extended from lift through the balancing beat.
+  const leaving=ss(4.175,4.245,t)*ss(4.555,4.451,t);
+  asset('Feet').morphTargetInfluences[1]=.28*free+.72*THREE.MathUtils.lerp(active,free,leaving);
+  const pole=new V3(-.25,.08,1).lerp(new V3(-.92,.67,-.81),active);
   placeLeg('L',foot,shank,pole,rot);
 }
 function strokeFeathers(a){
@@ -3605,7 +3732,7 @@ function frame(){
   const stretch=yawn?.stretch||0;
   skullPoint.set(0,NP.y-.037-.054*env.loft-.032*tuck+.016*stretch,
     NP.z-.012-.036*env.loft-.066*tuck+.062*stretch);
-  if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.35); }
+  if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.50); }
   else if(preview) rangePose(preview);
   else liftTail(dt);
   bendNeck(skullPoint,skullRotation);
@@ -3613,7 +3740,7 @@ function frame(){
   if(action){
     shoulderPlumes??=scratchPlumage();
     const lift=.58*ss(.073,.166,action.t)*ss(.32,.18,action.t);
-    const recovery=ss(4.14,4.265,action.t)*ss(4.94,4.65,action.t);
+    const recovery=ss(4.14,4.265,action.t)*ss(4.995,4.82,action.t);
     shoulderPlumes(action.load*ss(.89,.65,action.t),lift+recovery+action.arch*(.60+.38*ss(3.28,3.73,action.t)),ss(4.31,4.36,action.t),action.arch);
     strokeFeathers(action);
   }
