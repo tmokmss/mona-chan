@@ -282,7 +282,7 @@ const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+MET
 // feather line, leaving the lateral gaze independent of the eyelid angle.
 const eyesB=[-1,1].map(side=>new V3(side*(EX-.029),EY-.012,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
-const NP=bindPoint(bones.Skull);
+const NP=bindPoint(bones.FaceFrame);
 const ND=CH.clone().sub(NP).normalize();
 // This angle selects short head down vs. long contours when planting.
 // Pose weights come from the armature, including at the cheek boundary.
@@ -324,29 +324,39 @@ const sockets=eyesB.map((origin,k)=>{
   };
 });
 /* ---------- scene graph ---------- */
-const bird=new THREE.Group(), pose=bones.Trunk, body=new THREE.Group(), headG=bones.Skull;
+const bird=new THREE.Group(), pose=bones.Trunk, body=new THREE.Group(), headG=bones.FaceFrame;
 scene.add(bird); bird.add(gltf.scene); pose.add(body);
 const PITCH=-1.65*Math.PI/180, HIP=bindPoint(pose);
 body.position.copy(HIP).negate();
 pose.rotation.x=PITCH;
 pose.scale.set(.963,1.018,1);
+// The lower body landmark is registered to the perch. Put the trunk
+// pivot at the hip sockets and include the rest posture fit only once.
+const perchStation=new V3().fromArray(META.legRoots[0]).add(new V3(...META.legRoots[1])).multiplyScalar(.5).sub(HIP);
+function postureOffset(){
+  return perchStation.clone().sub(dir.copy(perchStation).multiply(pose.scale).applyQuaternion(pose.quaternion));
+}
 const sides=['R','L'];
 const shakeRotation=new THREE.Quaternion(), restRotation=new THREE.Quaternion();
 
-// FABRIK on the internal cervical chain. The head is an orientation
-// target at its tip. No link, including the last, changes length.
-const neck=Array.from({length:6},(_,i)=>bones['Neck'+(i+1)]);
-const spine=[...neck,headG].map(bindPoint);
+// The articulated occiput is separate from the local frame in which
+// the feathers, eye sockets and bill hinges were authored.
+const neck=[];
+for(let b=bones.Skull.parent;b!==pose;b=b.parent) neck.unshift(b);
+const spine=[...neck,bones.Skull].map(bindPoint);
+const faceOffset=headG.position.clone(), facePoint=new V3();
 const links=neck.map((_,i)=>spine[i+1].clone().sub(spine[i]));
 const joints=spine.map(p=>p.clone());
 const ruff=Array.from({length:24},(_,i)=>bones['Ruff'+(i+1)]);
 const ruffRest=ruff.map(bindPoint);
+const bandsByLink=neck.map(b=>ruff.flatMap((joint,j)=>joint.parent===b?[j]:[]));
 for(const b of ruff) b.matrixAutoUpdate=false;
 const skullPoint=new V3(), skullRotation=new THREE.Quaternion(), gaze=new THREE.Euler(0,0,0,'YXZ');
 const turnMatrix=new THREE.Matrix4();
 const twist=new THREE.Quaternion(), swing=new THREE.Quaternion(),partial=new THREE.Quaternion();
 const q0=new THREE.Quaternion(), q1=new THREE.Quaternion(), q2=new THREE.Quaternion();
 const dir=new V3(), delta=new V3(), mat=new THREE.Matrix4(), local=new THREE.Matrix4();
+pose.position.copy(postureOffset());
 // Pose-space corrections for the deep bow and reversal. The sine modes
 // are fitted on the neutral collar to preserve signed element area.
 // Columns are lateral, dorsal, forward and slide, in the pivot frame.
@@ -418,7 +428,7 @@ function slideRuff(j,angle,rotation,band){
   if(scratch) q2.identity().slerp(rotation,t);
   const k=1-(scratch ? .18*Math.min(1,1.37*Math.sin(angle*.5)) : .22)*Math.sin(Math.PI*t);
   mat.makeRotationFromQuaternion(q2).scale(dir.setScalar(k));
-  delta.lerpVectors(NP,joints[6],t);
+  delta.lerpVectors(NP,facePoint,t);
   for(let h=0;h<modes.length;h++){
     const weight=Math.sin((h+1)*Math.PI*u), fit=modes[h];
     for(let a=0;a<3;a++){
@@ -427,21 +437,38 @@ function slideRuff(j,angle,rotation,band){
       delta.setComponent(a,delta.getComponent(a)+f*fit[9+a]);
     }
   }
+  // Ease the first mobile band off the anchored collar. This
+  // preserves the fold over the working shoulder at peak extension.
+  if(scratch) delta.y+=.0024*ss(0,.09,u)*ss(.26,.10,u)*scratch.motion.arch;
   dir.subVectors(ruffRest[j],NP).applyMatrix4(mat);
   mat.setPosition(delta.add(dir));
 }
+// Distribute position error over the S curve. The derivative of each
+// normalized link is its transverse projection. Newton steps on a common
+// direction offset keep every vertebra at bind length without flipping the
+// final pair when a stroke shortens the chord.
+const bias=new V3(), rayDir=new V3(), jacobian=new THREE.Matrix3();
+const lengths=links.map(v=>v.length());
 function bendNeck(target,rotation){
   const end=neck.length;
-  for(let i=0;i<=end;i++) joints[i].copy(spine[i]);
-  for(let pass=0;pass<18;pass++){
-    joints[end].copy(target);
-    for(let i=end-1;i>=0;i--)
-      joints[i].sub(joints[i+1]).setLength(links[i].length()).add(joints[i+1]);
-    joints[0].copy(spine[0]);
-    for(let i=0;i<end;i++)
-      joints[i+1].sub(joints[i]).setLength(links[i].length()).add(joints[i]);
-    if(joints[end].distanceToSquared(target)<1e-16) break;
+  const goal=facePoint.copy(faceOffset).applyQuaternion(rotation).negate().add(target);
+  bias.set(0,0,0);
+  for(let pass=0;pass<12;pass++){
+    const e=jacobian.elements;
+    e.fill(0);
+    for(let i=0;i<end;i++){
+      const v=rayDir.copy(links[i]).multiplyScalar(1/lengths[i]).add(bias);
+      const l=1/Math.max(v.length(),1e-8);
+      v.multiplyScalar(l);
+      joints[i+1].copy(joints[i]).addScaledVector(v,lengths[i]);
+      for(let a=0;a<3;a++) for(let b=0;b<3;b++)
+        e[3*b+a]+=lengths[i]*l*((a===b?1:0)-v.getComponent(a)*v.getComponent(b));
+    }
+    delta.subVectors(goal,joints[end]);
+    if(delta.lengthSq()<1e-18) break;
+    bias.add(delta.applyMatrix3(jacobian.invert()).clampLength(0,.36));
   }
+  facePoint.copy(faceOffset).applyQuaternion(rotation).add(joints[end]);
   const slideAmount=scratch ? ss(.31,.58,scratch.time)*ss(4.75,4.43,scratch.time) : 1;
   const deep=(scratch&&slideAmount>0)||preview==='turnL'||preview==='turnR'||preview==='breast';
   if(scratch){
@@ -477,13 +504,13 @@ function bendNeck(target,rotation){
     // rotations around the collar instead of blending opposite matrices.
     // Express each surface joint in its own vertebra's local frame.
     local.makeRotationFromQuaternion(q1).setPosition(joints[i]).invert();
-    for(let j=i*4;j<(i+1)*4;j++){
+    for(const j of bandsByLink[i]){
       const band=(j+1)/(ruff.length+1);
       if(deep){
         slideRuff(j,angle,rotation,band);
         if(slideAmount<1){
           const full=turnMatrix.makeRotationFromQuaternion(rotation);
-          delta.subVectors(ruffRest[j],NP).applyMatrix4(full).add(joints[end]).lerp(ruffRest[j],1-band);
+          delta.subVectors(ruffRest[j],NP).applyMatrix4(full).add(facePoint).lerp(ruffRest[j],1-band);
           for(let k=0;k<12;k++){
             const base=identity.elements[k]+band*(full.elements[k]-identity.elements[k]);
             mat.elements[k]=THREE.MathUtils.lerp(base,mat.elements[k],slideAmount);
@@ -504,7 +531,7 @@ function bendNeck(target,rotation){
         for(let k=0;k<12;k++) e[k]+=(full[k]-e[k])*wrap;
       }
       delta.subVectors(ruffRest[j],NP).applyMatrix4(mat).add(NP);
-      delta.addScaledVector(dir.subVectors(joints[end],NP),t);
+      delta.addScaledVector(dir.subVectors(facePoint,NP),t);
       // The deep bend compresses the otherwise loose throat feathers
       // into the collar, most strongly halfway through a reversal.
       const compression=.29*wrap*Math.abs(rotation.y)*Math.sin(t*Math.PI);
@@ -515,14 +542,14 @@ function bendNeck(target,rotation){
       ruff[j].matrixWorldNeedsUpdate=true;
     }
   }
-  headG.quaternion.copy(q0).invert().multiply(rotation);
+  bones.Skull.quaternion.copy(q0).invert().multiply(rotation);
   // The scapulars overlap the sliding ruff while folded. Release
   // them onto the humerus when the shoulder opens.
   for(const side of sides){
     const cap=bones['Scapular'+side], arm=bones['Humerus'+side];
     const slide=(scratch||deep) ? 0 : ss(.73,.03,arm.quaternion.angleTo(restRotation))*(1-wrap);
     cap.position.subVectors(arm.position,dir.subVectors(NP,HIP)).applyQuaternion(rotation)
-      .add(joints[end]).sub(HIP).sub(arm.position).multiplyScalar(slide);
+      .add(facePoint).sub(HIP).sub(arm.position).multiplyScalar(slide);
     cap.quaternion.identity().slerp(rotation,slide);
   }
 }
@@ -846,7 +873,7 @@ const billPeak=new V3(0,.5616,.9422), billDrop=.55, browSlope=1.17;
 
 /* down shells */
 const devMode=new URLSearchParams(location.search).get('dev')==='1';
-const shellU={uStretch:{value:0},uLoft,uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
+const shellU={uChin:{value:new V3()},uStretch:{value:0},uLoft,uFluff:{value:0},uCoat:{value:skinSrc.material.map},uGrain:{value:plumageGrain()},uRimK:{value:0.12},uOff:{value:0.03},uTex:{value:downTex},uKey:{value:new V3(3,5,4).normalize()},uRim:{value:new V3(-3,2.5,-4.5).normalize()},uFill:{value:new V3(-4,0,3).normalize()}};
 /* stylized lighting shared by down shells and feather cards: hemisphere + wrapped key (soft terminator) + back light + a warm fresnel rim */
 const LIGHT_GLSL=`uniform float uRimK;
 vec3 softLight(vec3 n,vec3 v,vec3 k,vec3 r,vec3 f){float hemi=0.5+0.5*n.y;float wk=max((dot(n,k)+0.35)/1.35,0.0);
@@ -861,7 +888,8 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
 // One field of short, dark barbs crosses the rump, the socket seam
 // and the bases of the upper tail coverts in the same bind coordinates.
-const rumpRoot=bindPoint(bones.Pygostyle).add(new V3(...bones.Pygostyle.userData.tip));
+const fanBed=bones.FanBed, socket=fanBed.position.clone();
+const rumpRoot=bindPoint(fanBed).add(new V3(...fanBed.userData.tip));
 const tailNormal=new V3(...asset('Rectrices').userData.normal);
 shellU.uRumpRoot={value:rumpRoot};
 shellU.uRumpNormal={value:tailNormal};
@@ -886,6 +914,7 @@ const SVS=`varying vec3 vRump;
 
 uniform float uLoft; attribute vec3 loft;
 #ifdef CHIN_REACH
+uniform vec3 uChin; uniform float uStretch;
 varying vec3 vCoatPoint;
 #endif
 #include <skinning_pars_vertex>
@@ -916,6 +945,12 @@ float rootDown=shoulder*(.012+.019*uLoft);
 // The rump and trunk share one rim. Fade the shell displacement
 // before that rim so there is no exposed lip at the cut.
 vec3 p=transformed+downNormal*(off*uLayer+rootDown)*sm*bk*smoothstep(-.578,-.515,rest.z);
+#ifdef CHIN_REACH
+// The rake lifts loose tips under the chin. Keep the opaque layer
+// on the skin and taper the tuft into the surrounding down.
+float tuft=1.-smoothstep(.025,.064,distance(position,uChin));
+p+=downNormal*(.0064*uStretch*tuft*smoothstep(.125,1.,uLayer));
+#endif
 // Keep the tiny forehead tips close to the horn even at full puff.
 if(uLayer>.99 && vBrow.y>.85) p=transformed+downNormal*.0051;
 vec4 wp=modelMatrix*vec4(p,1.0);vN=normalize(mat3(modelMatrix)*downNormal);vV=normalize(cameraPosition-wp.xyz);vC=dcol;vUv=uv;gl_Position=projectionMatrix*viewMatrix*wp;}`;
@@ -1184,7 +1219,10 @@ if(uStretch>0.){
   float mottling=texture2D(uGrain,vec2(uv.x+.11*uv.y,uv.y)*vec2(.93,1.5)).r-.5;
   streak=mix(streak,barbs.x,neckDown);
   barb=mix(barb,.65*barbs.y+.5*ripple,neckDown);
-  pigment*=1.+neckDown*(.49*mottling+.34*ripple+.40*barbs.x);
+  vec3 baseGrey=vec3(.165,.155,.152);
+  float bibMask=neckDown*smoothstep(.048,.10,pigment.r)*(1.-smoothstep(.25,.41,pigment.r));
+  pigment=mix(pigment,baseGrey,bibMask*.47);
+  pigment*=1.+neckDown*(.18*mottling+.17*ripple+.28*barbs.x);
 }
 #endif
 vec3 coat=pigment*max(.18,1.+streak*scale+barb*bib);
@@ -1275,6 +1313,17 @@ function makeMouth(bill,material,closed){
   // Find the last lower-jaw column before the weight drops below half.
   let cut=0;
   while(cut<billSides/2 && billSurface.getW(cut+1)>=.5) cut++;
+  // The underside of the heel sits in the chin when the mandible
+  // drops. Keep its cutting edge pinned to the lining at every row.
+  const heel=P.clone().setUsage(THREE.DynamicDrawUsage);
+  const slim=new Float32Array(P.count);
+  for(let i=0;i<P.count;i++){
+    const corner=Math.floor(i/billSides)*billSides+cut;
+    const z=P.getZ(i)+NP.z-BILL_ROOT.z;
+    const below=Math.max(0,P.getY(corner)-P.getY(i));
+    slim[i]=below*ss(.5,1,billSurface.getW(i))*ss(-.111,-.025,z)*ss(.213,.083,z);
+  }
+  let lastSeat=0;
   const top=[], bottom=[], I=bill.index.array;
   for(let i=0;i<I.length;i+=6){
     const j=I[i]%billSides;
@@ -1303,6 +1352,7 @@ function makeMouth(bill,material,closed){
   for(const [parent,indices] of [[upperJaw,top],[lowerJaw,bottom]]){
     const geo=new THREE.BufferGeometry();
     for(const [key,attr] of Object.entries(bill.attributes)) geo.setAttribute(key,attr);
+    if(parent===lowerJaw) geo.setAttribute('position',heel);
     geo.setAttribute('color',horn);
     geo.setIndex(indices);
     parent.add(new THREE.Mesh(geo,material));
@@ -1407,7 +1457,7 @@ function makeMouth(bill,material,closed){
     return [p,c];
   },lining,tongue);
 
-  let lastLight=0;
+  let lastLight=0,lastGroom=false;
   const v=new V3(), other=new V3();
   return angle=>{
     if(!angle && closed.visible) return;
@@ -1423,17 +1473,30 @@ function makeMouth(bill,material,closed){
       headG.add(open);
       bones.UpperBill.add(upperJaw); bones.Mandible.add(lowerJaw);
     }
+    const seat=scratch ? ss(0,.183,angle) : 0;
+    if(seat!==lastSeat){
+      for(let i=0;i<P.count;i++) heel.setY(i,P.getY(i)+seat*.405*slim[i]);
+      heel.needsUpdate=true;
+      lastSeat=seat;
+    }
     const exposure=ss(0,.5,angle);
-    if(exposure!==lastLight){
+    if(exposure!==lastLight||!!scratch!==lastGroom){
       for(let i=0;i<delta.length;i++) horn.array[i]=source[i]+exposure*delta[i];
+      if(seat){
+        for(let i=0;i<P.count;i++){
+          const blend=seat*ss(.0,.029,slim[i])*.52;
+          if(blend) horn.setXYZ(i,horn.getX(i)+blend*.19,horn.getY(i)+blend*.169,horn.getZ(i)+blend*.14);
+        }
+      }
       horn.needsUpdate=true;
-      lastLight=exposure;
+      lastLight=exposure; lastGroom=!!scratch;
     }
     bones.UpperBill.updateMatrix(); bones.Mandible.updateMatrix();
     upperJaw.updateMatrix(); lowerJaw.updateMatrix();
     upperPose.multiplyMatrices(bones.UpperBill.matrix,upperJaw.matrix);
     lowerPose.multiplyMatrices(bones.Mandible.matrix,lowerJaw.matrix);
-    tongue.position.y=-.012*ss(.47,0,angle);
+    tongue.scale.y=1-.26*seat;
+    tongue.position.y=-.012*ss(.47,0,angle)+seat*(.028+.26*(origin.y-.083));
     for(let i=0;i<wall.count;i++){
       const k=i*3, t=Math.floor(i/(across+1))/folds;
       v.fromArray(rest,k).applyMatrix4(upperPose);
@@ -2400,10 +2463,10 @@ function plant(side,bend=0){
   const inv=pelvis.quaternion.clone().invert();
   const goal=bindPoint(bones['Pad'+side]).sub(pelvis.position).applyQuaternion(inv);
   const dir=bones['Pad'+side].position.clone();
-  dir.y+=.134*bend;
+  dir.y+=.12*bend;
   dir.z+=.08*bend;
   placeLeg(side,goal,dir.applyQuaternion(inv),
-    new V3(side==='L'?.12:-.12,0,1),inv);
+    bones['Tibiotarsus'+side].position.clone(),inv);
 }
 
 // The sculpt supplies seeded down roots, but only the closed trunk and
@@ -2710,6 +2773,74 @@ function wingFeathers(side,flank){
     for(let k=0;k<21;k++)
       velocity[k]+=Math.min(.65,.155*v.length())*Math.exp(-(((k-at)/4)**2));
   }
+  // The humerus has a feathered sleeve between the shoulder socket and
+  // the coverts. Follow both the bone and the sliding vane bed. Its
+  // inner end is buried in the flank, the other tapers beneath the arm.
+  const armSkin=new THREE.Group();
+  body.add(armSkin);
+  armSkin.visible=false;
+  const armRows=17, sections=28;
+  const armWeb=[];
+  const armGeo=loft(armRows,sections,(u,v)=>{
+    const streak=Math.cos(v*Math.PI*18+u*3);
+    armWeb.push(.32*Math.cos(v*Math.PI*2),u,24+v*2.4);
+    return [new V3(),new THREE.Color(.136,.135,.139).multiplyScalar(.99+.051*streak)];
+  },mat,armSkin);
+  armGeo.setAttribute('_web',new THREE.Float32BufferAttribute(armWeb,3));
+  armSkin.children[0].name='Mantle'+side;
+  armSkin.children[0].frustumCulled=false;
+  const cross=new V3(), up=new V3(), tangent=new V3(), radius=new V3();
+  const scap=vanes.findIndex(v=>v.row==='Scapular');
+  const sampleScapular=(p,i,t=0)=>p.fromBufferAttribute(P,
+    ((scap+i)*rows+Math.floor(t*rows))*columns+Math.floor(columns/2));
+  function dressArm(rake,amount,tucked){
+    armSkin.visible=!!scratch && amount>.2;
+    if(!armSkin.visible) return;
+    const start=point(shoulder).clone(), center=new V3(), end=new V3();
+    if(rake){
+      // When the toes come up, let the upper arm settle beneath
+      // the coverts. Raise it back up as the foot comes out.
+      start.z-=.215;
+      start.y+=.084-.122*tucked;
+      start.x+=sign*(.045-.038*tucked);
+      const top=sampleScapular(end,1).lerp(sampleScapular(temp,4),.4);
+      center.lerpVectors(point(carpus),top,.55);
+      center.x-=sign*.078;
+      center.y+=.120-.105*tucked;
+      center.z-=.067;
+      end.lerp(sampleScapular(temp,1,.55),.91);
+      end.x-=sign*.056;
+      end.y+=.008;
+      end.z+=.045;
+    }else{
+      // On recovery the coverts spread. Follow their outer row so
+      // the mantle tapers into the open wing all the way to the wrist.
+      start.x+=sign*.048;
+      start.y+=.087;
+      start.z-=.225;
+      sampleScapular(end,6,.43);
+      center.lerpVectors(start,end,.49);
+      center.y-=.024;
+      center.z-=.023;
+    }
+    const attr=armGeo.attributes.position;
+    for(let i=0;i<=armRows;i++){
+      const u=i/armRows, t=1-u;
+      const c=along.copy(start).multiplyScalar(t*t).addScaledVector(center,2*u*t).addScaledVector(end,u*u);
+      tangent.subVectors(center,start).multiplyScalar(t).addScaledVector(temp.subVectors(end,center),u).normalize();
+      cross.set(0,0,1).cross(tangent).normalize();
+      up.crossVectors(tangent,cross);
+      const a=Math.sqrt(Math.max(0,1-(2*u-1)**2))*ss(.2,.9,amount);
+      for(let j=0;j<sections;j++){
+        const v=j*2*Math.PI/sections;
+        const k=a*(rake ? 1 : 1.21-.71*u)*(1+.021*Math.cos(9*v+3*u));
+        radius.copy(c).addScaledVector(cross,k*(rake ? .129 : .066)*Math.cos(v)).addScaledVector(up,(rake ? .119 : .124)*k*Math.sin(v));
+        attr.setXYZ(i*sections+j,radius.x,radius.y,radius.z);
+      }
+    }
+    attr.needsUpdate=true;
+    armGeo.computeVertexNormals();
+  }
   let last='';
   function update(dt){
     const breeze=env.wind*env.gustE;
@@ -2724,13 +2855,15 @@ function wingFeathers(side,flank){
     const {mode,amount}=state;
     const phase=scratch?.time||0;
     const shrug=ss(.061,.16,phase)*ss(.71,.48,phase)+ss(4.12,4.32,phase)*ss(4.97,4.77,phase);
-    const key=[mode,amount,env.loft,shellU.uOff.value,state.rest.version,shrug,
+    const beat=ss(4.463,4.581,phase)*ss(4.872,4.618,phase);
+    const tucked=scratch && mode==='scratch' ? scratchWindow('arch',phase) : 0;
+    const key=[mode,amount,env.loft,shellU.uOff.value,state.rest.version,shrug,beat,tucked,
       skullRotation.toArray(),skullPoint.toArray(),preview].join(',');
     if(key===last&&!moving) return;
     last=key;
     const retract=ss(.81,.99,Math.abs(skullRotation.y));
     if(retract && retract!==retracted?.amount) retracted={amount:retract,...fit(retract)};
-    const {rest,loft,radial,mantle,down}=retract ? retracted : folded;
+    const {rest,loft:puffOffsets,radial,mantle,down}=retract ? retracted : folded;
     const raised=mode==='lift', drop=mode==='droop', rake=mode==='scratch', flare=mode==='flare';
     mat.uniforms.uHang.value=(drop||rake) ? amount : 0;
     const reach=amount>0;
@@ -2773,7 +2906,7 @@ function wingFeathers(side,flank){
           // inboard secondaries to avoid a crest across their overlap.
           along.y=THREE.MathUtils.lerp(-.46,along.y,ss(.01,.42,t)*(1-.88*Math.sin(Math.PI*amount)));
         }
-        const length=rake?.875 : flare?.75 : .496+.216*Math.sin(1.95*t);
+        const length=rake?.769 : flare?.75 : .496+.216*Math.sin(1.95*t);
         f.tip.copy(f.root).addScaledVector(along.normalize(),length);
       }
       smoothRow('root');
@@ -2831,7 +2964,7 @@ function wingFeathers(side,flank){
         }
         q.lerp(temp,amount);
         if(rake) q.x+=sign*(.034*ss(.035,.28,v)-.331*v*v*v)*amount;
-        if(!rake&&!flare) q.x-=sign*(drop?.043:raised?.012:.028)*amount*(1-u)**6;
+        if(!rake&&!flare) q.x-=sign*(drop?.043:raised?.012:.016)*amount*(1-u)**6;
         if(drop||rake){
           q.x+=sign*.029*ss(.05,.34,v)*amount;
           // Curve the leading rows around the shoulder. Below the
@@ -2850,6 +2983,7 @@ function wingFeathers(side,flank){
           q.z+=free*((rake?.119:.17)*(hand-.5)-.058*ss(.73,1.06,v));
           q.x+=sign*free*(.016*Math.sin(Math.PI*hand)+.024*hand);
           if(rake){
+            q.x+=sign*amount*(.046*ss(.64,.22,u)*ss(.27,.64,v)+.245*(.64-u)*ss(.31,.78,v));
             // Sweep back below the elbow, clear of the perch.
             const sweep=ss(.18,.42,v)*(v-.18)*amount;
             q.z-=.246*sweep;
@@ -2861,13 +2995,62 @@ function wingFeathers(side,flank){
         // Clear the round flank before the hand passes the thigh.
         q.x+=sign*arc*(.023+(rake?.222:.123)*v);
         q.y+=arc*(.082*v+.026*ss(.38,.03,u));
+        // The inboard tertials first rise over the convex back before
+        // sliding out with the arm. Keep both end poses unchanged.
+        if(mode==='spread') q.y+=.018*arc*ss(.24,.035,u)*ss(.53,.17,amount);
       }
-      q.addScaledVector(temp.fromArray(loft,3*i),env.loft*(1-amount));
+      if(rake){
+        // Seat the scapulars on the flank. Rotate the bent feather bed
+        // about the side of the rib cage, carrying all overlapping webs.
+        const turn=(.22+.185*ss(.20,-.145,q.y))*amount;
+        const x=sign*q.x, z=q.z-.157;
+        q.x=sign*(x*Math.cos(turn)-z*Math.sin(turn)+(.040+.045*ss(.17,.37,q.z))*amount);
+        q.z=.157+x*Math.sin(turn)+z*Math.cos(turn)+.035*amount;
+        q.y-=amount*(.038*ss(.11,.31,q.y)+.138*ss(.73,.14,u)*ss(.51,.92,v));
+        // Sweep the shoulder coverts back into the mantle.
+        q.z-=amount*.095*ss(.14,.30,q.y)*ss(.31,.56,q.z);
+        q.x+=sign*amount*(.02*ss(.62,1,v)-.005*ss(.21,.33,q.y+.04)*ss(.40,.02,u));
+        // Bring the outer webs together below the hock.
+        const tip=ss(-.05,-.48,q.y)*amount;
+        q.x-=sign*.157*tip*ss(.94,.25,u);
+        q.y-=.085*tip*ss(.73,.25,u);
+        q.z+=amount*.115*ss(.27,.79,v);
+      }
+      if(rake){
+        // Carry the elbow aft before the shin passes outside the wing.
+        const under=amount*ss(.196,-.107,q.y);
+        q.z-=under*(.119+.159*ss(.035,.51,q.z));
+        // Make space for the left pad to pass below the tips before the shin rises.
+        const pass=ss(.25,.4,phase)*ss(.81,.68,phase);
+        q.x+=sign*pass*ss(-.15,-.46,q.y)*.164;
+        q.x+=sign*under*(.031-.064*ss(.39,.67,Math.abs(q.x)));
+      }
+      // Roll the wrist out of the image plane on the balancing beat.
+      if(scratch && raised) q.x+=sign*(.041*Math.sin(Math.PI*amount)+.014*amount);
+      if(scratch && mode==='spread'){
+        q.x+=sign*.015*amount*ss(.432,.125,u);
+        const reach=Math.max(0,Math.abs(q.x)-.40);
+        const wrist=ss(.04,.57,reach)*amount;
+        q.x-=sign*reach*wrist*.34;
+        const roll=ss(.11,.55,reach)*amount;
+        const trail=(q.z-.11)*roll;
+        q.y+=wrist*(.077-.105*reach)+.396*trail;
+        q.z-=wrist*(.073+.16*reach)+.105*trail;
+      }
+      // The upstroke sweeps the folded hand behind the shoulders.
+      if(beat){
+        const free=ss(.255,-.26,q.z)*(1-amount);
+        q.x+=sign*.052*beat*free;
+        q.y+=.102*beat*free;
+        q.z-=.064*beat*free;
+      }
+      q.addScaledVector(temp.fromArray(puffOffsets,3*i),env.loft*(1-amount));
       q.toArray(P.array,i*3);
     }
     P.needsUpdate=true;
     g.computeVertexNormals();
     g.computeBoundingSphere();
+    dressArm(rake,amount,tucked);
   }
   return state;
 }
@@ -2955,7 +3138,8 @@ function jointSkin(){
     new THREE.Matrix4().makeScale(.963,1.018,1));
   for(let k=0;k<index.length;k+=3){
     const i=index[k], j=index[k+1], l=index[k+2];
-    if(P.getX(i)<0) continue;
+    // On the support side the taller folded leg flexes above a fixed
+    // pad. Apply the same area constraint through both hock blends.
     if(!W.getY(i)&&!W.getY(j)&&!W.getY(l)&&!key.getY(i)&&!key.getY(j)&&!key.getY(l)) continue;
     const a=vertex(i), b=vertex(j), c=vertex(l);
     const normal=new V3().crossVectors(ab.subVectors(b.base,a.base),ac.subVectors(c.base,a.base));
@@ -2966,12 +3150,62 @@ function jointSkin(){
     faces.push(face);
     for(const v of [a,b,c]) v.faces.push(face);
   }
-  const inv=new THREE.Matrix4(), tmp=new V3();
+  // The leg loft uses 18 samples per ring. Blend the feathered shin
+  // into bare scales at the hock, and round the soft pads on the raised toes.
+  const tint=geo.attributes.color, original=tint.array.slice();
+  const shaped=[], hues=[], middle=new V3();
+  function rings(first,rows,shin){
+    for(let row=0;row<=rows;row++){
+      const id=first+row*18, t=row/rows;
+      middle.set(0,0,0);
+      for(let j=id;j<id+18;j++){
+        middle.add(tmp.fromBufferAttribute(P,j));
+        if(shin) middle.add(tmp.fromBufferAttribute(key,j));
+      }
+      middle.multiplyScalar(1/18);
+      for(let j=id;j<id+18;j++){
+        const v=tmp.fromBufferAttribute(P,j);
+        if(shin) v.add(dir.fromBufferAttribute(key,j));
+        const down=shin?ss(.278,.14,t+.015*Math.sin(j*2.1)):0;
+        const bulge=shin ? .24*down+.10*ss(.925,.78,t) : .185*ss(.005,.24,t)*ss(.962,.821,t);
+        const d=v.sub(middle).multiplyScalar(bulge);
+        if(shin && vertices.has(j)) vertices.get(j).round=d.clone();
+        if(!shin) shaped.push(j,d.x,d.y,d.z);
+        const l=.287+.035*Math.sin(j*.9)+.042*Math.cos(j*3.1);
+        const c=new THREE.Color().fromBufferAttribute(tint,j).multiplyScalar(shin ? 1.21 : 1.12);
+        c.lerp(new THREE.Color(l,l*.947,l*.906),down);
+        hues.push(j,c.r,c.g,c.b);
+      }
+    }
+  }
+  const inv=new THREE.Matrix4(), tmp=new V3(), linear=new THREE.Matrix3();
+  const first=name=>{const bone=skeleton.bones.indexOf(bones[name]);
+    for(let j=0;j<J.count;j++) if(J.getX(j)===bone) return j;
+    throw Error('Missing foot rings for '+name);};
+  const shinStart=first('TibiotarsusL');
+  rings(shinStart,160,true);
+  for(const n of [1,2,3,4]) rings(first('Toe'+n+'_1L'),144,false);
   let modified=false;
   return on=>{
-    if(modified) P.array.set(rest);
+    if(modified){
+      P.array.set(rest);
+      tint.array.set(original);
+      tint.needsUpdate=true;
+    }
     if(!on){if(modified) P.needsUpdate=true; modified=false;return;}
-    for(const {i,m,base,flex,p,start} of vertices.values()){
+    // The pad rounds only as the toes curl at the face. Its shape
+    // is independent of how far the shin extends during the lift.
+    const amount=scratch ? scratchWindow('reach',scratch.time)*ss(4.56,4.41,scratch.time) : 0;
+    if(amount){
+      for(let j=0;j<hues.length;j+=4){
+        const i=hues[j];
+        for(let k=0;k<3;k++) tint.array[3*i+k]+=amount*(hues[j+k+1]-original[3*i+k]);
+      }
+      tint.needsUpdate=true;
+      for(let j=0;j<shaped.length;j+=4)
+        for(let k=0;k<3;k++) P.array[3*shaped[j]+k]+=amount*shaped[j+k+1];
+    }
+    for(const {i,m,base,flex,p,start,round} of vertices.values()){
       const dst=m.elements;
       dst.fill(0);
       for(let j=i*4;j<i*4+4;j++){
@@ -2982,6 +3216,22 @@ function jointSkin(){
       }
       start.copy(base).addScaledVector(flex,mesh.morphTargetInfluences[1]).applyMatrix4(m);
       p.copy(start);
+      if(round && amount) p.addScaledVector(tmp.copy(round).applyMatrix3(linear.setFromMatrix4(m)),amount);
+    }
+    if(amount){
+      // Near a folded hock the two links nearly oppose one another.
+      // Restore the volume lost to blending perpendicular skin rings.
+      for(let row=51;row<=71;row++){
+        middle.set(0,0,0);
+        for(let j=0;j<18;j++) middle.add(vertices.get(shinStart+18*row+j).p);
+        middle.multiplyScalar(1/18);
+        for(let j=0;j<18;j++){
+          const p=vertices.get(shinStart+18*row+j).p;
+          const r=tmp.subVectors(p,middle).length();
+          const f=ss(51,59,row)*ss(71,62,row)*amount;
+          if(r>1e-6) p.addScaledVector(tmp,f*Math.max(0,Math.min(2,.022/r-1)));
+        }
+      }
     }
     for(const face of faces){
       const {a,b,c,normal,axis}=face;
@@ -2993,7 +3243,7 @@ function jointSkin(){
     // After the first pass visit only neighbours of points we moved.
     const buffers=[[],[]];
     let active=faces;
-    for(let pass=0;pass<180&&active.length;pass++){
+    for(let pass=0;pass<460&&active.length;pass++){
       const next=buffers[pass&1];
       next.length=0;
       for(const {a,b,c,axis,floor} of active){
@@ -3030,7 +3280,7 @@ function standOnOneFoot(){
   pelvis.rotation.z=.12;
   pelvis.position.add(new V3(-.163,-.037,.008));
   plant('R');
-  const goal=new V3(.139,-.34,.32);
+  const goal=new V3(.16,-.51,.335);
   const rotation=new THREE.Quaternion().setFromAxisAngle(XX,.46);
   placeLeg('L',goal,new V3(-.35,.35,.91),new V3(.6,-.12,1),rotation);
   for(const {hinge,side} of toeHinges){
@@ -3079,85 +3329,74 @@ function rangePose(name){
 }
 // One indirect chin scratch. The clock is continuous, independent of
 // display cadence. Each interval ends at the outward flick, not contact.
-const sweepTimes=[50/60];
-for(const beats of [
-  [3,3,2,3,2,3,3,3,3,3,3,3,3,2],
-  [4,3,3,4,3,3,3,3,3,3,3,3,4,3,3,3,3,3,3,3],
-  [4,3,3,4,3,3,3,3,4,3,4,4,4,3,3,3,4,4,3,3,4,4,5,4,4,3,4,4]
-]){
-  for(const n of beats) sweepTimes.push(sweepTimes.at(-1)+n/60);
+const scratchSpec=devMode ? await fetch('model/scratch.json').then(r=>r.json()) : null;
+const sweepTimes=[];
+function configureSweeps({stroke}){
+  const {first,rate,irregularity,intervals60}=stroke;
+  const mean=intervals60.reduce((a,b)=>a+b,0)/intervals60.length;
+  sweepTimes.length=0;
+  sweepTimes.push(first);
+  for(const beats of intervals60){
+    const gap=mean+(beats-mean)*irregularity;
+    sweepTimes.push(sweepTimes.at(-1)+gap/(60*rate));
+  }
+}
+if(scratchSpec) configureSweeps(scratchSpec);
+// Two times specify a ramp, four an eased attack, hold and release.
+function scratchWindow(name,t){
+  const [a,b,c,d]=scratchSpec.windows[name];
+  return ss(a,b,t)*(d===undefined?1:ss(d,c,t));
 }
 function rake(t){
   const i=sweepTimes.findIndex(end=>t<=end);
-  const start=i>0?sweepTimes[i-1]:.77;
+  const {stroke}=scratchSpec;
+  const start=i>0?sweepTimes[i-1]:stroke.start;
   if(i<0 || t<start) return {out:1,touch:0,nod:0,fan:0,drag:0};
   const u=(t-start)/(sweepTimes[i]-start);
-  const out=1-ss(0,.52,u)+ss(.72,1,u);
+  const out=stroke.amplitude*(1-ss(0,stroke.contact[0],u)+ss(stroke.contact[1],1,u));
   const touch=ss(.36,.52,u)*ss(.8,.66,u);
   const nod=ss(.5,.7,u)*ss(.99,.7,u);
-  return {out,touch,nod,drag:ss(.45,.77,u)*ss(1,.77,u),fan:Math.sin(2*Math.PI*u)*(.8+.19*Math.sin(i*1.35))};
+  // A short push from below, then the head coasts back. Vary pressure
+  // and stroke length with the changing beat, without a second clock.
+  // Hand off to the next sweep at contact, when excursion is zero.
+  const force=k=>.95+.15*Math.sin(k*2.31)+.11*Math.cos(.73*k+.3);
+  const strength=THREE.MathUtils.lerp(force(i-1),force(i),ss(.37,.66,u));
+  const rebound=(ss(.29,.57,u)*ss(1,.62,u)-.32*Math.sin(2*Math.PI*u))*strength;
+  const fly=ss(.775,.83,t)*ss(4.04,3.72,t);
+  return {out,touch,nod,rebound,fly,strength,drag:ss(.45,.77,u)*ss(1,.77,u),fan:Math.sin(2*Math.PI*u)*(.8+.19*Math.sin(i*1.35))};
 }
 
-// Seconds, turn, chin elevation, roll towards the foot, gape, trunk
-// lean, forward pitch. The head rights itself before the wing recovers.
-const scratchKeys=[
-  [0, 0,-12,0,0,0,0],
-  [.19, -18,-22,8,0,6,3],
-  [.31, -4,-18,3,0,11,4],
-  [.48, 8,-21,0,0,16,5],
-  [.63, 15,-20,0,0,15,6],
-  [.70, 35,1,6,0,15,9],
-  [.78, 53,10,37,0,10,11],
-  [.92, 56,15,48,0,20,12],
-  [1.03, 57,21,53,14,20,12],
-  [1.18, 55,19,51,2,18,13],
-  [1.31, 55,23,48,10,18,14],
-  [1.39, 57,21,45,2,18,14],
-  [1.51, 59,20,40,19,18,15],
-  [1.69, 62,12,34,18,15,16],
-  [1.96, 64,19,38,19,19,14],
-  [2.33, 62,17,35,15,16,17],
-  [2.67, 66,14,37,18,18,16],
-  [3.05, 67,7,28,17,17,17],
-  [3.29, 75,-2,16,20,14,17],
-  [3.50, 77,4,17,22,11,18],
-  [3.76, 80,0,16,22,14,17],
-  [3.96, 80,2,12,23,7,18],
-  [4.14, 71,-3,5,19,3,18],
-  [4.2, 66,-5,3,10,5,17],
-  [4.24, 58,-11,1,0,7,16],
-  [4.33, 53,-23,-8,0,-3,18],
-  [4.47, 40,-26,-4,0,-10,23],
-  [4.59, 22,-32,0,0,-6,26],
-  [4.77, 16,-21,0,0,1,17],
-  [5, 0,-12,0,0,0,0]
-];
+const scratchKeys=scratchSpec?.keys;
 function scratchMotion(t){
   let i=1;
   while(i<scratchKeys.length-1 && t>scratchKeys[i][0]) i++;
-  const a=scratchKeys[i-1], b=scratchKeys[i], f=ss(a[0],b[0],t);
+  const {skull:s,jaw,pelvis:hips,wing,ease}=scratchSpec;
+  const a=scratchKeys[i-1], b=scratchKeys[i];
+  const f=ease===1?ss(a[0],b[0],t):THREE.MathUtils.lerp(
+    THREE.MathUtils.clamp((t-a[0])/(b[0]-a[0]),0,1),ss(a[0],b[0],t),ease);
   const [,yaw,pitch,roll,gape,lean,dip]=a.map((v,j)=>v+(b[j]-v)*f);
-  const load=ss(.065,.29,t)*ss(4.50,4.30,t);
-  const drop=ss(.133,.417,t)*ss(4.305,4.25,t);
-  const flare=ss(4.318,4.394,t)*ss(4.66,4.46,t)*(.86+.115*Math.cos(40*(t-4.416)));
-  const flick=ss(4.36,4.54,t)*ss(4.96,4.68,t);
+  const load=scratchWindow('load',t);
+  const drop=scratchWindow('drop',t);
+  const flutter=scratchWindow('flare',t)*(wing.flare+wing.flutter*Math.cos(40*(t-4.416)));
+  const flare=t<4.535 ? flutter*ss(4.535,4.453,t) : 0;
+  const flick=scratchWindow('flick',t);
   const r=rake(t), rad=Math.PI/180;
-  const arch=ss(.67,.793,t)*ss(4.29,4.18,t);
-  const bank=(lean+load*(12+6*ss(3,4,t)))*rad;
-  const hold=ss(1.385,1.45,t)*ss(4.24,4.196,t);
-  const open=THREE.MathUtils.lerp(gape,23+1.5*Math.sin(6*t)+r.nod,hold);
-  const late=ss(2.22,3.01,t)*ss(4.206,3.16,t);
+  const arch=scratchWindow('arch',t-.014*ss(.667,.71,t)*ss(.793,.72,t));
+  const bank=(lean+load*(hips.bank+hips.bankEnd*scratchWindow('bank',t)))*rad;
+  const hold=scratchWindow('hold',t);
+  const open=THREE.MathUtils.lerp(gape,jaw.open+jaw.pulse*Math.sin(6*t)+jaw.nod*.55*r.nod,hold);
+  const late=scratchWindow('late',t);
   const turn=(-8+28*arch-14*ss(1.78,3.68,t)+31*ss(4.18,4.28,t))*load+9*late;
   const lower=5*late+8*ss(3.15,3.83,t)*ss(4.25,4.135,t);
   const unwind=13*ss(4.19,4.27,t)*ss(4.47,4.31,t);
   const face=new THREE.Quaternion().setFromEuler(new THREE.Euler(
     (-pitch-12*Math.cos(roll*rad)+open*.21-r.nod*1.46-9*arch+lower)*rad,
     (yaw+turn+.54*r.fan)*rad,(-.697*roll-5*arch-8*late-unwind-.7*r.nod)*rad,'YXZ'));
-  const relax=ss(3.18,4.23,t);
-  const sweep=ss(.78,1.09,t)*ss(4.13,3.22,t);
-  const up=43.5-4.75*sweep+1.6*r.nod+2.5*ss(.79,1.02,t)*ss(1.54,1.02,t)-6*late-21*relax;
-  const toward=98-2.7*sweep+1.8*Math.sin(t*5)-2*late-4*relax+.48*r.fan;
-  const twist=51-6.6*sweep+5*late+3*ss(1.58,.95,t)-16*relax+.76*r.nod;
+  const relax=scratchWindow('relax',t);
+  const sweep=scratchWindow('sweep',t);
+  const up=s.pitch+s.pitchSweep*sweep+s.nod*r.nod+.68*(r.rebound||0)+s.initialLift*scratchWindow('rise',t)+s.pitchLate*late+s.pitchReturn*relax;
+  const toward=s.yaw-9+6*ss(2.61,3.31,t)+s.yawSweep*sweep+1.8*Math.sin(t*5)+s.yawLate*late+s.yawReturn*relax+.48*r.fan-.55*(r.rebound||0);
+  const twist=-3.2+2.8*ss(1.80,2.8,t)+s.roll+s.rollSweep*sweep+s.rollLate*late+s.rollIn*ss(1.58,.95,t)+s.rollReturn*relax+s.rollNod*r.nod;
   face.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(-up*rad,toward*rad,-twist*rad,'YXZ')),arch);
   return {t,load,drop,flare,flick,r,arch,bank,dip:dip*rad,gape:open*rad,face};
 }
@@ -3166,57 +3405,106 @@ function scratchMotion(t){
 // folds, then trails the upper arm during the balancing flutter.
 function scratchWing(side,drop,flare){
   if(!(drop+flare)) return;
+  if(flare){
+    const old=poseAmount;
+    poseAmount=flare;
+    openWing(side,'spread');
+    poseAmount=old;
+    return;
+  }
   const sign=side==='L' ? 1 : -1;
 
   const arm=bones['Humerus'+side], elbow=bones['Ulna'+side], wrist=bones['Hand'+side];
-  arm.rotation.set(-.584*drop-.53*flare-.18*Math.sin(Math.PI*flare),-sign*(.64*drop+.81*flare),sign*.17*flare,'YXZ');
-  elbow.rotation.x=.15*drop+.22*flare;
-  wrist.rotation.x=-.24*drop-.37*flare;
+  const {dropRad:d,flareRad:f}=scratchSpec.wing;
+  arm.rotation.set(d[0]*drop+f[0]*flare-.18*Math.sin(Math.PI*flare),sign*(d[1]*drop+f[1]*flare),sign*f[2]*flare,'YXZ');
+  elbow.rotation.x=d[2]*drop+f[3]*flare;
+  wrist.rotation.x=d[3]*drop+f[4]*flare;
   Object.assign(wings[side],{mode:drop?'scratch':'flare',amount:drop||flare});
 }
 const gripR=bindPoint(bones.PadR), gripL=bindPoint(bones.PadL);
 // Segment directions in the raised pad frame, hallux first,
 // then the three forward toes from the base joint to each claw.
-const rakeDigits=[
-  [[-.11,.657,-1],[-.62,1.,-.45]],
-  [[-.16,-.13,1],[-.094,.145,1],[-.23,.72,1]],
-  [[.01,-.35,1],[.015,-.20,1],[.02,.23,1],[-.24,1.27,1]],
-  [[.267,-.11,1],[.116,-.07,1],[.036,.17,1],[-.32,.33,1],[-.68,.78,1]],
-];
+const rakeDigits=scratchSpec?.foot.digits;
 function scratchBody(a){
   const {t,load,drop,flare,flick,r,arch,bank,dip,face}=a;
   resetPose();
   poseBill(a.gape);
-  pose.rotation.x=PITCH+dip-.262*load-.235*flick;
+  pose.rotation.x=PITCH+dip-scratchSpec.pelvis.dipRad*load-.235*flick;
   pelvis.rotation.z=bank;
-  const swing=ss(4.222,4.298,t)*ss(4.44,4.32,t);
+  const swing=scratchWindow('swing',t);
   pelvis.position.copy(origin).sub(gripR).applyQuaternion(pelvis.quaternion).add(gripR);
-  pelvis.position.x+=(.172+.006*arch)*load-.159*swing;
-  pelvis.position.y-=(.077+.111*arch)*load+.01*swing;
-  bones.Pygostyle.rotation.x=.41*flick;
+  pelvis.position.x+=(scratchSpec.pelvis.shift+.006*arch)*load-.159*swing;
+  pelvis.position.y-=(scratchSpec.pelvis.sink+scratchSpec.pelvis.reachSink*arch)*load+.01*swing;
+  bones.Pygostyle.rotation.x=scratchSpec.tail.flickRad*flick;
   scratchWing('L',drop,flare);
   scratchWing('R',0,flare);
   const trunk=pelvis.quaternion.clone().multiply(pose.quaternion);
-  skullRotation.slerp(trunk.invert().multiply(face),ss(0,.23,t)*ss(5,4.78,t));
-  skullPoint.lerp(new V3(.192,.361,.71),arch);
-  const uncurl=ss(2.45,3.11,t)*ss(4.235,4.06,t);
+  skullRotation.slerp(trunk.invert().multiply(face),scratchWindow('attend',t));
+  // Transfer late scratch flexion to the supporting leg and shoulder
+  // girdle. Carry the cervical chain in that frame, instead of forcing
+  // the lower jaw through the breast to reach the dropping foot.
+  const settled=ss(.70,.88,t)*ss(4.326,4.16,t);
+  const release=ss(2.47,3.71,t);
+  const crouch=ss(.85,1.52,t)*ss(3.77,2.27,t);
+  const brace=ss(.04,.28,t)*ss(.75,.565,t);
+  const alight=ss(4.21,4.43,t)*ss(4.97,4.71,t);
+  const beat=settled*((r.rebound||0)-.34);
+  const rollAway=(.196+.143*release)*settled-.009*beat;
+  const bow=(.151+.209*release)*settled+.004*beat+.223*alight;
+  const support=pelvis.quaternion, base=pose.quaternion;
+  const change=new THREE.Quaternion().setFromEuler(new THREE.Euler(bow,-.004*beat+.05*settled,-rollAway,'ZXY'));
+  const shoulder=new V3(.125,.276,.55).sub(HIP).multiply(pose.scale);
+  const before=shoulder.clone().applyQuaternion(base).add(pose.position).applyQuaternion(support);
+  pelvis.quaternion.premultiply(change);
+  const after=shoulder.applyQuaternion(pose.quaternion).add(pose.position).applyQuaternion(pelvis.quaternion);
+  const move=before.sub(after);
+  pelvis.position.x+=move.x-.091*release*settled-.002*beat-.115*brace-.162*alight-.025*crouch;
+  pelvis.position.y+=.51*move.y-(.078-.034*release)*settled+.004*beat-.017*crouch-.062*alight;
+  pelvis.position.z+=.78*move.z;
+  skullPoint.lerp(new V3(...scratchSpec.skull.anchor),arch);
+  const uncurl=scratchWindow('uncurl',t);
   skullPoint.y+=.012*uncurl+.039*ss(4.077,4.228,t)*ss(4.36,4.265,t);
   skullPoint.z+=.009*uncurl;
-  plant('R',load*(.26+.74*arch));
-  const free=ss(.117,.285,t)*ss(4.396,4.341,t);
+  // Let the neck absorb the sharp part of the push.
+  const neckFrame=pelvis.quaternion.clone().multiply(pose.quaternion);
+  const recoil=new V3(-.0073,.0072,.0003).multiplyScalar(beat);
+  skullPoint.add(recoil.applyQuaternion(neckFrame.invert()).divide(pose.scale));
+  // On the second beat the mass swings forward over the grip.
+  // Share flexion between pelvis and trunk. Counter-rotate the
+  // cervical chain so the eyes keep looking ahead.
+  const dive=ss(4.435,4.609,t)*ss(4.993,4.788,t);
+  if(dive){
+    pelvis.rotation.x+=.232*dive;
+    pose.rotation.x+=.119*dive;
+    pelvis.position.y+=.099*dive;
+    pelvis.position.x+=.081*dive;
+    pelvis.position.z-=.034*dive;
+    skullRotation.premultiply(new THREE.Quaternion().setFromAxisAngle(XX,-.41*dive));
+    bones.Pygostyle.rotation.x+=.181*dive;
+  }
+  // Move the hips over the support with the pitching trunk so the
+  // original perch-space trajectory carries both femora with it.
+  pelvis.position.add(postureOffset().sub(pose.position).applyQuaternion(pelvis.quaternion));
+  plant('R',load*(.26+.74*arch)+.22*settled);
+  const free=scratchWindow('free',t-.163*ss(4.15,4.33,t));
+  // Open the proximal skin as the body leans, before the foot leaves
+  // its grip. Keep it extended until the breast settles on recovery.
+  asset('Feet').morphTargetInfluences[1]=Math.max(free,.41*ss(.015,.148,t)*ss(4.974,4.728,t));
   if(!free){ plant('L'); return; }
 
-  const lift=ss(.267,.473,t), reach=ss(.696,.773,t);
-  const clear=ss(4.19,4.295,t), land=ss(4.316,4.393,t);
+  const lift=scratchWindow('lift',t), reach=scratchWindow('reach',t);
+  const clear=scratchWindow('release',t), land=scratchWindow('land',t-.004);
   const active=reach*(1-clear);
+  const hang=ss(4.30,4.387,t)*ss(4.518,4.438,t);
   const inv=pelvis.quaternion.clone().invert();
   const local=v=>v.sub(pelvis.position).applyQuaternion(inv);
   const foot=local(gripL.clone());
-  foot.lerp(local(new V3(.036,-.485,-.004)),lift);
-  foot.lerp(local(new V3(.506,-.227,.443)),ss(.614,.701,t));
+  // Swing the whole pad clear of the belly before lifting the toes.
+  foot.lerp(local(new V3(...scratchSpec.foot.lift).add(new V3(.109,.098,.036))),lift);
+  foot.lerp(local(new V3(...scratchSpec.foot.outside).add(new V3(-.029,.117,.052))),scratchWindow('around',t-.014));
   // Opposed hallux and three closely gathered forward digits. Aim
   // using the real chain's endpoint after curling the phalanges.
-  const curl=free*(1-.8*clear);
+  const curl=free*(1-.8*clear)+.17*hang;
   bones.Toe2_1L.rotation.y=.34*curl;
   bones.Toe4_1L.rotation.y=-.35*curl;
   bones.Toe1_1L.rotation.set(-1.52*curl,-.28*curl,0);
@@ -3230,7 +3518,15 @@ function scratchBody(a){
     const q=new THREE.Quaternion();
     for(const d of rakeDigits[n-1]){
       const v=new V3(...b.userData.tip).normalize().applyQuaternion(q);
-      const next=new THREE.Quaternion().setFromUnitVectors(v,new V3(...d).normalize()).multiply(q);
+      const aim=new V3(...d);
+      // Fold the shorter inside toe beside the leading pad. Curl the
+      // claws back so the tips brush the down tangentially.
+      if(n===2){aim.x+=.053;aim.y-=.363;}
+      if(b.name.startsWith('Claw')){
+        aim.y+=n===2 ? 1.09 : 1.38;
+        aim.z*=n===2 ? .99 : .71;
+      }else aim.y+=.246;
+      const next=new THREE.Quaternion().setFromUnitVectors(v,aim.normalize()).multiply(q);
       b.quaternion.slerp(q.invert().multiply(next),active);
       q.copy(next);
       b=b.children[0];
@@ -3239,20 +3535,33 @@ function scratchBody(a){
   const claw=bones.Claw3L, lead=new V3(...claw.userData.tip);
   for(let b=claw;b!==bones.PadL;b=b.parent) lead.applyQuaternion(b.quaternion).add(b.position);
   pose.updateMatrix();
-  const jaw=new V3(-.012+.003*r.drag,.309,.943-.023*r.drag).sub(NP);
+  // Stroke tangentially across the chin fringe. Follow the lower
+  // mandible out as it opens, clearing the skin beneath the down.
+  const drag=r.drag*ss(.46,0,r.out);
+  const open=ss(.1,.3,a.gape);
+  const press=(.0025+.0105*open)*r.touch;
+  const jaw=new V3(-.012+.004*drag,.312-.012*drag,.952+.008*open-.004*drag-press).sub(NP);
   const hinge=bones.Mandible;
   jaw.sub(hinge.position).applyQuaternion(hinge.quaternion).add(hinge.position);
   a.chin=jaw.clone().add(NP);
   jaw.applyQuaternion(skullRotation).add(skullPoint).sub(HIP).applyMatrix4(pose.matrix);
-  const tip=jaw.clone().add(new V3(.047*r.out,-.025*r.out,.025*r.out).applyQuaternion(inv));
-  const rakeDir=new V3(-.15+.021*r.out,.256-.018*r.out,-.008+.008*r.fan)
-    .applyQuaternion(inv).setLength(lead.length());
+  // The hock trails the toe. A loose return clears the chin while
+  // the contact endpoint remains on the moving lower mandible.
+  const travel=r.out*(r.fly||0)*(r.strength||1);
+  const tip=jaw.clone().add(new V3(.047*r.out+.079*travel,-.025*r.out-.020*travel,.025*r.out+.017*travel).applyQuaternion(inv));
+  const rakeDir=new V3(-.235+.058*r.out,.267+.01*r.out,.072+.02*r.fan)
+    .applyQuaternion(change).applyQuaternion(inv).setLength(lead.length());
   foot.lerp(tip.sub(rakeDir),reach);
-  foot.lerp(local(new V3(.423,-.477,.424)),clear).lerp(local(gripL.clone()),land);
+  foot.lerp(local(new V3(...scratchSpec.foot.release)),clear).lerp(local(gripL.clone()),land);
+  foot.add(new V3(.035,.02,.349).applyQuaternion(inv).multiplyScalar(hang));
+  // Clear the crown of the perch with the opposing toe before
+  // gripping around it. Settle the pads together on the downbeat.
+  const heel=ss(4.423,4.495,t)*ss(4.559,4.529,t);
+  foot.add(new V3(.122*heel,.125*heel,.023*heel).applyQuaternion(inv));
   const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
   const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
   shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
-  shank.lerp(new V3(-.168,.38,.181+.02*uncurl).applyQuaternion(inv).normalize(),reach);
+  shank.lerp(new V3(.016+.04*r.out,.78,.625+.07*uncurl).applyQuaternion(pose.quaternion).normalize(),reach);
   shank.lerp(new V3(.38,-.64,.72),clear).lerp(plantDir,land);
   // The descending head carries the toes forward. Keep the pad target
   // fixed and let the hock swing back onto the reachable cone before
@@ -3270,9 +3579,30 @@ function scratchBody(a){
   const rot=inv.clone().slerp(new THREE.Quaternion().setFromAxisAngle(XX,.92),lift);
   const aim=v=>new THREE.Quaternion().setFromUnitVectors(lead.clone().normalize(),v.normalize());
   rot.slerp(aim(rakeDir),reach).slerp(aim(new V3(.8,-.63,.07).applyQuaternion(inv)),clear).slerp(inv,land);
-  asset('Feet').morphTargetInfluences[1]=.28*free+.72*active;
-  const pole=new V3(-.25,.08,1).lerp(new V3(-.85,.92,-.86),active);
+  if(hang) rot.premultiply(new THREE.Quaternion().setFromAxisAngle(XX,.78*hang));
+  // Fold the opposed toe alongside the rising tarsus. Keep it clear
+  // of the shaft and trailing the raking toes as the pad banks.
+  if(active){
+    const h=bones.Toe1_1L;
+    const back=shank.clone().normalize().negate();
+    const away=new V3(.17,.018,.21).applyQuaternion(inv);
+    const claw=back.clone().addScaledVector(away,-.44);
+    const padInv=rot.clone().invert();
+    const align=(bone,v)=>new THREE.Quaternion().setFromUnitVectors(
+      new V3(...bone.userData.tip).normalize(),v.applyQuaternion(padInv).normalize());
+    const base=align(h,back.add(away));
+    h.quaternion.slerp(base,active);
+    const nail=bones.Claw1L;
+    nail.quaternion.slerp(base.invert().multiply(align(nail,claw)),active);
+  }
+  const pole=bones.TibiotarsusL.position.clone().normalize().lerp(new V3(-.36,-.96,.52),active);
   placeLeg('L',foot,shank,pole,rot);
+  // As the toes flex back over the hock, share the twist along the
+  // shank. Opposed turns keep the pad and the claw targets stationary.
+  const shankBone=bones.TarsusL, pad=bones.PadL;
+  const turn=new THREE.Quaternion().setFromAxisAngle(pad.position.clone().normalize(),-.91*active);
+  shankBone.quaternion.multiply(turn);
+  pad.quaternion.premultiply(turn.invert());
 }
 function strokeFeathers(a){
   if(!a.chin||!a.arch) return;
@@ -3288,6 +3618,150 @@ function strokeFeathers(a){
   P.needsUpdate=true;
   lastJaw=-1;
 }
+// Scratch-side leg plumage. Bind the down and three overlapping rows
+// of contour feathers to the proximal shin. The knee rides the femur,
+// the tips follow the hock. Keep a free, uneven hem on the pink scales.
+function legPlumage(){
+  const geom=new THREE.BufferGeometry(), verts=[], indices=[], uv=[];
+  function patch(rows,cols,make){
+    const start=verts.length;
+    for(let j=0;j<=rows;j++) for(let i=0;i<=cols;i++){
+      const u=i/cols, t=j/rows;
+      const [turn,reach,layer]=make(2*u-1,t);
+      const a=2*Math.PI*turn;
+      verts.push([Math.cos(a),Math.sin(a),reach,layer]);
+      uv.push(u,t,layer);
+      if(i===cols||j===rows) continue;
+      const k=start+j*(cols+1)+i;
+      indices.push(k,k+1,k+cols+1,k+1,k+cols+2,k+cols+1);
+    }
+  }
+  // Fine underdown continues inside the longest vanes, including
+  // the lift past the wing, when the upper shin is furthest exposed.
+  // Continue the flank down over the whole femur, folding over the
+  // proximal shin at the knee. The older leg loft ends in an open ring.
+  patch(20,22,(x,t)=>[.5*x,t,-2]);
+  patch(23,26,(x,t)=>[.5*x,-.08+.947*t,-1]);
+  patch(22,40,(x,t)=>[.5*x,.11+t*(.803+.017*Math.sin(7*Math.PI*x)+.016*Math.cos(11*Math.PI*x)),0]);
+  for(let row=0;row<3;row++){
+    const count=24+row*3;
+    for(let j=0;j<count;j++){
+      const root=(j+.41*row)/count;
+      const reach=.964-.068*row+.033*Math.cos(j*3.23+row)+.029*Math.sin(1.4*j);
+      const drift=.089*Math.cos(j*.73);
+      patch(9,5,(x,t)=>[root+x*1.20/count+t*drift,reach*(.445+.555*t),1+row]);
+    }
+  }
+  geom.setIndex(indices);
+  const attribute=(key,n=3)=>{
+    const a=new THREE.BufferAttribute(new Float32Array(verts.length*n),n);
+    geom.setAttribute(key,a);
+    return a;
+  };
+  geom.setAttribute('barb',new THREE.Float32BufferAttribute(uv,3));
+  const coverage=attribute('coverage',1), xyz=attribute('position'), normal=attribute('normal'), color=attribute('color');
+  const material=new THREE.ShaderMaterial({
+    uniforms:{...shellU,uMap:{value:contourTex}}, side:THREE.DoubleSide,vertexColors:true,transparent:true,
+    vertexShader:`attribute vec3 barb; attribute float coverage;
+    varying vec3 vane, lightNormal, pigment, eye, flank; varying float density;
+    void main(){
+      flank=position; density=coverage;
+      vec4 p=modelMatrix*vec4(position,1.);
+      eye=cameraPosition-p.xyz;
+      lightNormal=mat3(modelMatrix)*normal;
+      pigment=color;
+      vane=barb;
+      gl_Position=projectionMatrix*viewMatrix*p;
+    }`,
+    fragmentShader:LIGHT_GLSL+`
+    uniform sampler2D uMap;
+    uniform vec3 uKey,uRim,uFill;
+    uniform sampler2D uGrain;
+    varying vec3 vane, lightNormal, pigment, eye, flank; varying float density;
+    void main(){
+      vec3 n=normalize(lightNormal),v=normalize(eye);
+      vec4 strand=texture2D(uMap,vane.xy);
+      float a=vane.z<.5 ? 1. : strand.a;
+      if(a<.16 || density<.03) discard;
+      vec2 tufts=vec2(flank.z-.63*flank.y+.26*flank.x,flank.y+.49*flank.x);
+      vec2 noise=texture2D(uGrain,tufts*vec2(4.6,2.7)).rg-.5;
+      vec3 tint=pigment*mix(1.,.69+.37*strand.r,step(.5,vane.z))*(1.+.84*noise.x+.61*noise.y);
+      vec3 light=softLight(n,v,uKey,uRim,uFill)+transmittedLight(n,uKey,tint);
+      gl_FragColor=vec4(tint*light+.29*rimGlow(n,v),density*smoothstep(.14,.62,a));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+  });
+  const mesh=new THREE.Mesh(geom,material);
+  mesh.name='BreechesL';
+  mesh.frustumCulled=false;
+  body.add(mesh);
+  // Use the same trunk-space skinning palette as FeatherLayer.
+  // A transported cross-section keeps the plumes from flipping about
+  // the shin as it passes from vertical to horizontal.
+  const shin=bones.TibiotarsusL, femur=bones.FemurL;
+  const hip=bindPoint(femur), base=bindPoint(shin), tip=bindPoint(bones.TarsusL);
+  const upper=new V3(), bend=new V3(), side=new V3(), up=new V3();
+  const frame=palette[skeleton.bones.indexOf(shin)], thigh=palette[skeleton.bones.indexOf(femur)];
+  const root=new V3(), hock=new V3(), axis=new V3(), across=new V3(), along=new V3();
+  const p=new V3(), n=new V3(), radial=new V3();
+  return active=>{
+    mesh.visible=!!active;
+    if(!active) return;
+    root.copy(base).applyMatrix4(thigh);
+    hock.copy(tip).applyMatrix4(frame);
+    axis.subVectors(hock,root);
+    across.set(1,0,0).transformDirection(frame);
+    along.crossVectors(axis,across).normalize();
+    across.crossVectors(along,axis).normalize();
+    upper.copy(hip).applyMatrix4(thigh);
+    bend.subVectors(root,upper);
+    side.set(1,0,0).transformDirection(thigh);
+    up.crossVectors(bend,side).normalize();
+    side.crossVectors(up,bend).normalize();
+    // Fold the plumes back into the belly at the two-foot stance.
+    // The neutral key on the leg contains the perched scales.
+    const loft=env.loft;
+    const flex=asset('Feet').morphTargetInfluences[1];
+    const lift=ss(0,.40,flex), inner=ss(0,.09,flex);
+    const raised=scratchWindow('arch',active.t);
+    const scale=(.43+.57*raised)*(1+.21*loft);
+    for(let i=0;i<verts.length;i++){
+      const [co,si,t,layer]=verts[i];
+      if(layer===-2){
+        const u=-.29+1.52*t;
+        const r=(.085+.012*Math.sin(Math.PI*t)-.042*ss(.55,.94,t))
+          *ss(0,.14,t)*ss(1,.89,t)*(1+.08*loft);
+        radial.copy(side).multiplyScalar(co).addScaledVector(up,si);
+        p.copy(upper).addScaledVector(bend,u).addScaledVector(radial,r);
+        // This inner down stays opaque through the last part of the regrip.
+        coverage.setX(i,inner);
+        xyz.setXYZ(i,p.x,p.y,p.z);
+        normal.setXYZ(i,radial.x,radial.y,radial.z);
+        color.setXYZ(i,.175,.169,.16);
+        continue;
+      }
+      radial.copy(across).multiplyScalar(co).addScaledVector(along,si);
+      const top=ss(.08,.42,t);
+      const taper=ss(.444,.915,t);
+      const outer=scale*top*(1-.16*ss(.06,-.91,radial.z))*(.125-.101*taper+(layer ? .003+.0033*layer : 0))*(1+.067*Math.sin(12*co+5*t)*si);
+      const radius=layer<0 ? ss(-.08,.016,t)*(.04-.026*ss(.72,.864,t)) : outer;
+      p.copy(root).addScaledVector(axis,t).addScaledVector(radial,radius);
+      p.y+=radius*(.085-.208*ss(.61,.91,t));
+      if(layer>=0) p.z+=radius*.22;
+      n.set(.846,-.277,.157).addScaledVector(radial,.335).addScaledVector(axis,.40).normalize();
+      const cream=ss(.182,.34,-p.y+.16*(p.z-.25));
+      const l=(.137+.322*cream)*(.95+.039*layer);
+      coverage.setX(i,lift*(layer<0 ? 1 : ss(.40,.738,t+radial.y*.018)));
+      xyz.setXYZ(i,p.x,p.y,p.z);
+      normal.setXYZ(i,n.x,n.y,n.z);
+      color.setXYZ(i,l,l*.944,l*.898);
+    }
+    coverage.needsUpdate=xyz.needsUpdate=normal.needsUpdate=color.needsUpdate=true;
+  };
+}
+let legFeathers;
+
 // The loaded shoulder rounds out as the foot lifts. The scapulars
 // rise during the recovery flutter. Share the displacement across
 // the flank, its perimeter and the roots of the resting wing feathers.
@@ -3314,7 +3788,7 @@ function scratchPlumage(){
         -.021*Math.exp(-(((x+.393)/.115)**2+((y+.057)/.132)**2+((z-.146)/.152)**2))
         +Math.sign(x)*.019*Math.exp(-(((Math.abs(x)-.291)/.124)**2+((y+.32)/.092)**2+((z-.161)/.234)**2));
       const mantle=.041*Math.exp(-(((y-.282-.61*z)/.182)**2+((z-.039)/.277)**2));
-      const crest=.018*Math.exp(-(((y-.25)/.188)**2+((z+.076)/.106)**2));
+      const crest=.023*Math.exp(-(((y-.373)/.15)**2+((z-.141)/.085)**2))+.026*Math.exp(-(((y-.44)/.136)**2+((z-.294)/.075)**2))+.018*Math.exp(-(((y-.25)/.188)**2+((z+.076)/.106)**2));
       const nape=-.017*Math.exp(-(((x+.295)/.098)**2+((y-.314)/.09)**2+((z-.36)/.142)**2));
       if(mantle+crest+Math.abs(side)+Math.abs(nape)>.00012)
         entries.push(i,p.getX(i),p.getY(i),side,mantle,crest,nape);
@@ -3340,7 +3814,7 @@ function scratchPlumage(){
     const release=ss(4.06,4.2,t)*ss(4.38,4.235,t);
     for(const {p,entries:v,web} of pads){
       for(let i=0;i<v.length;i+=7)
-        p.setXY(v[i],v[i+1]+pressure*v[i+3]+release*v[i+6],v[i+2]+flutter*((web?1.28:1)*v[i+4]+rise*v[i+5]));
+        p.setXY(v[i],v[i+1]+pressure*v[i+3]+release*v[i+6],v[i+2]+flutter*((web?1.28:1)*v[i+4]+(rise+.88*ss(3.18,3.79,t)*ss(4.27,4.15,t))*v[i+5]));
       p.needsUpdate=true;
     }
   };
@@ -3350,7 +3824,7 @@ const competing=['bSleep','bHop','bYawn','bShake'];
 function advanceScratch(dt){
   if(scratch && preview!=='chin'){
     scratch.time+=dt;
-    if(scratch.time>=5-1e-7){
+    if(scratch.time>=scratchSpec.duration-1e-7){
       scratch=null;
       shoulderPlumes(0,0);
       resetPose();
@@ -3585,16 +4059,19 @@ function frame(){
   const stretch=yawn?.stretch||0;
   skullPoint.set(0,NP.y-.037-.054*env.loft-.032*tuck+.016*stretch,
     NP.z-.012-.036*env.loft-.066*tuck+.062*stretch);
-  if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.35); }
+  if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.50); }
   else if(preview) rangePose(preview);
   else liftTail(dt);
+  // The buried portion of the quills slides in the tail muscles.
+  // Transfer pitch to the fan without levering its socket out of the rump.
+  fanBed.position.copy(socket).applyQuaternion(q0.copy(bones.Pygostyle.quaternion).invert());
   bendNeck(skullPoint,skullRotation);
   shapeCoat(env.loft,env.jaw);
   if(action){
     shoulderPlumes??=scratchPlumage();
     const lift=.58*ss(.073,.166,action.t)*ss(.32,.18,action.t);
-    const recovery=ss(4.14,4.265,action.t)*ss(4.94,4.65,action.t);
-    shoulderPlumes(action.load*ss(.89,.65,action.t),lift+recovery,ss(4.31,4.36,action.t),action.arch);
+    const recovery=ss(4.14,4.265,action.t)*ss(4.995,4.82,action.t);
+    shoulderPlumes(action.load*ss(.89,.65,action.t),lift+recovery+action.arch*(.60+.38*ss(3.28,3.73,action.t)),ss(4.31,4.36,action.t),action.arch);
     strokeFeathers(action);
   }
   scene.updateMatrixWorld();
@@ -3603,8 +4080,11 @@ function frame(){
     flexSkin??=jointSkin();
     flexSkin(true);
   }else if(flexSkin) flexSkin(false);
+  if(action&&!legFeathers) legFeathers=legPlumage();
+  if(legFeathers) legFeathers(action);
   for(const l of layers) l.update(dt,env);
   shellU.uStretch.value=action?.arch||0;
+  if(action?.chin) shellU.uChin.value.copy(action.chin);
   shellU.uFluff.value=ss(.26,.93,puffCur);
   shellU.uOff.value=0.014+0.031*puffCur;
   for(const side of sides) wings[side].update(dt);
@@ -3628,15 +4108,29 @@ function frame(){
 const skelView=devMode&&new URLSearchParams(location.search).get('skel')==='1';
 if(skelView){
   const wire=new THREE.MeshBasicMaterial({color:0x8a8f99,wireframe:true,transparent:true,opacity:.18,depthWrite:false});
+  // Neck1 is the base of a single path. In front projection its
+  // return bend doubles back on itself. Show the direction on each link.
+  if(neck.length!==14 || neck.some((b,i)=>b!==bones['Neck'+(i+1)]))
+    throw Error('Expected one 14-link path from Trunk to Skull');
+  const cervical=[...neck,bones.Skull];
+  const segments=new THREE.InstancedMesh(new THREE.CylinderGeometry(.004,.010,1,8),
+    new THREE.MeshBasicMaterial({depthTest:false,depthWrite:false,transparent:true}),neck.length);
+  const neckColor=i=>new THREE.Color(0xa02e10).lerp(new THREE.Color(0xffb420),i/neck.length);
+  neck.forEach((b,i)=>segments.setColorAt(i,neckColor(i)));
+  segments.frustumCulled=false;
+  segments.renderOrder=21;
+  scene.add(segments);
   const strip=()=>bird.traverse(o=>{
     if(!o.isMesh||o.material===wire) return;
-    if(o.isInstancedMesh||o.material.uniforms?.uLayer){ o.visible=false; return; }
+    if(o.isInstancedMesh||o.material.uniforms?.uLayer||o.name==='BreechesL'){ o.visible=false; return; }
     o.material=wire;
   });
-  const tint=n=>/^Ruff/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
+  const tint=n=>/^(Ruff|FaceFrame|FanBed)/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|WingDigit|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
   const links=skeleton.bones.filter(b=>b.parent?.isBone&&tint(b.name)!==null);
-  const lpos=new Float32Array(links.length*6), lcol=new Float32Array(links.length*6);
-  links.forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });
+  // Show the end of the bone inside the rump separately from the fan's emergence.
+  const ends=[bones.Pygostyle];
+  const lpos=new Float32Array((links.length+ends.length)*6), lcol=new Float32Array(lpos.length);
+  links.concat(ends).forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });
   const lgeo=new THREE.BufferGeometry();
   lgeo.setAttribute('position',new THREE.BufferAttribute(lpos,3));
   lgeo.setAttribute('color',new THREE.BufferAttribute(lcol,3));
@@ -3644,14 +4138,31 @@ if(skelView){
   lines.renderOrder=20; lines.frustumCulled=false; scene.add(lines);
   const joints=skeleton.bones.filter(b=>tint(b.name)!==null);
   const dots=new THREE.InstancedMesh(new THREE.SphereGeometry(.018,10,8),new THREE.MeshBasicMaterial({depthTest:false,transparent:true}),joints.length);
-  joints.forEach((b,i)=>dots.setColorAt(i,new THREE.Color(tint(b.name))));
-  dots.renderOrder=21; dots.frustumCulled=false; scene.add(dots);
+  const order=joints.map(b=>cervical.indexOf(b));
+  joints.forEach((b,i)=>dots.setColorAt(i,order[i]<0 ? new THREE.Color(tint(b.name)) : neckColor(order[i])));
+  dots.renderOrder=22; dots.frustumCulled=false; scene.add(dots);
   const a=new V3(), q=new THREE.Quaternion(), m=new THREE.Matrix4(), one=new V3(1,1,1);
+  const link=new V3(), scale=new V3(), small=new V3(.66,.66,.66), up=new V3(0,1,0);
   const draw=()=>{
     strip();
     links.forEach((b,i)=>{ a.setFromMatrixPosition(b.parent.matrixWorld).toArray(lpos,i*6); a.setFromMatrixPosition(b.matrixWorld).toArray(lpos,i*6+3); });
+    ends.forEach((b,i)=>{
+      const start=(links.length+i)*6;
+      a.setFromMatrixPosition(b.matrixWorld).toArray(lpos,start);
+      a.fromArray(b.userData.tip).applyMatrix4(b.matrixWorld).toArray(lpos,start+3);
+    });
     lgeo.attributes.position.needsUpdate=true;
-    joints.forEach((b,i)=>dots.setMatrixAt(i,m.compose(a.setFromMatrixPosition(b.matrixWorld),q,one)));
+    neck.forEach((b,i)=>{
+      a.setFromMatrixPosition(b.matrixWorld);
+      link.setFromMatrixPosition(cervical[i+1].matrixWorld).sub(a);
+      scale.set(1,link.length(),1);
+      a.addScaledVector(link,.5);
+      q.setFromUnitVectors(up,link.normalize());
+      segments.setMatrixAt(i,m.compose(a,q,scale));
+    });
+    segments.instanceMatrix.needsUpdate=true;
+    q.identity();
+    joints.forEach((b,i)=>dots.setMatrixAt(i,m.compose(a.setFromMatrixPosition(b.matrixWorld),q,order[i]<0?one:small)));
     dots.instanceMatrix.needsUpdate=true;
   };
   const render=renderer.render.bind(renderer);

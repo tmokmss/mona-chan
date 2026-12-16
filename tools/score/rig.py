@@ -493,7 +493,7 @@ def tail_checks(info, faces, bones, bind, posed, fan):
         xyz = array(data['vertices']['Rectrices']).reshape(len(names), -1, 3)
         matrices = np.array(data['transforms']).reshape(-1, 4, 4).transpose(0, 2, 1)
         plane = matrices[bones.index('Pygostyle'), :3, :3] @ axes.T
-        tip = np.array(data['pygostyleTip'])
+        tip = np.array(data.get('fanSocket', data['pygostyleTip']))
         xy = (xyz - tip) @ plane
         # Midpoints of the dorsal/ventral rachis vertices at each station.
         shafts = xyz.reshape(len(names), 2, -1, cols, 3)[:, :, :, cols//2].mean(axis=1)
@@ -509,7 +509,7 @@ def tail_checks(info, faces, bones, bind, posed, fan):
     tangent = np.diff(lines[ids], axis=1)
     direction = np.arctan2(tangent[..., 0], tangent[..., 1])
     gaps = np.degrees(np.diff(np.unwrap(direction, axis=1), axis=0))
-    radius = np.linalg.norm(roots - posed['pygostyleTip'], axis=1)
+    radius = np.linalg.norm(roots - posed.get('fanSocket', posed['pygostyleTip']), axis=1)
     result = {
         **shaft_shape(shell[ids], shafts[ids], cols),
         'root_radius': float(radius.max()),
@@ -543,6 +543,32 @@ def tail_checks(info, faces, bones, bind, posed, fan):
     result['flags'] = flags
     return result, roots
 
+
+
+def envelope_edges(shell, rest, w):
+    """One continuous collar-to-rump contour with the cut ends excluded."""
+    edges = np.unique(
+        np.sort(np.vstack([shell[:, [i, (i + 1) % 3]] for i in range(3)]), axis=1), axis=0
+    )
+    body = np.zeros(len(rest), bool)
+    body[shell[(w < 0.94) & (rest[shell, 2].mean(axis=1) > -0.43)]] = True
+    return edges, body[edges].all(axis=1)
+
+
+def outline_changes(points, rest, edges, eligible, matrix, height):
+    """Compare with rest in the exact same camera and trunk frame."""
+    contour = outline(points, edges, eligible, matrix, height)
+    reference = outline(rest, edges, eligible, matrix, height)
+    for flag in contour:
+        centre = np.mean(flag['xy'], axis=0)
+        flag['in_rest'] = any(
+            f['kind'] == flag['kind']
+            and np.linalg.norm(np.mean(f['xy'], axis=0) - centre) < 0.08 * height
+            and f.get('fraction', 0) + 0.09 >= flag.get('fraction', 0)
+            and f.get('angle', 0) + 8 >= flag.get('angle', 0)
+            for f in reference
+        )
+    return contour
 
 
 class Review:
@@ -604,14 +630,7 @@ class Review:
             folder, np.vstack([parts['trunk'], parts['neck']]), self.source, array(topo['sculpt'])
         )
         self.depth0 = self.clearance(rest, neutral)
-        # Use the continuous contour through the collar and rump, then
-        # restrict reported runs to the body, away from the cut ends.
-        self.edges = np.unique(
-            np.sort(np.vstack([shell[:, [i, (i + 1) % 3]] for i in range(3)]), axis=1), axis=0
-        )
-        body = np.zeros(len(rest), bool)
-        body[shell[(w < 0.94) & (z > -0.43)]] = True
-        self.eligible = body[self.edges].all(axis=1)
+        self.edges, self.eligible = envelope_edges(shell, rest, w)
 
     def positions(self, sample):
         return np.vstack([array(sample['vertices'][k]) for k in self.surfaces]).astype(float)
@@ -762,22 +781,10 @@ class Review:
             bg.paste(im, mask=im.getchannel('A'))
             draw = ImageDraw.Draw(bg)
             height = SIZE * self.height / data['span']
-            contour = outline(p, self.edges, self.eligible, m, height)
-            # Natural straight sections of the back and the two shallow
-            # thigh creases at rest are useful controls. Compare in this
-            # camera, including a mid-hop camera, rather than world axes.
-            ref = outline(self.rest, self.edges, self.eligible, m, height)
+            contour = outline_changes(p, self.rest, self.edges, self.eligible, m, height)
             for flag in contour:
-                before = [f for f in ref if f['kind'] == flag['kind']]
-                xy = np.array(flag['xy'])
-                existing = any(
-                    np.linalg.norm(np.mean(f['xy'], axis=0) - xy.mean(axis=0)) < 0.08 * height
-                    and f.get('fraction', 0) + 0.09 >= flag.get('fraction', 0)
-                    and f.get('angle', 0) + 8 >= flag.get('angle', 0)
-                    for f in before
-                )
-                flag['in_rest'] = existing
-                if not existing:
+                if not flag['in_rest']:
+                    xy = np.array(flag['xy'])
                     draw.line([tuple(pt) for pt in xy], fill=COLORS[flag['kind']], width=5)
                     flags.append(flag['kind'] + ' ' + view)
             for kind, points in markers:
@@ -912,9 +919,10 @@ def main():
     src = src.replace(
         'poseBill=makeMouth(billGeometry,', 'window.rigBill=billGeometry;poseBill=makeMouth(billGeometry,'
     )
-    src = src.replace(
-        'window.__cam=camera;', (HERE / 'rig_capture.js').read_text() + '\nwindow.__cam=camera;'
-    )
+    capture = (HERE / 'rig_capture.js').read_text()
+    if args.scratch:
+        capture = (HERE / 'digit_contact.js').read_text() + '\n' + capture
+    src = src.replace('window.__cam=camera;', capture + '\nwindow.__cam=camera;')
     errors = []
     report = {
         'units': 'GLB units, degrees, volume and area relative to rest in percent',
@@ -929,7 +937,7 @@ def main():
             'silhouette': 'Body envelope projected without appendages. Only new or worsened runs flagged.',
             'sdf': 'Trunk field transported by nearest patch. Extra depth discounts rest contact.',
             'limits': 'Advisory excursions from bind. Skull orientation measured in the trunk frame.',
-            'tail_motion': 'Posed shell vs bone, shaft gaps along the rachis, and outer covert yaw relative to outer rectrix. Ledges measured beyond folded width in the tail plane.',
+            'tail_motion': 'Posed shell vs bone at the feather socket, shaft gaps along the rachis, and outer covert yaw relative to outer rectrix. Ledges measured beyond folded width in the tail plane.',
             'shaft_deviation': 'Farthest 3D shaft midpoint from its root-tip line.',
             'shape_error': 'Maximum shell displacement vs Tail0 after rigid shaft alignment.',
             'root_body_gap': 'Distance to nearest posed rump triangle, maximum across all roots.',
@@ -1010,6 +1018,20 @@ def main():
                 measured_sweeps=sum(s['samples'] > 0 for s in stats['strokes']),
                 max_landmark_gap=max(s['max_gap'] for s in stats['strokes']),
             )
+            report['method']['solid'] = (
+                'Both feet at every tick. Intersect the skinned pad, toe and claw triangles with '
+                'the posed plumage, flank and rump mesh. Test containment of their vertices and '
+                'all eight claw endpoints. Test both moving bill shells for crossings separately. '
+                'Depth is the greatest interior probe distance to skin. '
+                'Tangency and contact with loose feathers outside this solid are allowed.'
+            )
+            solid = stats['solid']
+            solid['flags'] = []
+            if not solid['ticks'] or solid['ticks'] != stats['ticks']:
+                solid['flags'].append('incomplete digit check')
+            if solid['failed_ticks']:
+                solid['flags'].append('digit penetration')
+            print('Solid contact', solid['failed_ticks'], 'ticks, max depth', solid['max_depth'], solid['flags'])
             stats['foot'] = orientation_checks(stats['strokes'])
             print('Foot orientation', stats['foot'].get('worst'), stats['foot']['flags'])
             report['scratch'] = stats
@@ -1024,6 +1046,10 @@ def main():
         sheet(rows[len(poses) + 1 :], out / 'rig-motions.png')
     if errors:
         raise RuntimeError(errors)
+    if args.scratch and report['scratch']['solid']['flags']:
+        # A complete report with a failed hard gate is distinct from an
+        # exception or an interrupted capture. The search can try another.
+        raise SystemExit(3)
 
 
 if __name__ == '__main__':

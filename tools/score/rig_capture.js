@@ -82,7 +82,9 @@ function footOrientation(point) {
 
 // Check the complete sweep at sub-frame resolution, even between
 // expensive mesh snapshots. Measure the solved chain, after skinning.
+let digitCheck;
 function sampleRake() {
+  digitCheck.tick();
   const stats=window.scratchStats;
   stats.ticks++;
   stats.max_slip=Math.max(stats.max_slip,standingSlip());
@@ -103,7 +105,9 @@ function sampleRake() {
 function advance(action,steps) {
   if (action==='scratch') {
     scratchButton.click();
+    digitCheck=digitContact();
     window.scratchStats={
+      solid:digitCheck.stats,
       ticks:0, max_slip:0,
       strokes:sweepTimes.map(t=>({outward_s:+t.toFixed(6), samples:0, max_gap:0})),
     };
@@ -170,6 +174,10 @@ window.rigSample = (action,steps,size,span) => {
   const tail=surfaces.Rectrices;
   const pygostyleTip=new V3(...bones.Pygostyle.userData.tip)
     .applyMatrix4(bones.Pygostyle.matrixWorld).applyMatrix4(inv).toArray();
+  // The bone ends inside the abdomen. Measure exposed feather roots
+  // against their emergence plane, and retain the actual bony tip.
+  const bed=bones.FanBed||bones.Pygostyle;
+  const fanSocket=new V3(...bed.userData.tip).applyMatrix4(bed.matrixWorld).applyMatrix4(inv).toArray();
   const tips=tail.userData.tips.map(i=>tail.getVertexPosition(i,v)
     .applyMatrix4(tail.matrixWorld).applyMatrix4(inv).x);
   const fanWidth=Math.max(...tips)-Math.min(...tips);
@@ -206,7 +214,7 @@ window.rigSample = (action,steps,size,span) => {
       clip:close.projectionMatrix.clone().multiply(close.matrixWorldInverse).multiply(body.matrixWorld).elements,
     };
   }
-  return {vertices,visible,transforms,angles,points,views,join,fanWidth,pygostyleTip,pinError,clawGap,bill:encode(new Float32Array(bill)),
+  return {vertices,visible,transforms,angles,points,views,join,fanWidth,pygostyleTip,fanSocket,pinError,clawGap,bill:encode(new Float32Array(bill)),
     head:skullRotation.toArray(),blink:blink.closed,puff:env.loft,
-    neckResidual:skullPoint.distanceTo(joints[6])};
+    neckResidual:skullPoint.distanceTo(new V3().setFromMatrixPosition(headG.matrixWorld).applyMatrix4(inv))};
 };

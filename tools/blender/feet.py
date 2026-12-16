@@ -93,15 +93,27 @@ def feet(rig, meta):
     for side, sg, E in zip(('R', 'L'), (-1, 1), np.array(meta['legRoots'])):
         F = E+[sg*(dx+.011), dy-.014, dz-.003+.032*sg]
         F[1] = wood(F[2])+.031
-        hip = np.array([sg*.128, -.085, .028])
-        knee = np.array([sg*.186, -.239, .308])
-        hock = mix(E, F, .17)+[sg*.005, 0, -.018]
+        # Fit both legs with equal bone lengths. The rail fixes F, with
+        # the two pads at different depths. Project the hock onto the
+        # shank sphere and the knee onto the femur/shin intersection.
+        hip = rig.hip+[sg*.118*rig.height, 0, 0]
+        length = .33*rig.height
+        aft = np.array([sg*.171, -.511, .077])
+        hock = F+unit(aft-F)*length
+        axis = unit(hock-hip)
+        d = np.linalg.norm(hock-hip)
+        along = (d*d+(.93**2-1.53**2)*length**2)/(2*d)
+        pole = np.array([sg*.233, -.029, .352])-hip
+        sideway = unit(pole-axis*(axis@pole))
+        knee = hip+along*axis+np.sqrt((.93*length)**2-along**2)*sideway
         shin = mix(E, F, .66)+[-sg*.007, .008, -.015]
         femur = rig.bone('Femur'+side, 'Pelvis', hip, knee)
         tibia = rig.bone('Tibiotarsus'+side, femur, knee, hock)
         shank = rig.bone('Tarsus'+side, tibia, hock, F)
         pad = rig.bone('Pad'+side, shank, F, F+[0, -.005, .042])
-        ankle = arc_path([mix(E, F, -.42), E, hock, shin, F, F+[sg*.009, -.009, .041]])
+        # Keep the surface landmarks of the scaly part at the perch.
+        heel = mix(E, F, .17)+[sg*.005, 0, -.018]
+        ankle = arc_path([mix(E, F, -.42), E, heel, shin, F, F+[sg*.009, -.009, .041]])
 
         def leg(t):
             # Turn the hidden end back towards the knee. Keep the exposed
@@ -112,9 +124,11 @@ def feet(rig, meta):
             a, b = .332, .405
             u = np.clip((t[:, None]-a)/(b-a), 0, 1)
             start = mix(knee, hock, .03+2.57*a)
-            end = ankle(np.array([b]))[0]
+            end = mix(hock, F, .055)
             arc = mix(mix(start, hock, u), mix(hock, end, u), u)
-            return np.where(t[:, None]<a, line, np.where(t[:, None]>b, ankle(t), arc))
+            ramp = np.clip((t[:, None]-b)/(.93-b), 0, 1)
+            distal = mix(mix(end, F, ramp), ankle(t), ease(.68, .92, t[:, None]))
+            return np.where(t[:, None]<a, line, np.where(t[:, None]>b, distal, arc))
 
         # The thigh ends inside the flank. The shin, not the feather
         # envelope, follows the hock as the foot comes over the wing.
