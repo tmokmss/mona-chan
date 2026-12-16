@@ -2767,28 +2767,32 @@ function wingFeathers(side,flank){
   function dressArm(rake,amount,tucked){
     armSkin.visible=!!scratch && amount>.2;
     if(!armSkin.visible) return;
-    const elbow=point(carpus);
-    const start=point(shoulder).clone();
-    const top=sampleScapular(new V3(),1).lerp(sampleScapular(temp,4),.4);
-    const end=top.clone().lerp(sampleScapular(temp,1,.55),rake ? .91 : .64);
-    start.z-=.215;
-    // As the lifted leg settles, tuck the shoulder plumage beneath
-    // the mantle. Let it rise again before the recovery beat.
-    start.y+=.084-.122*tucked;
-    start.x+=sign*(.045-.038*tucked);
-    const center=elbow.clone().lerp(top,.55);
-    center.z-=rake ? .067 : .138;
-    center.y+=.069-.105*tucked;
+    const start=point(shoulder).clone(), center=new V3(), end=new V3();
     if(rake){
-      end.x-=sign*.079;
-      end.z+=.045;
-      center.y+=.051;
+      // When the toes come up, let the upper arm settle beneath
+      // the coverts. Raise it back up as the foot comes out.
+      start.z-=.215;
+      start.y+=.084-.122*tucked;
+      start.x+=sign*(.045-.038*tucked);
+      const top=sampleScapular(end,1).lerp(sampleScapular(temp,4),.4);
+      center.lerpVectors(point(carpus),top,.55);
       center.x-=sign*.078;
+      center.y+=.120-.105*tucked;
+      center.z-=.067;
+      end.lerp(sampleScapular(temp,1,.55),.91);
+      end.x-=sign*.056;
+      end.y+=.008;
+      end.z+=.045;
     }else{
-      center.x-=sign*.055;
-      center.y+=.039;
-      end.y+=.01;
-      end.z-=.044;
+      // On recovery the coverts spread. Follow their outer row so
+      // the mantle tapers into the open wing all the way to the wrist.
+      start.x+=sign*.048;
+      start.y+=.087;
+      start.z-=.225;
+      sampleScapular(end,6,.43);
+      center.lerpVectors(start,end,.49);
+      center.y-=.024;
+      center.z-=.023;
     }
     const attr=armGeo.attributes.position;
     for(let i=0;i<=armRows;i++){
@@ -2800,8 +2804,8 @@ function wingFeathers(side,flank){
       const a=Math.sqrt(Math.max(0,1-(2*u-1)**2))*ss(.2,.9,amount);
       for(let j=0;j<sections;j++){
         const v=j*2*Math.PI/sections;
-        const k=a*(1+.021*Math.cos(9*v+3*u));
-        radius.copy(c).addScaledVector(cross,k*(rake ? .129 : .117)*Math.cos(v)).addScaledVector(up,(rake ? .119 : .169)*k*Math.sin(v));
+        const k=a*(rake ? 1 : 1.21-.71*u)*(1+.021*Math.cos(9*v+3*u));
+        radius.copy(c).addScaledVector(cross,k*(rake ? .129 : .066)*Math.cos(v)).addScaledVector(up,(rake ? .119 : .124)*k*Math.sin(v));
         attr.setXYZ(i*sections+j,radius.x,radius.y,radius.z);
       }
     }
@@ -3161,7 +3165,9 @@ function jointSkin(){
       tint.needsUpdate=true;
     }
     if(!on){if(modified) P.needsUpdate=true; modified=false;return;}
-    const amount=scratch ? ss(.28,.91,mesh.morphTargetInfluences[1])*ss(4.56,4.41,scratch.time) : 0;
+    // The pad rounds only as the toes curl at the face. Its shape
+    // is independent of how far the shin extends during the lift.
+    const amount=scratch ? scratchWindow('reach',scratch.time)*ss(4.56,4.41,scratch.time) : 0;
     if(amount){
       for(let j=0;j<hues.length;j+=4){
         const i=hues[j];
@@ -3438,6 +3444,9 @@ function scratchBody(a){
   pelvis.position.add(postureOffset().sub(pose.position).applyQuaternion(pelvis.quaternion));
   plant('R',load*(.26+.74*arch)+.22*settled);
   const free=scratchWindow('free',t-.163*ss(4.15,4.33,t));
+  // Open the proximal skin as the body leans, before the foot leaves
+  // its grip. Keep it extended until the breast settles on recovery.
+  asset('Feet').morphTargetInfluences[1]=Math.max(free,.41*ss(.015,.148,t)*ss(4.974,4.728,t));
   if(!free){ plant('L'); return; }
 
   const lift=scratchWindow('lift',t), reach=scratchWindow('reach',t);
@@ -3543,9 +3552,6 @@ function scratchBody(a){
     const nail=bones.Claw1L;
     nail.quaternion.slerp(base.invert().multiply(align(nail,claw)),active);
   }
-  // The shin stays extended from lift through the balancing beat.
-  const leaving=ss(4.175,4.245,t)*ss(4.555,4.451,t);
-  asset('Feet').morphTargetInfluences[1]=.28*free+.72*THREE.MathUtils.lerp(active,free,leaving);
   const pole=bones.TibiotarsusL.position.clone().normalize().lerp(new V3(-.36,-.96,.52),active);
   placeLeg('L',foot,shank,pole,rot);
   // As the toes flex back over the hock, share the twist along the
