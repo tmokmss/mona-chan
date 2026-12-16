@@ -1,22 +1,22 @@
 """Compare one button motion with a privately tracked clip. No frame matching.
 
 Point weights and provisional tolerances for a 100-point scale
-  45 aligned RMS + 10 excursion peaks: most of the score is where the bird
-  moves. Split each landmark's share between its two coordinates. Give head
-  attitude extra weight because the claw can hit a badly oriented head.
-  15 unwarped boundary timing: a good shape at the wrong time still costs.
-  15 stroke rhythm: 40% rate, 40% interval scatter, 20% count. This uses
-  event timestamps because the track undersamples the fast sweeps.
-  15 smoothness: equal parts jerk spectral shape and power at shared bandwidth.
-If no events are annotated, redistribute rhythm points proportionally.
-Half credit at one RMS scale: .10 H or 15 degrees (8 for gape), 1.5x
-these scales for peaks, 80 ms per boundary, 10% for rate/count and half
-the target SD for scatter. For timing report the raw offsets too, but
-score relative to onset to ignore a constant clip offset. After alignment
-use anti-aliased model positions on the reference time grid for RMS and
-jerk. Compare native peaks over the same observed spans so a fast spike
-cannot disappear in downsampling. Native power above the track Nyquist
-is diagnostic only. No video measurement can validate it.
+For scratching the weighted geometric mean gives 34% to aligned RMS,
+8% to extrema, 10% to phase timing, 18% to rhythm and 30% to jerk.
+The latter two together test the repeated action. A single reach and
+release should earn little credit if the working foot or head never moves.
+Rate, interval scatter and count must all agree. Use the measured event
+times for cadence. In the interior of the stroke phase sample the rig
+at the video's observation times to compare sampled jitter, including
+aliases. An apparent 12 Hz trace cannot identify a true 18 Hz frequency.
+Compare spectral shape times power agreement, equally across toe, skull
+and tip. The other channels include hand-interpolated angles and retain
+their RMS and peak weights. Keep native peaks and high-band diagnostics.
+For other actions retain the original additive 45/10/15/15 trajectory,
+peak, timing and smoothness weights, normalized over available terms.
+Half credit at .10 H or 15 degrees RMS (8 for gape), 1.5x these scales
+for peaks, 80 ms per boundary, 10% for rate/count and half the target SD
+for scatter. Timing excludes a global shift. Raw offsets remain visible.
 Mechanics gate review separately. Never treat this number as approval.
 
 Another action can use --track CSV --plan JSON. Use the same column names
@@ -48,6 +48,7 @@ ROOT = HERE.parents[1]
 PRIVATE = ROOT / "ref/scratch"
 HZ = 240
 WEIGHTS = {"rms": 45, "peaks": 10, "timing": 15, "rhythm": 15, "smoothness": 15}
+SCRATCH_WEIGHTS = {"rms": 34, "peaks": 8, "timing": 10, "rhythm": 18, "smoothness": 30}
 CHANNELS = {
     "toe_x_H": 1,
     "toe_y_H": 1,
@@ -255,7 +256,13 @@ SCRATCH = {
         {"name": "wing down", "signal": "arm", "above": 0.0001},
         {"name": "reach", "signal": "pad_x_H", "above": 0.40},
         {"name": "strokes", "label": "chin up", "signal": "gap", "below": 0.06},
-        {"name": "release", "label": "lower", "signal": "gap", "above": 0.06},
+        {
+            "name": "release",
+            "label": "lower",
+            "signal": "gap",
+            "above": 0.06,
+            "sustain": 0.1,
+        },
         {
             "name": "recovery",
             "label": "rebalance",
@@ -295,6 +302,11 @@ def phase_times(track, plan):
             ok = values > rule["above"] if "above" in rule else values < rule["below"]
         else:
             ok = track["phase"] == rule.get("label", rule["name"])
+        # An outward sweep can clear the jaw by more than the contact
+        # radius. Mark the first sample of a sustained departure only.
+        if rule.get("sustain"):
+            n = round(rule["sustain"] / np.median(np.diff(track["time"])))
+            ok = np.convolve(np.pad(ok, (0, n - 1)), np.ones(n), mode="valid") == n
         candidates = track["time"][
             ok & (track["time"] > (times[-1] if times else -np.inf))
         ]
@@ -350,19 +362,18 @@ def rhythm_score(a, b):
     )
 
 
-def jerk(x, fs):
-    # Third finite differences in physical units. Keep only shared
-    # frequencies up to 1/3 the track rate (10 Hz for the scratch).
+def jerk(x, fs, strokes=False):
+    # Third differences in physical units. Exclude the Nyquist bin.
     j = np.diff(x, n=3) * fs**3
     f, p = signal.welch(
         j, fs, nperseg=min(len(j), round(fs)), nfft=round(fs), detrend=False
     )
-    keep = (f > 0) & (f <= fs / 3)
+    keep = (f > 0) & ((f < fs / 2) if strokes else (f <= fs / 3))
     return p[keep] * (f[1] - f[0])
 
 
-def smoothness(a, b, fs):
-    p, q = jerk(a, fs), jerk(b, fs)
+def smoothness(a, b, fs, strokes=False):
+    p, q = jerk(a, fs, strokes), jerk(b, fs, strokes)
     x, y = p.sum(), q.sum()
     # Bhattacharyya overlap detects concentrated periodic power. Power
     # ratio separately catches jitter or over-damping with a similar shape.
@@ -372,7 +383,8 @@ def smoothness(a, b, fs):
         shape = np.sqrt((p / x) * (q / y)).sum()
         power = half(np.log2(y / x), 2.0)
     return {
-        "score": 50 * (shape + power),
+        "score": 100 * shape * power if strokes else 50 * (shape + power),
+        "power_match": power,
         "overlap": shape,
         "reference_power": p.tolist(),
         "model_power": q.tolist(),
@@ -453,6 +465,12 @@ def compare(ref, model, rt, mt, names, events=None):
         raise ValueError("Use a uniformly sampled reference track")
     offsets = mt - rt
     timing = offsets - offsets[0]
+    repeated = events is not None and "strokes" in names and "release" in names
+    if repeated:
+        lo = rt[names.index("strokes")] + 0.12
+        hi = rt[names.index("release")] - 0.12
+        interior = (ref["time"] >= lo) & (ref["time"] <= hi)
+        query = ref["time"] + np.interp(ref["time"], rt, mt - rt)
     report = {
         "phases": [
             {
@@ -465,7 +483,9 @@ def compare(ref, model, rt, mt, names, events=None):
             for k, x, y, z in zip(names, rt, mt, timing)
         ],
         "reference_hz": fs,
-        "jerk_frequencies_hz": list(range(1, fs // 3 + 1)),
+        "jerk_frequencies_hz": list(
+            range(1, (fs + 1) // 2 if repeated else fs // 3 + 1)
+        ),
         "channels": {},
     }
     curves = {}
@@ -477,6 +497,12 @@ def compare(ref, model, rt, mt, names, events=None):
         mask = np.isfinite(a)
         if not np.isfinite(b[mask]).all():
             raise ValueError(f"Missing model samples in {k}")
+        # The tracked toe is a snapshot. Filtering just the model
+        # before observing it removes the sweeps present in the video.
+        if repeated and (
+            len(model["time"]) != len(query) or not np.allclose(model["time"], query)
+        ):
+            b[interior] = np.interp(query[interior], model["time"], model[k])
         curves[k] = b
         u, v = a[mask], b[mask]
         rms = np.sqrt(np.mean((u - v) ** 2))
@@ -486,8 +512,12 @@ def compare(ref, model, rt, mt, names, events=None):
         peak = max(abs(u.min() - low), abs(u.max() - high))
         scale = 0.10 if k.endswith("_H") else 8 if k == "bill_gape_deg" else 15
         # Never differentiate across missing samples. Use the longest measured run.
-        segment = longest_run(mask)
-        spec = smoothness(a[segment], b[segment], fs) if len(segment) >= fs else None
+        segment = longest_run(mask & interior if repeated else mask)
+        spec = (
+            smoothness(a[segment], b[segment], fs, repeated)
+            if len(segment) >= fs
+            else None
+        )
         report["channels"][k] = dict(
             samples=len(u),
             rms=rms,
@@ -525,6 +555,40 @@ def compare(ref, model, rt, mt, names, events=None):
     report["score"] = np.average(
         list(parts.values()), weights=[WEIGHTS[k] for k in parts]
     )
+    if repeated:
+        # Each tracked point gets two coordinate votes, independent of
+        # the hand-annotated pose angles and the static wing.
+        activity = [
+            row["jerk"]["score"]
+            for k, row in rows.items()
+            if k.endswith(("_x_H", "_y_H")) and row["jerk"]
+        ]
+        if activity:
+            parts["smoothness"] = np.mean(activity)
+        if b["count"] >= 2:
+            parts["rhythm"] = (
+                100
+                * half(
+                    a["interval_sd_ms"] - b["interval_sd_ms"],
+                    max(2, 0.5 * a["interval_sd_ms"]),
+                )
+                * half(a["rate_hz"] - b["rate_hz"], 0.1 * a["rate_hz"])
+                * half(a["count"] - b["count"], 0.1 * a["count"])
+            )
+        values = np.array(list(parts.values()))
+        report["score"] = (
+            float(
+                np.exp(
+                    np.average(
+                        np.log(values), weights=[SCRATCH_WEIGHTS[k] for k in parts]
+                    )
+                )
+            )
+            if np.all(values > 0)
+            else 0.0
+        )
+        report["jerk_window_s"] = [lo, hi]
+    report["score"] = min(100.0, report["score"])
     return report, curves
 
 
@@ -605,6 +669,18 @@ def parse():
     return args
 
 
+def frozen_control(ref, rt, names, events):
+    """Retain the perfect phase and event annotations but freeze stroke poses."""
+    fixed = {k: v.copy() for k, v in ref.items()}
+    moving = (ref["time"] >= rt[names.index("strokes")]) & (
+        ref["time"] <= rt[names.index("release")]
+    )
+    for k in CHANNELS:
+        if k in fixed:
+            fixed[k][moving] = np.nanmedian(fixed[k][moving])
+    return compare(ref, fixed, rt, rt, names, (events, events))[0]["score"]
+
+
 def training(track, plan, raw, *, scratch=True, camera_fit=None):
     """Freeze registration and the clip clock once for all parameter trials."""
     directory = track.parent
@@ -665,14 +741,21 @@ def training(track, plan, raw, *, scratch=True, camera_fit=None):
             track_window_s=ref["time"][[0, -1]].tolist(),
             source_start_s=start,
             boundary_source=boundary_source,
-            weights=WEIGHTS,
+            weights=SCRATCH_WEIGHTS if scratch else WEIGHTS,
             channel_weights=CHANNELS,
             page_errors=[],
             owner_review_required=True,
         )
         return result, curves, view
 
-    return ref, evaluate, lambda: shifted_control(ref, rt, names, events)
+    # Keep sanity controls out of the search and all hold-out scores.
+    def controls():
+        result = {"shifted_750ms": shifted_control(ref, rt, names, events)}
+        if scratch:
+            result["frozen_strokes"] = frozen_control(ref, rt, names, events)
+        return result
+
+    return ref, evaluate, controls
 
 
 def main():
@@ -686,7 +769,7 @@ def main():
     ref, evaluate, control = training(args.track, plan, raw, scratch=scratch)
     result, curves, view = evaluate(raw)
     if args.sanity:
-        sanity = {"shifted_750ms": control()}
+        sanity = control()
         if scratch:
             bad, _, _ = evaluate(capture(plan, bad=True))
             sanity["level_head_sine"] = {

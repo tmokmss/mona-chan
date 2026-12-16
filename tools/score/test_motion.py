@@ -96,3 +96,33 @@ class MotionTests(unittest.TestCase):
         model = {"time": t, "sweep": 0.03 * np.cos(2 * np.pi * 12 * t)}
         self.assertEqual(len(motion.model_events(model, 0, 1)), 12)
         self.assertEqual(len(motion.model_events(model, 0, 0.98)), 11)
+
+    def test_slow_entry_cannot_hide_frozen_strokes(self):
+        time = np.arange(121) / 30
+        t = np.arange(961) / 240
+        names = ["reach", "strokes", "release", "recovery"]
+        ref = {"time": time, "toe_x_H": 0.08 * np.sin(2 * np.pi * 18 * time)}
+        model = {"time": t, "toe_x_H": 0.08 * np.sin(2 * np.pi * 18 * t)}
+        events = np.cumsum(np.tile([0.045, 0.055, 0.066], 14)) + 0.6
+        result, curves = motion.compare(
+            ref, model, self.rt, self.rt, names, (events, events)
+        )
+        self.assertGreater(result["components"]["smoothness"], 99)
+        # Both are observed snapshots. 18 Hz aliases to 12 in the plot.
+        self.assertGreater(np.std(curves["toe_x_H"][30:55]), 0.05)
+        self.assertLess(motion.frozen_control(ref, self.rt, names, events), 10)
+        self.assertAlmostEqual(motion.shifted_control(ref, self.rt, names, events), 100)
+        unvarying = np.linspace(events[0], events[-1], len(events))
+        bad, _ = motion.compare(
+            ref, model, self.rt, self.rt, names, (events, unvarying)
+        )
+        self.assertLess(bad["score"], result["score"] - 15)
+
+    def test_outward_stroke_is_not_release(self):
+        t = np.arange(240) / 240
+        track = {
+            "time": t,
+            "gap": np.where(((t > 0.3) & (t < 0.35)) | (t >= 0.75), 0.11, 0),
+        }
+        rule = next(p for p in motion.SCRATCH["phases"] if p["name"] == "release")
+        self.assertAlmostEqual(motion.phase_times(track, {"phases": [rule]})[0], 0.75)

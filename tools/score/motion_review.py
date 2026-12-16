@@ -248,7 +248,8 @@ def chart(path, ref, curves, result):
         d,
         1720,
         y,
-        f"Jerk: 1–{result['jerk_frequencies_hz'][-1]} Hz",
+        ("Stroke samples" if "jerk_window_s" in result else "Jerk")
+        + f"   /   1–{result['jerk_frequencies_hz'][-1]} Hz",
         20,
         MUTED,
         False,
