@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -216,11 +217,16 @@ def decide(before, after):
         if b[k]["mean"] < x["mean"] - x["sd"] - 1e-7:
             reasons.append(k)
     for k in ("match_gross", "appeal_gross"):
-        if trial[k]:
+        if trial[k] > base[k]:
             reasons.append(k)
     if trial["unnatural"] > base["unnatural"]:
         reasons.append("unnatural")
     return reasons
+
+
+def merge_blockers(report):
+    """Advancing a private incumbent does not authorize publication."""
+    return [k for k in ("appeal_gross", "match_gross") if report["holdouts"][k]]
 
 
 def log_round(path, n, baseline, candidate, reason):
@@ -229,7 +235,7 @@ def log_round(path, n, baseline, candidate, reason):
             return "no qualified trial"
         h = rep["holdouts"]
         vals = " ".join(f"{k} {v['mean']:.2f}" for k, v in summary(h).items())
-        return f"A {rep['score']:.2f} {vals} gross {h['match_gross']}/{h['appeal_gross']} unnatural {h['unnatural']}"
+        return f"A {rep['score']:.2f} {vals} appeal_gross {h['appeal_gross']}/{len(h['appeal'])} match_gross {h['match_gross']}/{len(h['match'])} unnatural {h['unnatural']}"
 
     outcome = "rejected (" + ", ".join(reason) + ")" if reason else "accepted"
     with path.open("a") as stream:
@@ -289,8 +295,23 @@ def calibrated(args, source, plan, asset, initial):
         np.savez(folder / "full.npz", **motion.capture(plan, source=path.read_text()))
     with np.load(folder / "full.npz") as archive:
         raw = dict(archive)
-    ref, evaluate, _ = motion.training(args.track, plan, raw, scratch=not args.plan)
+    # A structural promotion must not refit the camera to its new poses.
+    camera = args.review / "camera.json"
+    ref, evaluate, _ = motion.training(
+        args.track,
+        plan,
+        raw,
+        scratch=not args.plan,
+        camera_fit=read(camera) if camera.exists() else None,
+    )
     report, curves, view = evaluate(raw)
+    if not camera.exists():
+        save(camera, report["camera"])
+    previous = folder / "motion.json"
+    if previous.exists() and read(previous)["camera"] != report["camera"]:
+        raise ValueError(
+            "The cached render used another camera. Choose a fresh review directory."
+        )
     report["mechanics"] = mechanics(folder, plan, 600)
     if not (folder / "holdouts.json").exists():
         # Repeat deterministic channels independently, including the actual
@@ -460,12 +481,14 @@ def run_round(args, state):
                     after,
                     args,
                 )
+        shutil.copyfile(winner / "pairs.png", folder / "owner/pairs.png")
     save(
         folder / "result.json",
         {
             "before": before,
             "after": after,
             "accepted": accepted,
+            "merge_blockers": merge_blockers(after if accepted else before),
             "reasons": reason,
             "checkpoint": stop,
             "winner": str(winner.relative_to(args.review)),

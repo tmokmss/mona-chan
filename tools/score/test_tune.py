@@ -95,6 +95,25 @@ class TuneTests(unittest.TestCase):
         after["holdouts"]["drawings"] = [77.99] * 3
         self.assertEqual(set(tune.decide(before, after)), {"match", "drawings"})
 
+    def test_gross_counts_are_independent_and_block_merging(self):
+        base = observation()
+        base["holdouts"].update(appeal_gross=3, match_gross=1)
+        candidate = copy.deepcopy(base)
+        candidate["score"] += 1
+        h = candidate["holdouts"]
+        self.assertFalse(tune.decide(base, candidate))
+        h.update(appeal_gross=1, match_gross=2)
+        self.assertEqual(tune.decide(base, candidate), ["match_gross"])
+        h["match_gross"] = 0
+        self.assertFalse(tune.decide(base, candidate))
+        self.assertEqual(tune.merge_blockers(candidate), ["appeal_gross"])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "log.md"
+            tune.log_round(path, 3, base, candidate, [])
+            self.assertIn("appeal_gross 1/3 match_gross 0/3", path.read_text())
+        h["appeal_gross"] = 0
+        self.assertFalse(tune.merge_blockers(candidate))
+
     def test_veto(self):
         base = observation()
         after = copy.deepcopy(base)
