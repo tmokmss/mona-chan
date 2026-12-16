@@ -3054,85 +3054,66 @@ function rangePose(name){
 }
 // One indirect chin scratch. The clock is continuous, independent of
 // display cadence. Each interval ends at the outward flick, not contact.
-const sweepTimes=[50/60];
-for(const beats of [
-  [3,3,2,3,2,3,3,3,3,3,3,3,3,2],
-  [4,3,3,4,3,3,3,3,3,3,3,3,4,3,3,3,3,3,3,3],
-  [4,3,3,4,3,3,3,3,4,3,4,4,4,3,3,3,4,4,3,3,4,4,5,4,4,3,4,4]
-]){
-  for(const n of beats) sweepTimes.push(sweepTimes.at(-1)+n/60);
+const scratchSpec=devMode ? await fetch('model/scratch.json').then(r=>r.json()) : null;
+const sweepTimes=[];
+function configureSweeps({stroke}){
+  const {first,rate,irregularity,intervals60}=stroke;
+  const mean=intervals60.reduce((a,b)=>a+b,0)/intervals60.length;
+  sweepTimes.length=0;
+  sweepTimes.push(first);
+  for(const beats of intervals60){
+    const gap=mean+(beats-mean)*irregularity;
+    sweepTimes.push(sweepTimes.at(-1)+gap/(60*rate));
+  }
+}
+if(scratchSpec) configureSweeps(scratchSpec);
+// Two times specify a ramp, four an eased attack, hold and release.
+function scratchWindow(name,t){
+  const [a,b,c,d]=scratchSpec.windows[name];
+  return ss(a,b,t)*(d===undefined?1:ss(d,c,t));
 }
 function rake(t){
   const i=sweepTimes.findIndex(end=>t<=end);
-  const start=i>0?sweepTimes[i-1]:.77;
+  const {stroke}=scratchSpec;
+  const start=i>0?sweepTimes[i-1]:stroke.start;
   if(i<0 || t<start) return {out:1,touch:0,nod:0,fan:0,drag:0};
   const u=(t-start)/(sweepTimes[i]-start);
-  const out=1-ss(0,.52,u)+ss(.72,1,u);
+  const out=stroke.amplitude*(1-ss(0,stroke.contact[0],u)+ss(stroke.contact[1],1,u));
   const touch=ss(.36,.52,u)*ss(.8,.66,u);
   const nod=ss(.5,.7,u)*ss(.99,.7,u);
   return {out,touch,nod,drag:ss(.45,.77,u)*ss(1,.77,u),fan:Math.sin(2*Math.PI*u)*(.8+.19*Math.sin(i*1.35))};
 }
 
-// Seconds, turn, chin elevation, roll towards the foot, gape, trunk
-// lean, forward pitch. The head rights itself before the wing recovers.
-const scratchKeys=[
-  [0, 0,-12,0,0,0,0],
-  [.19, -18,-22,8,0,6,3],
-  [.31, -4,-18,3,0,11,4],
-  [.48, 8,-21,0,0,16,5],
-  [.63, 15,-20,0,0,15,6],
-  [.70, 35,1,6,0,15,9],
-  [.78, 53,10,37,0,10,11],
-  [.92, 56,15,48,0,20,12],
-  [1.03, 57,21,53,14,20,12],
-  [1.18, 55,19,51,2,18,13],
-  [1.31, 55,23,48,10,18,14],
-  [1.39, 57,21,45,2,18,14],
-  [1.51, 59,20,40,19,18,15],
-  [1.69, 62,12,34,18,15,16],
-  [1.96, 64,19,38,19,19,14],
-  [2.33, 62,17,35,15,16,17],
-  [2.67, 66,14,37,18,18,16],
-  [3.05, 67,7,28,17,17,17],
-  [3.29, 75,-2,16,20,14,17],
-  [3.50, 77,4,17,22,11,18],
-  [3.76, 80,0,16,22,14,17],
-  [3.96, 80,2,12,23,7,18],
-  [4.14, 71,-3,5,19,3,18],
-  [4.2, 66,-5,3,10,5,17],
-  [4.24, 58,-11,1,0,7,16],
-  [4.33, 53,-23,-8,0,-3,18],
-  [4.47, 40,-26,-4,0,-10,23],
-  [4.59, 22,-32,0,0,-6,26],
-  [4.77, 16,-21,0,0,1,17],
-  [5, 0,-12,0,0,0,0]
-];
+const scratchKeys=scratchSpec?.keys;
 function scratchMotion(t){
   let i=1;
   while(i<scratchKeys.length-1 && t>scratchKeys[i][0]) i++;
-  const a=scratchKeys[i-1], b=scratchKeys[i], f=ss(a[0],b[0],t);
+  const {skull:s,jaw,pelvis:hips,wing,ease}=scratchSpec;
+  const a=scratchKeys[i-1], b=scratchKeys[i];
+  const f=ease===1?ss(a[0],b[0],t):THREE.MathUtils.lerp(
+    THREE.MathUtils.clamp((t-a[0])/(b[0]-a[0]),0,1),ss(a[0],b[0],t),ease);
   const [,yaw,pitch,roll,gape,lean,dip]=a.map((v,j)=>v+(b[j]-v)*f);
-  const load=ss(.065,.29,t)*ss(4.50,4.30,t);
-  const drop=ss(.133,.417,t)*ss(4.305,4.25,t);
-  const flare=ss(4.318,4.394,t)*ss(4.66,4.46,t)*(.86+.115*Math.cos(40*(t-4.416)));
-  const flick=ss(4.36,4.54,t)*ss(4.96,4.68,t);
+  const load=scratchWindow('load',t);
+  const drop=scratchWindow('drop',t);
+  const flare=scratchWindow('flare',t)*(wing.flare+wing.flutter*Math.cos(40*(t-4.416)));
+  const flick=scratchWindow('flick',t);
   const r=rake(t), rad=Math.PI/180;
-  const arch=ss(.67,.793,t)*ss(4.29,4.18,t);
-  const bank=(lean+load*(12+6*ss(3,4,t)))*rad;
-  const hold=ss(1.385,1.45,t)*ss(4.24,4.196,t);
-  const open=THREE.MathUtils.lerp(gape,23+1.5*Math.sin(6*t)+r.nod,hold);
-  const late=ss(2.22,3.01,t)*ss(4.206,3.16,t);
+  const arch=scratchWindow('arch',t);
+  const bank=(lean+load*(hips.bank+hips.bankEnd*scratchWindow('bank',t)))*rad;
+  const hold=scratchWindow('hold',t);
+  const open=THREE.MathUtils.lerp(gape,jaw.open+jaw.pulse*Math.sin(6*t)+jaw.nod*r.nod,hold);
+  const late=scratchWindow('late',t);
   const turn=(-8+28*arch-14*ss(1.78,3.68,t)+31*ss(4.18,4.28,t))*load+9*late;
   const lower=5*late+8*ss(3.15,3.83,t)*ss(4.25,4.135,t);
   const unwind=13*ss(4.19,4.27,t)*ss(4.47,4.31,t);
   const face=new THREE.Quaternion().setFromEuler(new THREE.Euler(
     (-pitch-12*Math.cos(roll*rad)+open*.21-r.nod*1.46-9*arch+lower)*rad,
     (yaw+turn+.54*r.fan)*rad,(-.697*roll-5*arch-8*late-unwind-.7*r.nod)*rad,'YXZ'));
-  const relax=ss(3.18,4.23,t);
-  const sweep=ss(.78,1.09,t)*ss(4.13,3.22,t);
-  const up=43.5-4.75*sweep+1.6*r.nod+2.5*ss(.79,1.02,t)*ss(1.54,1.02,t)-6*late-21*relax;
-  const toward=98-2.7*sweep+1.8*Math.sin(t*5)-2*late-4*relax+.48*r.fan;
-  const twist=51-6.6*sweep+5*late+3*ss(1.58,.95,t)-16*relax+.76*r.nod;
+  const relax=scratchWindow('relax',t);
+  const sweep=scratchWindow('sweep',t);
+  const up=s.pitch+s.pitchSweep*sweep+s.nod*r.nod+s.initialLift*scratchWindow('rise',t)+s.pitchLate*late+s.pitchReturn*relax;
+  const toward=s.yaw+s.yawSweep*sweep+1.8*Math.sin(t*5)+s.yawLate*late+s.yawReturn*relax+.48*r.fan;
+  const twist=s.roll+s.rollSweep*sweep+s.rollLate*late+s.rollIn*ss(1.58,.95,t)+s.rollReturn*relax+s.rollNod*r.nod;
   face.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(-up*rad,toward*rad,-twist*rad,'YXZ')),arch);
   return {t,load,drop,flare,flick,r,arch,bank,dip:dip*rad,gape:open*rad,face};
 }
@@ -3144,51 +3125,47 @@ function scratchWing(side,drop,flare){
   const sign=side==='L' ? 1 : -1;
 
   const arm=bones['Humerus'+side], elbow=bones['Ulna'+side], wrist=bones['Hand'+side];
-  arm.rotation.set(-.584*drop-.53*flare-.18*Math.sin(Math.PI*flare),-sign*(.64*drop+.81*flare),sign*.17*flare,'YXZ');
-  elbow.rotation.x=.15*drop+.22*flare;
-  wrist.rotation.x=-.24*drop-.37*flare;
+  const {dropRad:d,flareRad:f}=scratchSpec.wing;
+  arm.rotation.set(d[0]*drop+f[0]*flare-.18*Math.sin(Math.PI*flare),sign*(d[1]*drop+f[1]*flare),sign*f[2]*flare,'YXZ');
+  elbow.rotation.x=d[2]*drop+f[3]*flare;
+  wrist.rotation.x=d[3]*drop+f[4]*flare;
   Object.assign(wings[side],{mode:drop?'scratch':'flare',amount:drop||flare});
 }
 const gripR=bindPoint(bones.PadR), gripL=bindPoint(bones.PadL);
 // Segment directions in the raised pad frame, hallux first,
 // then the three forward toes from the base joint to each claw.
-const rakeDigits=[
-  [[-.11,.657,-1],[-.62,1.,-.45]],
-  [[-.16,-.13,1],[-.094,.145,1],[-.23,.72,1]],
-  [[.01,-.35,1],[.015,-.20,1],[.02,.23,1],[-.24,1.27,1]],
-  [[.267,-.11,1],[.116,-.07,1],[.036,.17,1],[-.32,.33,1],[-.68,.78,1]],
-];
+const rakeDigits=scratchSpec?.foot.digits;
 function scratchBody(a){
   const {t,load,drop,flare,flick,r,arch,bank,dip,face}=a;
   resetPose();
   poseBill(a.gape);
-  pose.rotation.x=PITCH+dip-.262*load-.235*flick;
+  pose.rotation.x=PITCH+dip-scratchSpec.pelvis.dipRad*load-.235*flick;
   pelvis.rotation.z=bank;
-  const swing=ss(4.222,4.298,t)*ss(4.44,4.32,t);
+  const swing=scratchWindow('swing',t);
   pelvis.position.copy(origin).sub(gripR).applyQuaternion(pelvis.quaternion).add(gripR);
-  pelvis.position.x+=(.172+.006*arch)*load-.159*swing;
-  pelvis.position.y-=(.077+.111*arch)*load+.01*swing;
-  bones.Pygostyle.rotation.x=.41*flick;
+  pelvis.position.x+=(scratchSpec.pelvis.shift+.006*arch)*load-.159*swing;
+  pelvis.position.y-=(scratchSpec.pelvis.sink+scratchSpec.pelvis.reachSink*arch)*load+.01*swing;
+  bones.Pygostyle.rotation.x=scratchSpec.tail.flickRad*flick;
   scratchWing('L',drop,flare);
   scratchWing('R',0,flare);
   const trunk=pelvis.quaternion.clone().multiply(pose.quaternion);
-  skullRotation.slerp(trunk.invert().multiply(face),ss(0,.23,t)*ss(5,4.78,t));
-  skullPoint.lerp(new V3(.192,.361,.71),arch);
-  const uncurl=ss(2.45,3.11,t)*ss(4.235,4.06,t);
+  skullRotation.slerp(trunk.invert().multiply(face),scratchWindow('attend',t));
+  skullPoint.lerp(new V3(...scratchSpec.skull.anchor),arch);
+  const uncurl=scratchWindow('uncurl',t);
   skullPoint.y+=.012*uncurl+.039*ss(4.077,4.228,t)*ss(4.36,4.265,t);
   skullPoint.z+=.009*uncurl;
   plant('R',load*(.26+.74*arch));
-  const free=ss(.117,.285,t)*ss(4.396,4.341,t);
+  const free=scratchWindow('free',t);
   if(!free){ plant('L'); return; }
 
-  const lift=ss(.267,.473,t), reach=ss(.696,.773,t);
-  const clear=ss(4.19,4.295,t), land=ss(4.316,4.393,t);
+  const lift=scratchWindow('lift',t), reach=scratchWindow('reach',t);
+  const clear=scratchWindow('release',t), land=scratchWindow('land',t);
   const active=reach*(1-clear);
   const inv=pelvis.quaternion.clone().invert();
   const local=v=>v.sub(pelvis.position).applyQuaternion(inv);
   const foot=local(gripL.clone());
-  foot.lerp(local(new V3(.036,-.485,-.004)),lift);
-  foot.lerp(local(new V3(.506,-.227,.443)),ss(.614,.701,t));
+  foot.lerp(local(new V3(...scratchSpec.foot.lift)),lift);
+  foot.lerp(local(new V3(...scratchSpec.foot.outside)),scratchWindow('around',t));
   // Opposed hallux and three closely gathered forward digits. Aim
   // using the real chain's endpoint after curling the phalanges.
   const curl=free*(1-.8*clear);
@@ -3223,7 +3200,7 @@ function scratchBody(a){
   const rakeDir=new V3(-.15+.021*r.out,.256-.018*r.out,-.008+.008*r.fan)
     .applyQuaternion(inv).setLength(lead.length());
   foot.lerp(tip.sub(rakeDir),reach);
-  foot.lerp(local(new V3(.423,-.477,.424)),clear).lerp(local(gripL.clone()),land);
+  foot.lerp(local(new V3(...scratchSpec.foot.release)),clear).lerp(local(gripL.clone()),land);
   const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
   const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
   shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
@@ -3325,7 +3302,7 @@ const competing=['bSleep','bHop','bYawn','bShake'];
 function advanceScratch(dt){
   if(scratch && preview!=='chin'){
     scratch.time+=dt;
-    if(scratch.time>=5-1e-7){
+    if(scratch.time>=scratchSpec.duration-1e-7){
       scratch=null;
       shoulderPlumes(0,0);
       resetPose();
