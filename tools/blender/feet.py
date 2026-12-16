@@ -1,6 +1,6 @@
 """Swept, skinned passerine legs. Units and axes are those of mona.glb.
 
-Keep the approved centre lines and scutes in the bind pose. The sole is
+Follow the leg bones to the planted toe pads. The sole is
 fitted to the elliptic rail before skinning, never clamped during motion.
 """
 import numpy as np
@@ -81,7 +81,7 @@ def feet(rig, meta):
             # cross product changed sign as the shin folded past its guide.
             lateral = np.array([-1., 0., 0.])
             fixed = unit(lateral-(tangent@lateral)[:, None]*tangent)
-            side = unit(mix(fixed, side, ease(.41, .56, t)[:, None]))
+            side = unit(mix(fixed, side, ease(.366, .46, t)[:, None]))
         up = np.cross(side, tangent)
         a = np.arange(18)[None, :, None]*(np.pi/9)
         w, h, c, offset = paint(t[:, None, None], np.cos(a))
@@ -93,42 +93,34 @@ def feet(rig, meta):
     for side, sg, E in zip(('R', 'L'), (-1, 1), np.array(meta['legRoots'])):
         F = E+[sg*(dx+.011), dy-.014, dz-.003+.032*sg]
         F[1] = wood(F[2])+.031
-        # Fit both legs with equal bone lengths. The rail fixes F, with
-        # the two pads at different depths. Project the hock onto the
-        # shank sphere and the knee onto the femur/shin intersection.
+        # The staggered pads fix the distal ends. Set the hocks one
+        # shaft length away, high enough to fold inside the flanks.
         hip = rig.hip+[sg*.118*rig.height, 0, 0]
         length = .33*rig.height
-        aft = np.array([sg*.171, -.511, .077])
-        hock = F+unit(aft-F)*length
+        hock = np.array([sg*.142, -.407, F[2]])
+        hock[2] -= np.sqrt(length**2-np.sum((hock-F)**2))
         axis = unit(hock-hip)
         d = np.linalg.norm(hock-hip)
         along = (d*d+(.93**2-1.53**2)*length**2)/(2*d)
         pole = np.array([sg*.233, -.029, .352])-hip
         sideway = unit(pole-axis*(axis@pole))
         knee = hip+along*axis+np.sqrt((.93*length)**2-along**2)*sideway
-        shin = mix(E, F, .66)+[-sg*.007, .008, -.015]
         femur = rig.bone('Femur'+side, 'Pelvis', hip, knee)
         tibia = rig.bone('Tibiotarsus'+side, femur, knee, hock)
         shank = rig.bone('Tarsus'+side, tibia, hock, F)
         pad = rig.bone('Pad'+side, shank, F, F+[0, -.005, .042])
-        # Keep the surface landmarks of the scaly part at the perch.
-        heel = mix(E, F, .17)+[sg*.005, 0, -.018]
-        ankle = arc_path([mix(E, F, -.42), E, heel, shin, F, F+[sg*.009, -.009, .041]])
 
         def leg(t):
-            # Turn the hidden end back towards the knee. Keep the exposed
-            # part of the shank and the original arc-length parameterisation.
-            line = mix(knee, hock, (.03+2.57*t)[:, None])
-            # Round the hock over several rings instead of doubling back
-            # where the two straight segments meet.
-            a, b = .332, .405
-            u = np.clip((t[:, None]-a)/(b-a), 0, 1)
-            start = mix(knee, hock, .03+2.57*a)
-            end = mix(hock, F, .055)
+            # Round the hidden hock between two straight links. The
+            # shaft stays coaxial with its bone until it enters the pad.
+            t = t[:, None]
+            a, b = .315, .411
+            start, end = mix(knee, hock, .88), mix(hock, F, .077)
+            u = np.clip((t-a)/(b-a), 0, 1)
             arc = mix(mix(start, hock, u), mix(hock, end, u), u)
-            ramp = np.clip((t[:, None]-b)/(.93-b), 0, 1)
-            distal = mix(mix(end, F, ramp), ankle(t), ease(.68, .92, t[:, None]))
-            return np.where(t[:, None]<a, line, np.where(t[:, None]>b, distal, arc))
+            shin = mix(mix(knee, hock, .03), start, t/a)
+            distal = mix(end, F, (t-b)/(.953-b))
+            return np.where(t<a, shin, np.where(t>b, distal, arc))
 
         # The thigh ends inside the flank. The shin, not the feather
         # envelope, follows the hock as the foot comes over the wing.
@@ -139,12 +131,12 @@ def feet(rig, meta):
             color = mix([.19, .166, .15], np.array([.63, .57, .50]), ease(.21, .8, t))
             return width, width, color*(.85+.08*n), 0
 
-        def corrective(rest, extended, paint, raised_paint, steps, bones, cuts, width, axis=None, shank=False):
-            sweep(extended, steps, raised_paint, bones, cuts, width, axis=axis, shank=shank)
+        def corrective(path, paint, raised_paint, steps, bones, cuts, width, axis):
+            sweep(path, steps, raised_paint, bones, cuts, width, axis=axis, shank=True)
             lifted = points.pop()
             for channel in (colors, triangles, weights):
                 channel.pop()
-            sweep(rest, steps, paint, bones, cuts, width, axis=axis)
+            sweep(path, steps, paint, bones, cuts, width, axis=axis, shank=True)
             return lifted-points[-1]
 
         sweep(breech, 64, down, [femur], [], .236, axis=[1, 0, 0])
@@ -154,8 +146,8 @@ def feet(rig, meta):
             # The tarsus presents a narrow edge to the front. Keep its
             # width, but round out the long sides towards the middle toe
             # and the hallux. Blend back into the hock and the toe fan.
-            r = .017+.002*ease(.73, .88, t)+.005*bump(t-.343, .101)+.012*bump(t-.931, .081)
-            blade = ease(.29, .49, t)*ease(.945, .835, t)
+            r = .017+.002*ease(.73, .88, t)+.005*bump(t-.328, .082)+.012*bump(t-.931, .081)
+            blade = ease(.30, .441, t)*ease(.945, .835, t)
             # Half-depth at the upper, middle and lower bare shaft.
             # Projected depth/width is about 1.7, 2.0 and 1.84.
             depth = .0305+.0043*ease(.475, .625, t)-.0013*ease(.625, .775, t)
@@ -170,12 +162,9 @@ def feet(rig, meta):
             glow = .32+.20*n+.24*lip+.10*ease(-.70, -1, n)
             c = mix(mix(coral, light, glow), sole, .39*fold)
             rim = .00105*lip-.00086*fold
-            tip = ease(1, .945, t)
+            tip = ease(1, .893, t)
             return (w+rim)*tip, (h+rim)*tip, c*(.48+.46*ease(.26, .66, t)), 0
 
-        # The proximal skin tucks back under the flank at rest. Unfold
-        # it along the shin as the hock comes clear of the belly. Store
-        # the small corrective as a shape key, before joint deformation.
         def flexed(t, n):
             w, h, c, _ = scales(t, n)
             # Restore volume at the flexed hock only. The shaft retains
@@ -184,8 +173,8 @@ def feet(rig, meta):
             return w*fill, h*fill, c, 0
 
         # Keep the narrow face aimed forward as each leg splays out.
-        leg_delta = corrective(ankle, leg, scales, flexed, 160, [tibia, shank, pad],
-                               [.38, .915], .067, axis=[0, .24, 1], shank=True)
+        leg_delta = corrective(leg, scales, flexed, 160, [tibia, shank, pad],
+                               [.38, .915], .067, axis=[0, .24, 1])
         flex[side] = (first, leg_delta)
         t = np.linspace(0, 1, 19)
         a, b = np.meshgrid(np.arange(28)*np.pi/14, t*np.pi)
