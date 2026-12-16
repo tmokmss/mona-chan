@@ -3611,7 +3611,10 @@ function legPlumage(){
   }
   // Fine underdown continues inside the longest vanes, including
   // the lift past the wing, when the upper shin is furthest exposed.
-  patch(19,26,(x,t)=>[.5*x,.06+.807*t,-1]);
+  // Continue the flank down over the whole femur, folding over the
+  // proximal shin at the knee. The older leg loft ends in an open ring.
+  patch(20,22,(x,t)=>[.5*x,t,-2]);
+  patch(23,26,(x,t)=>[.5*x,-.08+.947*t,-1]);
   patch(22,40,(x,t)=>[.5*x,.11+t*(.803+.017*Math.sin(7*Math.PI*x)+.016*Math.cos(11*Math.PI*x)),0]);
   for(let row=0;row<3;row++){
     const count=24+row*3;
@@ -3670,7 +3673,8 @@ function legPlumage(){
   // A transported cross-section keeps the plumes from flipping about
   // the shin as it passes from vertical to horizontal.
   const shin=bones.TibiotarsusL, femur=bones.FemurL;
-  const base=bindPoint(shin), tip=bindPoint(bones.TarsusL);
+  const hip=bindPoint(femur), base=bindPoint(shin), tip=bindPoint(bones.TarsusL);
+  const upper=new V3(), bend=new V3(), side=new V3(), up=new V3();
   const frame=palette[skeleton.bones.indexOf(shin)], thigh=palette[skeleton.bones.indexOf(femur)];
   const root=new V3(), hock=new V3(), axis=new V3(), across=new V3(), along=new V3();
   const p=new V3(), n=new V3(), radial=new V3();
@@ -3683,19 +3687,38 @@ function legPlumage(){
     across.set(1,0,0).transformDirection(frame);
     along.crossVectors(axis,across).normalize();
     across.crossVectors(along,axis).normalize();
+    upper.copy(hip).applyMatrix4(thigh);
+    bend.subVectors(root,upper);
+    side.set(1,0,0).transformDirection(thigh);
+    up.crossVectors(bend,side).normalize();
+    side.crossVectors(up,bend).normalize();
     // Fold the plumes back into the belly at the two-foot stance.
     // The neutral key on the leg contains the perched scales.
     const loft=env.loft;
-    const lift=ss(0,.40,asset('Feet').morphTargetInfluences[1]);
+    const flex=asset('Feet').morphTargetInfluences[1];
+    const lift=ss(0,.40,flex), inner=ss(0,.09,flex);
     const raised=scratchWindow('arch',active.t);
     const scale=(.43+.57*raised)*(1+.21*loft);
     for(let i=0;i<verts.length;i++){
       const [co,si,t,layer]=verts[i];
+      if(layer===-2){
+        const u=-.29+1.52*t;
+        const r=(.085+.012*Math.sin(Math.PI*t)-.042*ss(.55,.94,t))
+          *ss(0,.14,t)*ss(1,.89,t)*(1+.08*loft);
+        radial.copy(side).multiplyScalar(co).addScaledVector(up,si);
+        p.copy(upper).addScaledVector(bend,u).addScaledVector(radial,r);
+        // This inner down stays opaque through the last part of the regrip.
+        coverage.setX(i,inner);
+        xyz.setXYZ(i,p.x,p.y,p.z);
+        normal.setXYZ(i,radial.x,radial.y,radial.z);
+        color.setXYZ(i,.175,.169,.16);
+        continue;
+      }
       radial.copy(across).multiplyScalar(co).addScaledVector(along,si);
       const top=ss(.08,.42,t);
       const taper=ss(.444,.915,t);
       const outer=scale*top*(1-.16*ss(.06,-.91,radial.z))*(.125-.101*taper+(layer ? .003+.0033*layer : 0))*(1+.067*Math.sin(12*co+5*t)*si);
-      const radius=layer<0 ? ss(.044,.18,t)*(.04-.026*ss(.72,.864,t)) : outer;
+      const radius=layer<0 ? ss(-.08,.016,t)*(.04-.026*ss(.72,.864,t)) : outer;
       p.copy(root).addScaledVector(axis,t).addScaledVector(radial,radius);
       p.y+=radius*(.085-.208*ss(.61,.91,t));
       if(layer>=0) p.z+=radius*.22;
