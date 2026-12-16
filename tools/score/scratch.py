@@ -50,11 +50,13 @@ window.captureScratch=(ticks, both)=>{
   const jaw=new V3(.053,.317,.977).sub(NP);
   const claw=bones.Claw3L, feet=asset('Feet').geometry;
   let primary=null;
-  const left=asset('FlankL'), lining=asset('LiningL');
+  const left=wings.L.mesh;
   if(left.visible){
-    const v=new V3();
-    for(const i of left.userData.source){
-      const xy=project(skinMesh.getVertexPosition(i,v),skinMesh);
+    const v=new V3(), {vanes,rows,columns}=left.userData;
+    for(const [i,f] of vanes.entries()){
+      if(f.row!=='Primary') continue;
+      const j=((i+1)*rows-1)*columns+Math.floor(columns/2);
+      const xy=project(v.fromBufferAttribute(left.geometry.attributes.position,j),left);
       if(!primary || xy[1]<primary[1]) primary=xy;
     }
   }
@@ -67,16 +69,10 @@ window.captureScratch=(ticks, both)=>{
     hidden=render();
     feet.setDrawRange(0,Infinity);
   } else if(left.visible){
-    const attr=skinGeo.index;
-    const exposed=new Set(left.userData.source);
-    const kept=Array.from(attr.array).filter(i=>!exposed.has(i));
-    const panels=[lining,asset('FlightsL')];
-    const shown=panels.map(m=>m.visible);
-    for(const m of panels) m.visible=false;
-    skinGeo.setIndex(kept);
+    // The mobile feathers now cover an independent, closed flank.
+    left.visible=false;
     hidden=render();
-    skinGeo.setIndex(attr);
-    panels.forEach((m,i)=>m.visible=shown[i]);
+    left.visible=true;
   }
   const visible=layers.map(l=>l.mesh.visible);
   layers.forEach(l=>l.mesh.visible=false);
