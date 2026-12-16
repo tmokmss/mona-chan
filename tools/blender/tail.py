@@ -14,11 +14,11 @@ from feet import ease, unit
 NORMAL = unit(np.array([0., .935, -.355]))
 ALONG = np.array([0., NORMAL[2], -NORMAL[1]])
 ACROSS = np.array([1., 0., 0.])
-PYGOSTYLE = np.array([0., -.281, -.537])
+FAN_BED = np.array([0., -.281, -.537])
 TIP = np.array([0., -.304, -.586])
 LENGTH = .647
-ROOT = (TIP-PYGOSTYLE) @ ALONG
-MID = (TIP-PYGOSTYLE) @ NORMAL
+ROOT = (TIP-FAN_BED) @ ALONG
+MID = (TIP-FAN_BED) @ NORMAL
 # The dorsal rim is also the anchoring curve of the contour feathers.
 RIM_WIDTH, RIM_HEIGHT = .094, .054
 COVER_OFFSET = [.003, .012, .006, .016, .008, .015, .003, .011, .005]
@@ -34,10 +34,10 @@ def tail_bones(rig):
         # do at the follicles. The axis is straight throughout.
         sine = -.51*(start-TIP) @ NORMAL / LENGTH
         axis = np.sqrt(1-sine*sine)*ALONG+sine*NORMAL
-        rig.bone(f'Tail{i}', 'Pygostyle', start, start+LENGTH*axis)
+        rig.bone(f'Tail{i}', 'FanBed', start, start+LENGTH*axis)
     for i in range(9):
         start = TIP+COVER_OFFSET[i]*ALONG+.061*((i-4)/4)*ACROSS
-        rig.bone(f'Covert{i}', 'Pygostyle', start, start+.13*ALONG)
+        rig.bone(f'Covert{i}', 'FanBed', start, start+.13*ALONG)
 
 
 def rump(rig, points, faces):
@@ -86,13 +86,13 @@ def rump(rig, points, faces):
     shade[-len(v):] = 0
     c = [.046, .047, .047]+np.r_[shade, 0.][:, None]*[.80, .745, .68]
     info = {'source': src*(steps+1)+src[:1], 'rings': steps+1}
-    return faces[~cut], p, c, f, rig.pack({'Trunk': 1-w, 'Pygostyle': w}), info
+    return faces[~cut], p, c, f, rig.pack({'Trunk': 1-w, 'FanBed': w}), info
 
 
 def feathers(rig):
     """Closed lenticular shells. The covers dress the top and bottom of
     the common root plane. All positions are in the perched bind frame."""
-    origin = rig.joints['Pygostyle'][2]
+    origin = rig.joints['FanBed'][2]
     xyz, colors, bindings, faces, web, tips, names = [], [], [], [], [], [], []
     # Resolve the narrow roots and rounded tips as well as the rachis.
     rows = 19
@@ -182,7 +182,7 @@ def feathers(rig):
         h = arch+(RIM_HEIGHT-.013*(x/.08)**2-arch)*ease(0, .028, d)
         h += .0019*s-.050*d
         mid = TIP+x[..., None]*ACROSS+d[..., None]*ALONG+h[..., None]*NORMAL
-        vane('RumpDown'+str(i), 'Pygostyle', mid, NORMAL, .52*half, [.041, .042, .042])
+        vane('RumpDown'+str(i), 'FanBed', mid, NORMAL, .52*half, [.041, .042, .042])
 
     info = {'feathers': names, 'verticesPerFeather': 2*size, 'columns': cols, 'tips': tips,
             'normal': NORMAL.tolist(), 'insertion': ROOT, 'midline': MID}

@@ -493,7 +493,7 @@ def tail_checks(info, faces, bones, bind, posed, fan):
         xyz = array(data['vertices']['Rectrices']).reshape(len(names), -1, 3)
         matrices = np.array(data['transforms']).reshape(-1, 4, 4).transpose(0, 2, 1)
         plane = matrices[bones.index('Pygostyle'), :3, :3] @ axes.T
-        tip = np.array(data['pygostyleTip'])
+        tip = np.array(data.get('fanSocket', data['pygostyleTip']))
         xy = (xyz - tip) @ plane
         # Midpoints of the dorsal/ventral rachis vertices at each station.
         shafts = xyz.reshape(len(names), 2, -1, cols, 3)[:, :, :, cols//2].mean(axis=1)
@@ -509,7 +509,7 @@ def tail_checks(info, faces, bones, bind, posed, fan):
     tangent = np.diff(lines[ids], axis=1)
     direction = np.arctan2(tangent[..., 0], tangent[..., 1])
     gaps = np.degrees(np.diff(np.unwrap(direction, axis=1), axis=0))
-    radius = np.linalg.norm(roots - posed['pygostyleTip'], axis=1)
+    radius = np.linalg.norm(roots - posed.get('fanSocket', posed['pygostyleTip']), axis=1)
     result = {
         **shaft_shape(shell[ids], shafts[ids], cols),
         'root_radius': float(radius.max()),
@@ -937,7 +937,7 @@ def main():
             'silhouette': 'Body envelope projected without appendages. Only new or worsened runs flagged.',
             'sdf': 'Trunk field transported by nearest patch. Extra depth discounts rest contact.',
             'limits': 'Advisory excursions from bind. Skull orientation measured in the trunk frame.',
-            'tail_motion': 'Posed shell vs bone, shaft gaps along the rachis, and outer covert yaw relative to outer rectrix. Ledges measured beyond folded width in the tail plane.',
+            'tail_motion': 'Posed shell vs bone at the feather socket, shaft gaps along the rachis, and outer covert yaw relative to outer rectrix. Ledges measured beyond folded width in the tail plane.',
             'shaft_deviation': 'Farthest 3D shaft midpoint from its root-tip line.',
             'shape_error': 'Maximum shell displacement vs Tail0 after rigid shaft alignment.',
             'root_body_gap': 'Distance to nearest posed rump triangle, maximum across all roots.',

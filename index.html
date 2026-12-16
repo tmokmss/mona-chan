@@ -282,7 +282,7 @@ const EX=(Math.abs(META.eyeL[0])+Math.abs(META.eyeR[0]))/2, EY=(META.eyeL[1]+MET
 // feather line, leaving the lateral gaze independent of the eyelid angle.
 const eyesB=[-1,1].map(side=>new V3(side*(EX-.029),EY-.012,EZ+.018));
 const CH=new V3(0,EY-0.02,EZ-0.09);                                    // head centre
-const NP=bindPoint(bones.Skull);
+const NP=bindPoint(bones.FaceFrame);
 const ND=CH.clone().sub(NP).normalize();
 // This angle selects short head down vs. long contours when planting.
 // Pose weights come from the armature, including at the cheek boundary.
@@ -324,29 +324,39 @@ const sockets=eyesB.map((origin,k)=>{
   };
 });
 /* ---------- scene graph ---------- */
-const bird=new THREE.Group(), pose=bones.Trunk, body=new THREE.Group(), headG=bones.Skull;
+const bird=new THREE.Group(), pose=bones.Trunk, body=new THREE.Group(), headG=bones.FaceFrame;
 scene.add(bird); bird.add(gltf.scene); pose.add(body);
 const PITCH=-1.65*Math.PI/180, HIP=bindPoint(pose);
 body.position.copy(HIP).negate();
 pose.rotation.x=PITCH;
 pose.scale.set(.963,1.018,1);
+// The lower body landmark is registered to the perch. Put the trunk
+// pivot at the hip sockets and include the rest posture fit only once.
+const perchStation=new V3().fromArray(META.legRoots[0]).add(new V3(...META.legRoots[1])).multiplyScalar(.5).sub(HIP);
+function postureOffset(){
+  return perchStation.clone().sub(dir.copy(perchStation).multiply(pose.scale).applyQuaternion(pose.quaternion));
+}
 const sides=['R','L'];
 const shakeRotation=new THREE.Quaternion(), restRotation=new THREE.Quaternion();
 
-// FABRIK on the internal cervical chain. The head is an orientation
-// target at its tip. No link, including the last, changes length.
-const neck=Array.from({length:6},(_,i)=>bones['Neck'+(i+1)]);
-const spine=[...neck,headG].map(bindPoint);
+// The articulated occiput is separate from the local frame in which
+// the feathers, eye sockets and bill hinges were authored.
+const neck=[];
+for(let b=bones.Skull.parent;b!==pose;b=b.parent) neck.unshift(b);
+const spine=[...neck,bones.Skull].map(bindPoint);
+const faceOffset=headG.position.clone(), facePoint=new V3();
 const links=neck.map((_,i)=>spine[i+1].clone().sub(spine[i]));
 const joints=spine.map(p=>p.clone());
 const ruff=Array.from({length:24},(_,i)=>bones['Ruff'+(i+1)]);
 const ruffRest=ruff.map(bindPoint);
+const bandsByLink=neck.map(b=>ruff.flatMap((joint,j)=>joint.parent===b?[j]:[]));
 for(const b of ruff) b.matrixAutoUpdate=false;
 const skullPoint=new V3(), skullRotation=new THREE.Quaternion(), gaze=new THREE.Euler(0,0,0,'YXZ');
 const turnMatrix=new THREE.Matrix4();
 const twist=new THREE.Quaternion(), swing=new THREE.Quaternion(),partial=new THREE.Quaternion();
 const q0=new THREE.Quaternion(), q1=new THREE.Quaternion(), q2=new THREE.Quaternion();
 const dir=new V3(), delta=new V3(), mat=new THREE.Matrix4(), local=new THREE.Matrix4();
+pose.position.copy(postureOffset());
 // Pose-space corrections for the deep bow and reversal. The sine modes
 // are fitted on the neutral collar to preserve signed element area.
 // Columns are lateral, dorsal, forward and slide, in the pivot frame.
@@ -418,7 +428,7 @@ function slideRuff(j,angle,rotation,band){
   if(scratch) q2.identity().slerp(rotation,t);
   const k=1-(scratch ? .18*Math.min(1,1.37*Math.sin(angle*.5)) : .22)*Math.sin(Math.PI*t);
   mat.makeRotationFromQuaternion(q2).scale(dir.setScalar(k));
-  delta.lerpVectors(NP,joints[6],t);
+  delta.lerpVectors(NP,facePoint,t);
   for(let h=0;h<modes.length;h++){
     const weight=Math.sin((h+1)*Math.PI*u), fit=modes[h];
     for(let a=0;a<3;a++){
@@ -427,21 +437,38 @@ function slideRuff(j,angle,rotation,band){
       delta.setComponent(a,delta.getComponent(a)+f*fit[9+a]);
     }
   }
+  // Ease the first mobile band off the anchored collar. This
+  // preserves the fold over the working shoulder at peak extension.
+  if(scratch) delta.y+=.0024*ss(0,.09,u)*ss(.26,.10,u)*scratch.motion.arch;
   dir.subVectors(ruffRest[j],NP).applyMatrix4(mat);
   mat.setPosition(delta.add(dir));
 }
+// Distribute position error over the S curve. The derivative of each
+// normalized link is its transverse projection. Newton steps on a common
+// direction offset keep every vertebra at bind length without flipping the
+// final pair when a stroke shortens the chord.
+const bias=new V3(), rayDir=new V3(), jacobian=new THREE.Matrix3();
+const lengths=links.map(v=>v.length());
 function bendNeck(target,rotation){
   const end=neck.length;
-  for(let i=0;i<=end;i++) joints[i].copy(spine[i]);
-  for(let pass=0;pass<18;pass++){
-    joints[end].copy(target);
-    for(let i=end-1;i>=0;i--)
-      joints[i].sub(joints[i+1]).setLength(links[i].length()).add(joints[i+1]);
-    joints[0].copy(spine[0]);
-    for(let i=0;i<end;i++)
-      joints[i+1].sub(joints[i]).setLength(links[i].length()).add(joints[i]);
-    if(joints[end].distanceToSquared(target)<1e-16) break;
+  const goal=facePoint.copy(faceOffset).applyQuaternion(rotation).negate().add(target);
+  bias.set(0,0,0);
+  for(let pass=0;pass<12;pass++){
+    const e=jacobian.elements;
+    e.fill(0);
+    for(let i=0;i<end;i++){
+      const v=rayDir.copy(links[i]).multiplyScalar(1/lengths[i]).add(bias);
+      const l=1/Math.max(v.length(),1e-8);
+      v.multiplyScalar(l);
+      joints[i+1].copy(joints[i]).addScaledVector(v,lengths[i]);
+      for(let a=0;a<3;a++) for(let b=0;b<3;b++)
+        e[3*b+a]+=lengths[i]*l*((a===b?1:0)-v.getComponent(a)*v.getComponent(b));
+    }
+    delta.subVectors(goal,joints[end]);
+    if(delta.lengthSq()<1e-18) break;
+    bias.add(delta.applyMatrix3(jacobian.invert()).clampLength(0,.36));
   }
+  facePoint.copy(faceOffset).applyQuaternion(rotation).add(joints[end]);
   const slideAmount=scratch ? ss(.31,.58,scratch.time)*ss(4.75,4.43,scratch.time) : 1;
   const deep=(scratch&&slideAmount>0)||preview==='turnL'||preview==='turnR'||preview==='breast';
   if(scratch){
@@ -477,13 +504,13 @@ function bendNeck(target,rotation){
     // rotations around the collar instead of blending opposite matrices.
     // Express each surface joint in its own vertebra's local frame.
     local.makeRotationFromQuaternion(q1).setPosition(joints[i]).invert();
-    for(let j=i*4;j<(i+1)*4;j++){
+    for(const j of bandsByLink[i]){
       const band=(j+1)/(ruff.length+1);
       if(deep){
         slideRuff(j,angle,rotation,band);
         if(slideAmount<1){
           const full=turnMatrix.makeRotationFromQuaternion(rotation);
-          delta.subVectors(ruffRest[j],NP).applyMatrix4(full).add(joints[end]).lerp(ruffRest[j],1-band);
+          delta.subVectors(ruffRest[j],NP).applyMatrix4(full).add(facePoint).lerp(ruffRest[j],1-band);
           for(let k=0;k<12;k++){
             const base=identity.elements[k]+band*(full.elements[k]-identity.elements[k]);
             mat.elements[k]=THREE.MathUtils.lerp(base,mat.elements[k],slideAmount);
@@ -504,7 +531,7 @@ function bendNeck(target,rotation){
         for(let k=0;k<12;k++) e[k]+=(full[k]-e[k])*wrap;
       }
       delta.subVectors(ruffRest[j],NP).applyMatrix4(mat).add(NP);
-      delta.addScaledVector(dir.subVectors(joints[end],NP),t);
+      delta.addScaledVector(dir.subVectors(facePoint,NP),t);
       // The deep bend compresses the otherwise loose throat feathers
       // into the collar, most strongly halfway through a reversal.
       const compression=.29*wrap*Math.abs(rotation.y)*Math.sin(t*Math.PI);
@@ -515,14 +542,14 @@ function bendNeck(target,rotation){
       ruff[j].matrixWorldNeedsUpdate=true;
     }
   }
-  headG.quaternion.copy(q0).invert().multiply(rotation);
+  bones.Skull.quaternion.copy(q0).invert().multiply(rotation);
   // The scapulars overlap the sliding ruff while folded. Release
   // them onto the humerus when the shoulder opens.
   for(const side of sides){
     const cap=bones['Scapular'+side], arm=bones['Humerus'+side];
     const slide=(scratch||deep) ? 0 : ss(.73,.03,arm.quaternion.angleTo(restRotation))*(1-wrap);
     cap.position.subVectors(arm.position,dir.subVectors(NP,HIP)).applyQuaternion(rotation)
-      .add(joints[end]).sub(HIP).sub(arm.position).multiplyScalar(slide);
+      .add(facePoint).sub(HIP).sub(arm.position).multiplyScalar(slide);
     cap.quaternion.identity().slerp(rotation,slide);
   }
 }
@@ -865,7 +892,8 @@ vec3 transmittedLight(vec3 n,vec3 key,vec3 pigment){
 vec3 rimGlow(vec3 n,vec3 v){float fr=pow(1.0-abs(dot(n,v)),3.0);return uRimK*fr*vec3(1.0,0.95,0.9)*(0.6+0.4*max(n.y,0.0));}`;
 // One field of short, dark barbs crosses the rump, the socket seam
 // and the bases of the upper tail coverts in the same bind coordinates.
-const rumpRoot=bindPoint(bones.Pygostyle).add(new V3(...bones.Pygostyle.userData.tip));
+const fanBed=bones.FanBed, socket=fanBed.position.clone();
+const rumpRoot=bindPoint(fanBed).add(new V3(...fanBed.userData.tip));
 const tailNormal=new V3(...asset('Rectrices').userData.normal);
 shellU.uRumpRoot={value:rumpRoot};
 shellU.uRumpNormal={value:tailNormal};
@@ -2450,10 +2478,10 @@ function plant(side,bend=0){
   const inv=pelvis.quaternion.clone().invert();
   const goal=bindPoint(bones['Pad'+side]).sub(pelvis.position).applyQuaternion(inv);
   const dir=bones['Pad'+side].position.clone();
-  dir.y+=.134*bend;
+  dir.y+=.12*bend;
   dir.z+=.08*bend;
   placeLeg(side,goal,dir.applyQuaternion(inv),
-    new V3(side==='L'?.12:-.12,0,1),inv);
+    bones['Tibiotarsus'+side].position.clone(),inv);
 }
 
 // The sculpt supplies seeded down roots, but only the closed trunk and
@@ -2892,9 +2920,16 @@ function wingFeathers(side,flank){
         q.y-=.085*tip*ss(.73,.25,u);
         q.z+=amount*.115*ss(.27,.79,v);
       }
+      if(rake){
+        // Carry the elbow aft before the shin passes outside the wing.
+        const under=amount*ss(.196,-.107,q.y);
+        q.z-=under*(.119+.173*ss(.035,.51,q.z));
+        q.x+=sign*under*(.031-.064*ss(.39,.67,Math.abs(q.x)));
+      }
       // Roll the wrist out of the image plane on the balancing beat.
       if(scratch && raised) q.x+=sign*(.041*Math.sin(Math.PI*amount)+.014*amount);
       if(scratch && mode==='spread'){
+        q.x+=sign*.075*amount*ss(.432,.125,u);
         const reach=Math.max(0,Math.abs(q.x)-.40);
         const wrist=ss(.04,.57,reach)*amount;
         q.x-=sign*reach*wrist*.34;
@@ -3003,7 +3038,8 @@ function jointSkin(){
     new THREE.Matrix4().makeScale(.963,1.018,1));
   for(let k=0;k<index.length;k+=3){
     const i=index[k], j=index[k+1], l=index[k+2];
-    if(P.getX(i)<0) continue;
+    // On the support side the taller folded leg flexes above a fixed
+    // pad. Apply the same area constraint through both hock blends.
     if(!W.getY(i)&&!W.getY(j)&&!W.getY(l)&&!key.getY(i)&&!key.getY(j)&&!key.getY(l)) continue;
     const a=vertex(i), b=vertex(j), c=vertex(l);
     const normal=new V3().crossVectors(ab.subVectors(b.base,a.base),ac.subVectors(c.base,a.base));
@@ -3089,7 +3125,7 @@ function jointSkin(){
     // After the first pass visit only neighbours of points we moved.
     const buffers=[[],[]];
     let active=faces;
-    for(let pass=0;pass<180&&active.length;pass++){
+    for(let pass=0;pass<460&&active.length;pass++){
       const next=buffers[pass&1];
       next.length=0;
       for(const {a,b,c,axis,floor} of active){
@@ -3328,6 +3364,9 @@ function scratchBody(a){
     skullRotation.premultiply(new THREE.Quaternion().setFromAxisAngle(XX,-.41*dive));
     bones.Pygostyle.rotation.x+=.181*dive;
   }
+  // Move the hips over the support with the pitching trunk so the
+  // original perch-space trajectory carries both femora with it.
+  pelvis.position.add(postureOffset().sub(pose.position).applyQuaternion(pelvis.quaternion));
   plant('R',load*(.26+.74*arch)+.22*settled);
   const free=scratchWindow('free',t-.163*ss(4.15,4.33,t));
   if(!free){ plant('L'); return; }
@@ -3401,7 +3440,7 @@ function scratchBody(a){
   const plantDir=bones.PadL.position.clone().applyQuaternion(inv).normalize();
   const shank=plantDir.clone().lerp(new V3(-.32,.032,.95),lift);
   shank.lerp(new V3(.29,.42,.84),ss(.61,.696,t));
-  shank.lerp(new V3(-.304+.042*r.out,.322,.132+.02*uncurl).applyQuaternion(change).applyQuaternion(inv).normalize(),reach);
+  shank.lerp(new V3(-.28+.04*r.out,.73,.70+.08*uncurl).applyQuaternion(pose.quaternion).normalize(),reach);
   shank.lerp(new V3(.38,-.64,.72),clear).lerp(plantDir,land);
   // The descending head carries the toes forward. Keep the pad target
   // fixed and let the hock swing back onto the reachable cone before
@@ -3438,7 +3477,7 @@ function scratchBody(a){
   // The shin stays extended from lift through the balancing beat.
   const leaving=ss(4.175,4.245,t)*ss(4.555,4.451,t);
   asset('Feet').morphTargetInfluences[1]=.28*free+.72*THREE.MathUtils.lerp(active,free,leaving);
-  const pole=new V3(-.25,.08,1).lerp(new V3(-.92,.67,-.81),active);
+  const pole=bones.TibiotarsusL.position.clone().normalize().lerp(new V3(-.36,-.96,.52),active);
   placeLeg('L',foot,shank,pole,rot);
 }
 function strokeFeathers(a){
@@ -3755,6 +3794,9 @@ function frame(){
   if(action){ scratchBody(action); shadePerch(action.t>.17&&action.t<4.50); }
   else if(preview) rangePose(preview);
   else liftTail(dt);
+  // The buried portion of the quills slides in the tail muscles.
+  // Transfer pitch to the fan without levering its socket out of the rump.
+  fanBed.position.copy(socket).applyQuaternion(q0.copy(bones.Pygostyle.quaternion).invert());
   bendNeck(skullPoint,skullRotation);
   shapeCoat(env.loft,env.jaw);
   if(action){
@@ -3801,7 +3843,7 @@ if(skelView){
     if(o.isInstancedMesh||o.material.uniforms?.uLayer){ o.visible=false; return; }
     o.material=wire;
   });
-  const tint=n=>/^Ruff/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
+  const tint=n=>/^(Ruff|FaceFrame|FanBed)/.test(n)?null:/^(Neck|Skull|UpperBill|Mandible)/.test(n)?0xff7a1a:/^(Humerus|Ulna|Hand|WingDigit|Scapular)/.test(n)?0x1f6fff:/(Primary|Secondary)/.test(n)?0x7fb0ff:/^(Femur|Tibio|Tarsus|Pad|Toe|Claw)/.test(n)?0x13a85a:/^(Pygostyle|Tail|Covert)/.test(n)?0xb03cff:0xe0306a;
   const links=skeleton.bones.filter(b=>b.parent?.isBone&&tint(b.name)!==null);
   const lpos=new Float32Array(links.length*6), lcol=new Float32Array(links.length*6);
   links.forEach((b,i)=>{ const c=new THREE.Color(tint(b.name)); for(const k of [0,3]) c.toArray(lcol,i*6+k); });

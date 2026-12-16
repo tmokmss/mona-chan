@@ -17,53 +17,93 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from feet import ease, feet, unit
 from wings import wing
-from tail import PYGOSTYLE, TIP, feathers as tail_feathers, rump, tail_bones
+from tail import FAN_BED, TIP, feathers as tail_feathers, rump, tail_bones
 
 MODEL = HERE.parents[1]/'model/mona.glb'
 SIDES = (('R', -1), ('L', 1))
 
 
+# Prototype in a common perched frame. H excludes toes and tail. Coordinates
+# are aft, down and lateral percentages measured from the crown / toe plane.
+HEIGHT = 1.10143
+
+
+def perched(aft, down, left=0):
+    return np.array([0., .63617, .33420])+np.array([left, -down, -aft])*HEIGHT/100
+
+
+PELVIS = perched(26.5, 52.2)
+STANCE = np.array([0., -.4956, .0785])
+PITCH = np.radians(-1.65)
+c, s = np.cos(PITCH), np.sin(PITCH)
+POSTURE = np.array([[.963, 0, 0], [0, c*1.018, -s], [0, s*1.018, c]])
+
+
+def internal(aft, down, left=0):
+    """Undo the page's perched pitch and feather envelope scale."""
+    return STANCE+np.linalg.solve(POSTURE, perched(aft, down, left)-STANCE)
+
+
+# T1 to occiput, with the lower cervical loop forward of the shoulder.
+CERVICAL = [(8.2, 26.5), (12.5, 28.1), (16.5, 30.1), (20.0, 33.0),
+            (23.0, 36.5), (25.9, 40.0), (29.2, 43.1), (33.5, 43.9),
+            (36.5, 40.6), (36.8, 36.2), (34.1, 32.6), (30.2, 30.2),
+            (26.0, 28.3), (22.4, 25.7), (19.6, 22.0)]
+
+
 class Rig:
     def __init__(self, meta):
         self.joints = {}
-        hip = np.mean(meta['legRoots'], axis=0)
-        self.bone('Pelvis', None, [0, -.085, .028], [0, -.157, -.245])
-        self.bone('Trunk', 'Pelvis', hip, [0, .045, .244])
+        self.hip = PELVIS
+        self.height = HEIGHT
+        # Neutral head translation is part of the page's posture fit.
+        spine = np.array([internal(-aft, down) for aft, down in CERVICAL])
+        # The head settles into the ruff on the first frame. Undo that
+        # offset in the bind frame, gradually along the cervical chain.
+        spine += np.linspace(0, 1, len(spine))[:, None]*[0, .037, .012]
+        self.bone('Pelvis', None, PELVIS, internal(41.2, 60.4))
+        self.bone('Trunk', 'Pelvis', PELVIS, spine[0])
         eye = np.mean([meta['eyeL'], meta['eyeR']], axis=0)
         self.center = np.array([0, eye[1]-.02, eye[2]-.09])
         # The finish in the viewer inflates eye landmarks 3.5% about
         # the original head centre. Use the same post-fit socket frame.
         self.pivot = self.center+.035*np.array([0, .02, .09])+[0, -.142, -.13]
-        # The caudal loop folds forward over the crop. The upper loop
-        # doubles back below the occiput, leaving slack for extension.
-        spine = [[0, .016, .222], [0, .025, .378], [0, .072, .519],
-                 [0, .153, .572], [0, .239, .479], [0, .307, .493], self.pivot]
+        # Keep the authored facial coordinates local to the cranium.
+        # Only the occipital joint rotates. FaceFrame has no animation.
         parent = 'Trunk'
         for i, (a, b) in enumerate(zip(spine, spine[1:]), 1):
             parent = self.bone(f'Neck{i}', parent, a, b)
-            # Plumes slide over vertebrae. Skin the outer ruff to offset
-            # joints, so the short inner S can curl without a skin pinch.
-            for j in range(4):
-                u = np.array(a)+(np.array(b)-a)*(j+.5)/4
-                self.bone(f'Ruff{(i-1)*4+j+1}', parent, u, u+[0, .016, 0])
-        self.bone('Skull', parent, self.pivot, self.center)
+        for j in range(24):
+            # Independent skin resolution. Attach each sliding collar band
+            # to the cervical interval containing its arc station.
+            i, t = divmod((j+.5)*(len(spine)-1)/24, 1)
+            a, b = spine[int(i):int(i)+2]
+            u = a+t*(b-a)
+            self.bone(f'Ruff{j+1}', f'Neck{int(i)+1}', u, u+[0, .016, 0])
+        self.bone('Skull', parent, spine[-1], self.center)
+        self.bone('FaceFrame', 'Skull', self.pivot, self.center)
         # Craniofacial hinge below the culmen and commissure at the gape.
         by, bz = meta['beak']['base']
         ty, tz = meta['beak']['tip']
-        self.bone('UpperBill', 'Skull', [0, by+.0674, bz-.0244], [0, ty, tz])
-        self.bone('Mandible', 'Skull', [0, by-.042639, bz-.01345], [0, ty-.022, tz-.01])
+        self.bone('UpperBill', 'FaceFrame', [0, by+.0674, bz-.0244], [0, ty, tz])
+        self.bone('Mandible', 'FaceFrame', [0, by-.042639, bz-.01345], [0, ty-.022, tz-.01])
 
         for side, sign in SIDES:
-            s = [sign*.267, .11, .326]
-            e = [sign*.318, -.005, -.012]
-            w = [sign*.374, .052, .276]
+            s = internal(-15.1, 40.4, sign*17.6)
+            e = internal(10.6, 52.2, sign*25.7)
+            w = internal(-15.9, 34.7, sign*26.9)
+            carpals = internal(.4, 42.4, sign*31.4)
             self.bone('Humerus'+side, 'Trunk', s, e)
-            self.bone('Scapular'+side, 'Humerus'+side, s, [sign*.301, .136, .153])
+            self.bone('Scapular'+side, 'Humerus'+side, s, internal(16.3, 42.4, sign*14.3))
             self.bone('Ulna'+side, 'Humerus'+side, e, w)
-            self.bone('Hand'+side, 'Ulna'+side, w, [sign*.291, -.104, -.073])
-            self.bone('SecondaryCoverts'+side, 'Ulna'+side, e, [sign*.31, .013, -.108])
-            self.bone('PrimaryCoverts'+side, 'Hand'+side, w, [sign*.34, .017, .126])
-        self.bone('Pygostyle', 'Trunk', PYGOSTYLE, TIP)
+            self.bone('Hand'+side, 'Ulna'+side, w, carpals)
+            self.bone('WingDigit'+side, 'Hand'+side, carpals, internal(11.8, 48.2, sign*31.8))
+            self.bone('SecondaryCoverts'+side, 'Ulna'+side, e, e+[0, .018, -.096])
+            self.bone('PrimaryCoverts'+side, 'Hand'+side, w, w+[0, -.035, -.15])
+        # Separate the bony joint inside the rump from the point at which
+        # the quills emerge from the body. Keep the closed fan registration.
+        self.bone('Pygostyle', 'Trunk', internal(52.2, 73.5), internal(59.6, 71.0))
+        self.bone('FanBed', 'Pygostyle', FAN_BED, TIP)
         tail_bones(self)
 
     def bone(self, name, parent, head, tail):

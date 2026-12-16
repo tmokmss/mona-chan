@@ -12,10 +12,10 @@
   - [Ali & Ripley 第10巻 p.125 の Padda 属の記載](https://pahar.in/pahar/Books%20and%20Articles/Indian%20Subcontinent/1999%20Handbook%20of%20Birds%20of%20India%20and%20Pakistan%20Vol%2010%20by%20Ali%20and%20Ripley%20s.pdf#page=140)では最外初列は極小。[近縁のカエデチョウ科4種の換羽調査](https://www.academia.edu/60981711/Trade_offs_between_the_risks_of_predation_and_starvation_in_subtropical_granivorous_finches)と同様、小さな第10羽を除いた9枚を扱う。たたんだ状態で9枚すべてが露出するという意味ではない。[通常は次列の内側に含める三列風切](https://api.pageplace.de/preview/DT0400.9781472977205_A40358216/preview-9781472977205_A40358216.pdf#page=17)は、描画用に3枚を別に重ねた。
 - GLB の再生成時は Node.js 20 以降で `npm --prefix tools/blender install --no-package-lock --ignore-scripts` を一度実行する。`compact.cjs` が頂点順と骨のウェイトを保ってメッシュを meshopt で圧縮し、テクスチャを可逆 WebP に変換する。再編集時は `rig.py` が展開する。ページは three.js 同梱の `MeshoptDecoder` を使うのでビルドは不要。
 - 骨の再生成だけなら `python3 tools/blender/rig.py`。Blender で編集する場合は `blender -b -P tools/blender/rig.py -- 出力先.blend` で同じ GLB からアーマチュア付きのファイルも作れる
-- シーングラフは `bird` (ジャンプと向き変え) → `Pelvis` → `Trunk` (`pose`、前傾とぶるぶる) → 首の6節 → `Skull` (`headG`) → 上下のくちばし。首の S 字は `bendNeck` で節の長さを保って曲げ、首周りの羽は補助ボーン `Ruff` で曲面を保つ。体と綿羽シェルは同じスケルトンの `SkinnedMesh`。羽の根元は取り付け面のボーンとウェイトから動かす
+- シーングラフは `bird` (ジャンプと向き変え) → `Pelvis` → `Trunk` (`pose`、前傾とぶるぶる) → 首の14節（骨格の確認用の試作） → `Skull` (`headG`) → 上下のくちばし。首の S 字は `bendNeck` で節の長さを保って曲げ、首周りの羽は補助ボーン `Ruff` で曲面を保つ。体と綿羽シェルは同じスケルトンの `SkinnedMesh`。羽の根元は取り付け面のボーンとウェイトから動かす
 - 色: テクスチャの色の上に、`wingPaint` / `breastPaint` / `throatPaint` / `facePaint` (白い頬・額の白い筋・くちばしの付け根の黒) で塗り分けを重ね、距離のグリッドから出した AO を掛けて頂点色にする
 - 下地: メッシュ + 綿羽シェル (`addShells`)。シェルの厚みは膨らみに連動し、目のまわりは出さない (属性 `sm`)
-- 尾は `tail.py` で下地を腰で切って閉じ、中央の一対が上になるように12枚の尾羽と上下各9枚の尾筒を重ねる。上尾筒の根元を前後にずらし、その上に腰の短い正羽13枚をかぶせる。各羽は軸・両面・縁のある独立したメッシュ。`Pygostyle` の先端に並ぶ `Tail0`〜`Tail11` を支点に、尾羽は根元から先まで1枚ずつ回転する。上下の尾筒は `Covert0`〜`Covert8` で対にして少し小さい角度で開く。尾を上下に振るときは `Pygostyle` でまとめて動かす
+- 尾は `tail.py` で下地を腰で切って閉じ、中央の一対が上になるように12枚の尾羽と上下各9枚の尾筒を重ねる。上尾筒の根元を前後にずらし、その上に腰の短い正羽13枚をかぶせる。各羽は軸・両面・縁のある独立したメッシュ。腰の内部にある尾端骨 `Pygostyle` から羽が出る面 `FanBed` までを分け、その面に並ぶ `Tail0`〜`Tail11` を支点に、尾羽は根元から先まで1枚ずつ回転する。上下の尾筒は `Covert0`〜`Covert8` で対にして少し小さい角度で開く。尾を上下に振るときは `Pygostyle` でまとめて動かす
 - 羽: `FeatherLayer` (InstancedMesh)。レイヤーは体・頭 (`bodyDefs` / `headDefs`)。体と頭の羽はメッシュの表面に面積に比例して植える
   - 羽 1 枚 = 曲げた板ポリゴン + 手続き生成テクスチャ (`featherTexture`)
   - 自由度は 2 つ: 持ち上がり角 `th` とヨー `ph`。それぞれバネ・ダンパ、2 サブステップの半陰的オイラー
@@ -51,6 +51,7 @@
 - 可動域の試作は `?dev=1&pose=chin` で表示する。`?dev=1` ではコンソールから `rigPose("turnL")` でも切り替えられる。`rigPose("spread", 0.5)` で半開きになる。`turnL`、`turnR`、`breast`、`droop`、`lift`、`spread`、`chin`、`stand`、`fan`、`flick` の10種類で、`rigPose("")` で戻る
 - `python3 tools/score/rig.py` で可動域と既存動作を固定時刻で確認する。面の反転、部位別の体積変化、輪郭、胴との干渉、関節角を `tools/score/out/rig.json` に記録し、要確認箇所を `rig.png` に表示する。`wing_contacts` は左右別に、胴と羽の三角形の交差数と、他の羽の根元 1/4 を貫く羽の組を調べる。`tail_contacts` は尾羽・尾筒の全面で、互いの交差と胴・左右の翼との交差を調べる。翼と尾はそれぞれ開きかけも4段階で確認する。
   - `tail_motion` は `rest`・`fan`・`flick` で、尾羽12枚の羽軸の直線性、両面の形状の一致、根元から腰の表面と尾端骨までの距離、各ボーンとのずれ、隣り合う羽軸の角度差を測る。背面と真上から、翼端の先に平行な側面の柱が残っていないか調べる。全開時は尾筒を含む輪郭を使う。`fan` では尾筒の追従と、たたんだ尾の幅より外側に水平な段差がないかも確認する。閉じた状態と開く途中・全開の `join` は後方斜め上から付け根を拡大し、上下6画素の平均輝度差と、同じ高さに明暗の境界が並ぶ幅の割合を測る。
+- この骨格は飼い主の確認前の試作。14節の首は頭蓋との接点を解き、24個の `Ruff` を各節に割り当てる。`FaceFrame` は従来の顔の座標系。両脚の骨長比は大腿骨・脛足根骨・足根中足骨の順に 0.93 / 1.53 / 1。骨格の参考図は採点には使わない。
 - `?dev=1&skel=1` は羽と綿羽を消して体を線で描き、骨を部位ごとに色分けして重ねる（`pose=` と「かく」も同じ表示で見られる）
 - `?dev=1` の「かく」は約5秒の片足での顎かき。 `python3 tools/score/scratch.py` で承認済みの4枚と比較し、`python3 tools/score/rig.py --scratch` で面・輪郭・干渉と、240 Hz での軸足のずれ・爪先と顎の目標点の距離を `out/rig-scratch.json` に記録する。足首・足指の上下関係、顎に近い爪の並びと後趾の張り出しも確認する。`scratch.py` は頭の仰角・顎の下面の向きと、胸の羽板による暗い斑点・毛並みの変化も記録する。`--track CSV` で動画から推定した仰角を併記できる。
 - 顎かきでは `rig.py --scratch` が毎秒240回、両足の足裏・足指・爪の全三角形と、姿勢を反映した頭・顎・胴・くちばしとの交差を検査する。指や爪の頂点と8本の爪先が皮膚の内側にないかも調べる。綿羽への接触は許容し、貫通があれば `scratch.solid` に記録して終了コード3を返す。`tune.py` は貫通や検査漏れのある候補を除外する。
