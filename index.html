@@ -3139,14 +3139,14 @@ function jointSkin(){
       for(let j=id;j<id+18;j++){
         const v=tmp.fromBufferAttribute(P,j);
         if(shin) v.add(dir.fromBufferAttribute(key,j));
-        const down=shin?ss(.308,.16,t+.012*Math.sin(j*2.1)):0;
-        const bulge=shin?1.08*down+.10*ss(.925,.78,t):.185*ss(.005,.24,t)*ss(.962,.821,t);
+        const down=shin?ss(.353,.248,t+.014*Math.sin(j*2.1)):0;
+        const bulge=shin?1.42*down*ss(.35,.202,t)+.10*ss(.925,.78,t):.185*ss(.005,.24,t)*ss(.962,.821,t);
         const d=v.sub(middle).multiplyScalar(bulge);
         if(shin && vertices.has(j)) vertices.get(j).round=d.clone();
         if(!shin) shaped.push(j,d.x,d.y,d.z);
-        const l=.125+.026*Math.sin(j*.9)+.029*Math.cos(j*3.1);
+        const l=.287+.035*Math.sin(j*.9)+.042*Math.cos(j*3.1);
         const c=new THREE.Color().fromBufferAttribute(tint,j).multiplyScalar(shin ? 1.21 : 1.12);
-        c.lerp(new THREE.Color(l,l*.925,l*.85),down);
+        c.lerp(new THREE.Color(l,l*.947,l*.906),down);
         hues.push(j,c.r,c.g,c.b);
       }
     }
@@ -3155,7 +3155,8 @@ function jointSkin(){
   const first=name=>{const bone=skeleton.bones.indexOf(bones[name]);
     for(let j=0;j<J.count;j++) if(J.getX(j)===bone) return j;
     throw Error('Missing foot rings for '+name);};
-  rings(first('TibiotarsusL'),160,true);
+  const shinStart=first('TibiotarsusL');
+  rings(shinStart,160,true);
   for(const n of [1,2,3,4]) rings(first('Toe'+n+'_1L'),144,false);
   let modified=false;
   return on=>{
@@ -3189,6 +3190,21 @@ function jointSkin(){
       start.copy(base).addScaledVector(flex,mesh.morphTargetInfluences[1]).applyMatrix4(m);
       p.copy(start);
       if(round && amount) p.addScaledVector(tmp.copy(round).applyMatrix3(linear.setFromMatrix4(m)),amount);
+    }
+    if(amount){
+      // Near a folded hock the two links nearly oppose one another.
+      // Restore the volume lost to blending perpendicular skin rings.
+      for(let row=51;row<=71;row++){
+        middle.set(0,0,0);
+        for(let j=0;j<18;j++) middle.add(vertices.get(shinStart+18*row+j).p);
+        middle.multiplyScalar(1/18);
+        for(let j=0;j<18;j++){
+          const p=vertices.get(shinStart+18*row+j).p;
+          const r=tmp.subVectors(p,middle).length();
+          const f=ss(51,59,row)*ss(71,62,row)*amount;
+          if(r>1e-6) p.addScaledVector(tmp,f*Math.max(0,Math.min(2,.022/r-1)));
+        }
+      }
     }
     for(const face of faces){
       const {a,b,c,normal,axis}=face;
