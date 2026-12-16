@@ -31,6 +31,7 @@ from pathlib import Path
 import motion
 import motion_judges as judges
 import motion_search as search
+import motion_views as views
 import numpy as np
 from motion_review import chart, movie
 
@@ -221,12 +222,18 @@ def decide(before, after):
             reasons.append(k)
     if trial["unnatural"] > base["unnatural"]:
         reasons.append("unnatural")
+    if "views" in base or "views" in trial:
+        reasons.extend(views.reasons(base["views"], trial["views"]))
     return reasons
 
 
 def merge_blockers(report):
     """Advancing a private incumbent does not authorize publication."""
-    return [k for k in ("appeal_gross", "match_gross") if report["holdouts"][k]]
+    h = report["holdouts"]
+    blocked = [k for k in ("appeal_gross", "match_gross") if h[k]]
+    if h.get("views", {}).get("gross"):
+        blocked.append("views_gross")
+    return blocked
 
 
 def log_round(path, n, baseline, candidate, reason):
@@ -235,7 +242,8 @@ def log_round(path, n, baseline, candidate, reason):
             return "no qualified trial"
         h = rep["holdouts"]
         vals = " ".join(f"{k} {v['mean']:.2f}" for k, v in summary(h).items())
-        return f"A {rep['score']:.2f} {vals} appeal_gross {h['appeal_gross']}/{len(h['appeal'])} match_gross {h['match_gross']}/{len(h['match'])} unnatural {h['unnatural']}"
+        orbit = " " + views.brief(h["views"]) if "views" in h else ""
+        return f"A {rep['score']:.2f} {vals} appeal_gross {h['appeal_gross']}/{len(h['appeal'])} match_gross {h['match_gross']}/{len(h['match'])} unnatural {h['unnatural']}{orbit}"
 
     outcome = "rejected (" + ", ".join(reason) + ")" if reason else "accepted"
     with path.open("a") as stream:
@@ -380,7 +388,11 @@ def run_round(args, state):
     folder = args.review / f"round-{n:03}"
     folder.mkdir(exist_ok=True, parents=True)
     seed = args.seed + n - 1
+    cameras = views.configuration(
+        seed, plan, plan.get("sample_fractions", DEFAULT_FRACTIONS)
+    )
     config = {
+        "views": cameras,
         "incumbent": key,
         "source": search.digest(source),
         "seed": seed,
@@ -394,6 +406,18 @@ def run_round(args, state):
             "Interrupted round has different inputs. Use a fresh review directory."
         )
     save(manifest, config)
+    # Calibrate on this round's orbit before search. Do not overwrite the
+    # orbit-independent cache shared by multiple rounds.
+    baseline_views = folder / "baseline-views"
+    before["holdouts"]["views"] = views.review(
+        baseline_views,
+        (basefolder / "index.html").read_text(),
+        plan,
+        cameras,
+        args.judge,
+        REPEATS,
+        args.review / "camera-noise",
+    )
     # A structural challenger must reproduce its own full capture in
     # preview mode. The incumbent's camera stays frozen for both.
     if args.challenger:
@@ -439,9 +463,18 @@ def run_round(args, state):
         after["holdouts"] = holdouts(
             target, after, path.read_text(), trial_view, plan, args
         )
+        after["holdouts"]["views"] = views.review(
+            target / "views", path.read_text(), plan, cameras, args.judge, REPEATS
+        )
+        save(target / "holdouts.json", after["holdouts"])
         reason = decide(before, after)
         save(target / "motion.json", after)
         chart(target / "motion.png", ref, trial_curves, after)
+    (folder / "cameras.md").write_text(
+        views.table(
+            before["holdouts"]["views"], after["holdouts"]["views"] if after else None
+        )
+    )
     accepted = not reason
     stop = checkpoint(state, accepted)
     winner = target if accepted else basefolder
@@ -481,7 +514,15 @@ def run_round(args, state):
                     after,
                     args,
                 )
-        shutil.copyfile(winner / "pairs.png", folder / "owner/pairs.png")
+        owner = folder / "owner"
+        shutil.copyfile(winner / "pairs.png", owner / "pairs.png")
+        shutil.copyfile(folder / "cameras.md", owner / "cameras.md")
+        orbit = target / "views" if accepted else baseline_views
+        shutil.copyfile(orbit / "motion-grid.mp4", owner / "motion-grid.mp4")
+        if after and not accepted:
+            shutil.copyfile(
+                target / "views/motion-grid.mp4", owner / "rejected-grid.mp4"
+            )
     save(
         folder / "result.json",
         {

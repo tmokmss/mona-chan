@@ -76,7 +76,26 @@ def sheets(folder, source, plan, view, frames, grip, height, fractions):
     grid.save(folder / "appeal.png")
 
 
-def ask(folder, kind, i, model, scratch=True):
+def strip_prompt(camera, scratch):
+    # Keep the existing appeal scale and gross criterion, changing only
+    # the description of the image and how findings should be localized.
+    context = (
+        "Mona is scratching her chin with her foot."
+        if scratch
+        else "One bird performs a movement."
+    )
+    return (
+        appeal.PROMPT.replace("four renders", "12 chronological renders")
+        .replace(
+            "the opening view, the face up close from the front, the face up close from the front-left, and the bird from the front-right.",
+            f"one fixed {camera} camera, read left to right, top to bottom. {context}",
+        )
+        .replace("any of the four views", "any of the 12 frames")
+        .replace("which view and where", "which frame number and where")
+    )
+
+
+def ask(folder, kind, i, model, scratch=True, *, camera=None):
     """Each draw gets a fresh read-only session, with no previous judgement."""
     out = folder / f"{kind}-{i}.json"
     if out.exists():
@@ -94,6 +113,8 @@ def ask(folder, kind, i, model, scratch=True):
             if scratch
             else "four chronological samples of one movement.",
         )
+        if camera is not None:
+            prompt = strip_prompt(camera, scratch)
         schema = appeal.SCHEMA
         images = [motion.HERE / "target/front.png", folder / "appeal.png"]
     schema_file = folder / f"{kind}-schema.json"

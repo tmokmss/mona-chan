@@ -551,6 +551,32 @@ def tail_checks(info, faces, bones, bind, posed, fan):
 
 
 
+def envelope_edges(shell, rest, w):
+    """One continuous collar-to-rump contour with the cut ends excluded."""
+    edges = np.unique(
+        np.sort(np.vstack([shell[:, [i, (i + 1) % 3]] for i in range(3)]), axis=1), axis=0
+    )
+    body = np.zeros(len(rest), bool)
+    body[shell[(w < 0.94) & (rest[shell, 2].mean(axis=1) > -0.43)]] = True
+    return edges, body[edges].all(axis=1)
+
+
+def outline_changes(points, rest, edges, eligible, matrix, height):
+    """Compare with rest in the exact same camera and trunk frame."""
+    contour = outline(points, edges, eligible, matrix, height)
+    reference = outline(rest, edges, eligible, matrix, height)
+    for flag in contour:
+        centre = np.mean(flag['xy'], axis=0)
+        flag['in_rest'] = any(
+            f['kind'] == flag['kind']
+            and np.linalg.norm(np.mean(f['xy'], axis=0) - centre) < 0.08 * height
+            and f.get('fraction', 0) + 0.09 >= flag.get('fraction', 0)
+            and f.get('angle', 0) + 8 >= flag.get('angle', 0)
+            for f in reference
+        )
+    return contour
+
+
 class Review:
     def __init__(self, topo, neutral, folder):
         self.bones = topo['bones']
@@ -608,14 +634,7 @@ class Review:
         self.inv = np.linalg.pinv(self.vertex_frames(neutral))
         self.field = BodyField(folder, np.vstack([parts['trunk'], parts['neck']]), self.source)
         self.depth0 = self.clearance(rest, neutral)
-        # Use the continuous contour through the collar and rump, then
-        # restrict reported runs to the body, away from the cut ends.
-        self.edges = np.unique(
-            np.sort(np.vstack([shell[:, [i, (i + 1) % 3]] for i in range(3)]), axis=1), axis=0
-        )
-        body = np.zeros(len(rest), bool)
-        body[shell[(w < 0.94) & (z > -0.43)]] = True
-        self.eligible = body[self.edges].all(axis=1)
+        self.edges, self.eligible = envelope_edges(shell, rest, w)
 
     def positions(self, sample):
         return np.vstack([array(sample['vertices'][k]) for k in self.surfaces]).astype(float)
@@ -766,22 +785,10 @@ class Review:
             bg.paste(im, mask=im.getchannel('A'))
             draw = ImageDraw.Draw(bg)
             height = SIZE * self.height / data['span']
-            contour = outline(p, self.edges, self.eligible, m, height)
-            # Natural straight sections of the back and the two shallow
-            # thigh creases at rest are useful controls. Compare in this
-            # camera, including a mid-hop camera, rather than world axes.
-            ref = outline(self.rest, self.edges, self.eligible, m, height)
+            contour = outline_changes(p, self.rest, self.edges, self.eligible, m, height)
             for flag in contour:
-                before = [f for f in ref if f['kind'] == flag['kind']]
-                xy = np.array(flag['xy'])
-                existing = any(
-                    np.linalg.norm(np.mean(f['xy'], axis=0) - xy.mean(axis=0)) < 0.08 * height
-                    and f.get('fraction', 0) + 0.09 >= flag.get('fraction', 0)
-                    and f.get('angle', 0) + 8 >= flag.get('angle', 0)
-                    for f in before
-                )
-                flag['in_rest'] = existing
-                if not existing:
+                if not flag['in_rest']:
+                    xy = np.array(flag['xy'])
                     draw.line([tuple(pt) for pt in xy], fill=COLORS[flag['kind']], width=5)
                     flags.append(flag['kind'] + ' ' + view)
             for kind, points in markers:
