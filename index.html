@@ -945,6 +945,12 @@ float rootDown=shoulder*(.012+.019*uLoft);
 // The rump and trunk share one rim. Fade the shell displacement
 // before that rim so there is no exposed lip at the cut.
 vec3 p=transformed+downNormal*(off*uLayer+rootDown)*sm*bk*smoothstep(-.578,-.515,rest.z);
+// Let the chin feathers overlap the lower bill in a narrow V.
+// The third column carries their forward direction through neck skinning.
+float chinTip=max(0.,1.-length(vec2(rest.x,.002))/.103);
+float chinRoot=smoothstep(.835,.931,rest.z)*smoothstep(.287,.326,rest.y)
+  *(1.-smoothstep(.339,.395,rest.y));
+p+=skinMatrix[2].xyz*(.043*chinTip*chinRoot);
 #ifdef CHIN_REACH
 // The rake lifts loose tips under the chin. Keep the opaque layer
 // on the skin and taper the tuft into the surrounding down.
