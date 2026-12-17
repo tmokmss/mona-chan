@@ -41,6 +41,7 @@ def summarize(frames, i):
     if not active:
         raise ValueError("Scratch never reached the jaw")
     wing = [x["wing"][i] for x in active]
+    hock = [x["hock"][i]["pixels"] for x in active]
     face = [x["face"][i]["pixels"] for x in active]
     return {
         "leg_top_visible_frames": sum(x["leg"][i]["pixels"] > 0 for x in frames),
@@ -49,6 +50,10 @@ def summarize(frames, i):
         ),
         "leg_top_peak_rgb_delta": max(x["leg"][i]["peak"] for x in frames),
         "raking_frames": len(active),
+        "hock_visible_frames": sum(x["hock"][i]["pixels"] > 0 for x in frames),
+        "hock_visible_while_raking": sum(n > 0 for n in hock),
+        "median_raking_hock_pixels": float(np.median(hock)),
+        "peak_raking_hock_pixels": max(hock),
         "both_eye_and_bill_hidden": face.count(0),
         "median_eye_and_bill_pixels": float(np.median(face)),
         "median_wing_pixels": float(np.median([w["pixels"] for w in wing])),
