@@ -603,9 +603,11 @@ def gates(path):
     for flag in scratch["foot"]["flags"]:
         issues["foot " + flag] = scratch["foot"].get("failed_strokes", {}).get(flag, [])
     solid = scratch.get("solid", {})
-    if not solid.get("ticks") or solid["ticks"] != scratch.get("ticks"):
+    if (not solid.get("ticks") or solid["ticks"] != scratch.get("ticks")
+            or not solid.get("shaft_triangles") or "shaft_crossings" not in solid):
         issues["incomplete digit check"] = []
-    elif solid["failed_ticks"] or solid["crossings"] or solid["inside"] or solid["flags"]:
+    elif (solid["failed_ticks"] or solid["crossings"] or solid["inside"]
+          or solid["shaft_crossings"] or solid["flags"]):
         issues["digit penetration"] = list(solid["parts"])
     if scratch["max_slip"] > 0.001:
         issues["grip slip"] = []

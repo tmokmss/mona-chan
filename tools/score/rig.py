@@ -1022,14 +1022,16 @@ def main():
                 'Both feet at every tick. Intersect the skinned pad, toe and claw triangles with '
                 'the posed plumage, flank and rump mesh. Test containment of their vertices and '
                 'all eight claw endpoints. Test both moving bill shells for crossings separately. '
+                'Test digits against both skinned tarsal blades except the shared pad junction. '
                 'Depth is the greatest interior probe distance to skin. '
                 'Tangency and contact with loose feathers outside this solid are allowed.'
             )
             solid = stats['solid']
             solid['flags'] = []
-            if not solid['ticks'] or solid['ticks'] != stats['ticks']:
+            if (not solid['ticks'] or solid['ticks'] != stats['ticks']
+                    or not solid.get('shaft_triangles') or 'shaft_crossings' not in solid):
                 solid['flags'].append('incomplete digit check')
-            if solid['failed_ticks']:
+            if solid['failed_ticks'] or solid.get('shaft_crossings'):
                 solid['flags'].append('digit penetration')
             print('Solid contact', solid['failed_ticks'], 'ticks, max depth', solid['max_depth'], solid['flags'])
             stats['foot'] = orientation_checks(stats['strokes'])
