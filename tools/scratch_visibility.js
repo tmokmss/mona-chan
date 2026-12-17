@@ -12,18 +12,23 @@ function firstVertex(name) {
 const femur = firstVertex('FemurL'), shin = firstVertex('TibiotarsusL');
 if (shin-femur !== 65*18) throw Error('Check the sweep layout in feet.py');
 const original = foot.index;
-function omitTop(rows) {
+function omitBand(first, end) {
   // Collapse whole triangles only. Keep index count and draw order fixed.
   const ix = original.array.slice();
   for (let i=0; i<ix.length; i+=3) {
-    if (Math.min(ix[i],ix[i+1],ix[i+2]) >= femur &&
-        Math.max(ix[i],ix[i+1],ix[i+2]) < shin + 18*rows) {
+    if (Math.min(ix[i],ix[i+1],ix[i+2]) >= first &&
+        Math.max(ix[i],ix[i+1],ix[i+2]) < end) {
       ix[i+1] = ix[i+2] = ix[i];
     }
   }
   return new THREE.BufferAttribute(ix, 1);
 }
-const rim = omitTop(2), band = omitTop(40);
+const rim = omitBand(femur,shin+18*2), band = omitBand(femur,shin+18*40);
+// feet.py sweeps the curved hock between .315 and .411 of the 160
+// segments. Include both boundary rings, excluding the straight blade.
+const firstBend = shin + 18*Math.floor(.315*160);
+const lastBend = shin + 18*Math.ceil(.411*160);
+const bend = omitBand(firstBend,lastBend+18);
 const face = [...globes.map(g=>g.parent), window.auditClosed, upperJaw, lowerJaw];
 const wing = [wings.L.mesh, asset('MantleL'), body.getObjectByName('UnderwingL')].filter(Boolean);
 const gl=renderer.getContext(), width=size*3, height=size*2;
@@ -61,6 +66,8 @@ window.auditScratch = steps=>{
   // Test the wider band only when the shin is fully extended.
   foot.setIndex(asset('Feet').morphTargetInfluences[1]>=.9999 ? band : rim);
   const leg=compare(draw);
+  foot.setIndex(bend);
+  const hock=compare(draw);
   foot.setIndex(original);
-  return {leg,face:compare(draw,face),wing:compare(draw,wing),raking:!!scratch?.motion?.chin && scratch.motion.arch>.99};
+  return {leg,hock,face:compare(draw,face),wing:compare(draw,wing),raking:!!scratch?.motion?.chin && scratch.motion.arch>.99};
 };
