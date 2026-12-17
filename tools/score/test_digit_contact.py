@@ -21,6 +21,8 @@ class ContactGate(unittest.TestCase):
             "ticks": 1200,
             "failed_ticks": 0,
             "crossings": 0,
+            "shaft_triangles": 1,
+            "shaft_crossings": 0,
             "inside": 0,
             "flags": [],
             "parts": {},
@@ -62,6 +64,12 @@ class ContactGate(unittest.TestCase):
         self.solid["ticks"] -= 1
         self.assertIn("incomplete digit check", self.gate()["blocking"])
         del self.scratch["solid"]
+        self.assertIn("incomplete digit check", self.gate()["blocking"])
+
+    def test_blade_contact_and_missing_shank_measurement(self):
+        self.solid["shaft_crossings"] = 1
+        self.assertIn("digit penetration", self.gate()["blocking"])
+        del self.solid["shaft_crossings"]
         self.assertIn("incomplete digit check", self.gate()["blocking"])
 
     @patch("tune.subprocess.run")

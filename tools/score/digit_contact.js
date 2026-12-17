@@ -6,6 +6,7 @@ function digitContact() {
   const ray=new THREE.Ray(), box=new THREE.Box3();
   const axes=[new V3(.37,.13,1),new V3(1,.27,-.16),new V3(-.21,1,.07)].map(v=>v.normalize());
   const horn=[], skin=[], digits=[], parts=[], probes=[], groups=new Set();
+  const blades=[], pads={L:bindPoint(bones.PadL),R:bindPoint(bones.PadR)};
   for(const name of ['Plumage','FlankL','FlankR','Rump','Feet','upper','lower']){
     const jaw=name==='upper' ? upperJaw : name==='lower' ? lowerJaw : null;
     const m=jaw ? jaw.children[0] : surfaces[name], {index,attributes:a}=m.geometry;
@@ -19,6 +20,12 @@ function digitContact() {
           for(let j=1;j<4;j++) if(a.skinWeight.getComponent(i,j)>a.skinWeight.getComponent(i,k)) k=j;
           const bone=skeleton.bones[a.skinIndex.getComponent(i,k)].name;
           p.part=/^(Toe|Claw|Pad)/.test(bone) ? bone : null;
+          p.shaft=bone.startsWith('Tarsus');
+          p.side=bone.slice(-1);
+          p.toe=/^(Toe|Claw)/.test(bone);
+          // The sweeps meet in a common joint. Bound that junction by
+          // one pad width in bind space, independent of the pose.
+          p.socket=scratchPoint.fromBufferAttribute(a.position,i).distanceTo(pads[p.side])<.068;
         }
         vertices.set(i,p);
       }
@@ -26,6 +33,11 @@ function digitContact() {
     }
     for(let j=0;j<index.count;j+=3){
       const a=vertex(index.array[j]), b=vertex(index.array[j+1]), c=vertex(index.array[j+2]);
+      if(isFoot){
+        // Use the same skinned vertices as the page. A capsule misses
+        // the broad rear edge when the hallux folds back beside it.
+        if(a.shaft && b.shaft && c.shaft) blades.push({a,b,c});
+      }
       if(isFoot && !(a.part||b.part||c.part)) continue;
       const f={a,b,c};
       if(isFoot) digits.push(f);
@@ -39,7 +51,9 @@ function digitContact() {
   }
   const claws=skeleton.bones.filter(b=>/^Claw[1-4][LR]$/.test(b.name));
   if(claws.length!==8 || claws.some(b=>!groups.has(b.name))) throw Error('Missing claw surface');
-  const stats={ticks:0, vertices:probes.length, triangles:digits.length, bones:[...groups].sort(),
+  if(!blades.length) throw Error('Missing shaft or digit surface');
+  const stats={ticks:0, shaft_triangles:blades.length, shaft_crossings:0,
+               vertices:probes.length, triangles:digits.length, bones:[...groups].sort(),
                lead_skin_gap:{samples:0,min:null,max:null}, epsilon:eps, failed_ticks:0, bill_crossings:0, crossings:0, inside:0, max_depth:0, parts:{}};
   function update(){
     for(const {m,vertices,jaw} of parts){
@@ -111,7 +125,7 @@ function digitContact() {
   function crosses(a,b){
     return cuts(a.a,a.b,b)||cuts(a.b,a.c,b)||cuts(a.c,a.a,b);
   }
-  let shell, bill, foot, failed;
+  let shell, bill, foot, shafts, failed;
   function record(name,kind,depth=0){
     failed=true;
     const row=stats.parts[name]??={first_tick:stats.ticks,inside:0,crossings:0,max_depth:0};
@@ -120,16 +134,20 @@ function digitContact() {
     if(depth>row.max_depth){row.max_depth=depth;row.worst_tick=stats.ticks;}
     stats.max_depth=Math.max(stats.max_depth,depth);
   }
-  function intersect(a,b){
+  function intersect(a,b,blade=false){
     if(!a.bounds.intersectsBox(b.bounds)) return;
     if(!a.faces && (b.faces||a.bounds.getSize(scratchPoint).lengthSq()>b.bounds.getSize(scratchPoint).lengthSq())){
-      intersect(a.left,b); intersect(a.right,b);
+      intersect(a.left,b,blade); intersect(a.right,b,blade);
     }else if(!b.faces){
-      intersect(a,b.left); intersect(a,b.right);
+      intersect(a,b.left,blade); intersect(a,b.right,blade);
     }else for(const f of a.faces){
       box.setFromPoints([f.a,f.b,f.c]);
       if(!box.intersectsBox(b.bounds)) continue;
       for(const g of b.faces){
+        if(blade && f.a.side===g.a.side){
+          if(!g.a.toe && !g.b.toe && !g.c.toe) continue;
+          if(f.a.socket && f.b.socket && f.c.socket && g.a.socket && g.b.socket && g.c.socket) continue;
+        }
         if(crosses(f,g)||crosses(g,f)) record(g.a.part||g.b.part||g.c.part,'crossings');
       }
     }
@@ -151,8 +169,10 @@ function digitContact() {
   const tip=new V3();
   function tick(){
     update();
-    if(!shell){shell=build(skin);bill=build(horn);foot=build(digits);}
-    else {fit(shell);fit(bill);fit(foot);}
+    if(!shell){
+      shell=build(skin);bill=build(horn);foot=build(digits);
+      shafts=build(blades);
+    }else {fit(shell);fit(bill);fit(foot);fit(shafts);}
     stats.ticks++; failed=false;
     intersect(shell,foot);
     // The two open horn surfaces aren't part of the closed skin.
@@ -160,6 +180,9 @@ function digitContact() {
     const before=stats.crossings;
     intersect(bill,foot);
     stats.bill_crossings+=stats.crossings-before;
+    const atShaft=stats.crossings;
+    intersect(shafts,foot,true);
+    stats.shaft_crossings+=stats.crossings-atShaft;
     for(const p of probes) probe(p,p.part);
     for(const b of claws){
       tip.fromArray(b.userData.tip).applyMatrix4(b.matrixWorld);
