@@ -3229,6 +3229,28 @@ function jointSkin(){
   const shinStart=first('TibiotarsusL');
   rings(shinStart,160,true);
   for(const n of [1,2,3,4]) rings(first('Toe'+n+'_1L'),144,false);
+  // The hallux folds alongside the blade. Let the scales at the
+  // pad roll away from it without moving the toe or its claw target.
+  const bladeClearance=sides.map(side=>{
+    const pad=bones['Pad'+side], rear=bones['Toe1_1'+side];
+    const frame=palette[skeleton.bones.indexOf(pad)];
+    const start=first('Tibiotarsus'+side);
+    // Match the 160 segments of feet.py. Taper from the hock to
+    // maximum clearance just above the pad, then back to the joint.
+    const strip=[];
+    for(let row=70;row<=155;row++){
+      const u=row/160, w=ss(.43,.854,u)*ss(.966,.854,u);
+      for(let i=0;i<18;i++) strip.push({v:vertex(start+row*18+i),w});
+    }
+    return ()=>{
+      const axis=ab.copy(pad.position).negate().applyQuaternion(q0.copy(pad.quaternion).invert()).normalize();
+      const toe=ac.set(...rear.userData.tip).applyQuaternion(rear.quaternion).normalize();
+      const shift=.047*ss(1.055,.304,axis.angleTo(toe));
+      if(!shift) return;
+      axis.addScaledVector(toe,-axis.dot(toe)).transformDirection(frame);
+      for(const {v,w} of strip) v.p.addScaledVector(axis,shift*w);
+    };
+  });
   let modified=false;
   return on=>{
     if(modified){
@@ -3277,6 +3299,7 @@ function jointSkin(){
         }
       }
     }
+    if(scratch) for(const roll of bladeClearance) roll();
     for(const face of faces){
       const {a,b,c,normal,axis}=face;
       const aa=a.m.elements, bb=b.m.elements, cc=c.m.elements, m=inv.elements;
